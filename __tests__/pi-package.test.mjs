@@ -38,6 +38,26 @@ describe("outputty loads as a pi package", () => {
     const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
     assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
   });
+
+  test("the typescript rule loads the typescript skill for TypeScript files, and init links it with a rules.json that drops Claude's user rules", () => {
+    const rule = readFileSync(join(ROOT, "templates/rules/typescript.md"), "utf8");
+    assert.match(rule, /^paths: \[.*"\*\*\/\*\.ts".*"\*\*\/tsconfig\*\.json".*\]$/m);
+    assert.match(rule, /^skills: typescript$/m);
+    const config = JSON.parse(readFileSync(join(ROOT, "templates/rules.json"), "utf8"));
+    assert.ok(!config.sources.some((source) => source.scope === "user" && source.kind === "claude"));
+    const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
+    assert.match(init, /ln -s <root>\/templates\/rules\/typescript\.md ~\/\.pi\/agent\/rules\/typescript\.md/);
+    assert.match(init, /ln -s <root>\/templates\/rules\.json ~\/\.pi\/agent\/rules\.json/);
+    assert.match(init, /@tigorhutasuhut\/pi-rules/);
+  });
+});
+
+test("subagent_spawn model strings give thinking as model@effort, the shorthand pi-better-subagents parses", () => {
+  for (const name of ["build", "plan"]) {
+    const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
+    assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+:(low|medium|high)/, name);
+    assert.match(text, /claude-bridge\/claude-[a-z0-9.-]+@(low|medium|high)/, name);
+  }
 });
 
 describe("the skills name pi's tools, not another harness's", () => {
@@ -60,8 +80,8 @@ describe("the skills name pi's tools, not another harness's", () => {
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
-    assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
+    assert.match(read("build"), /antigravity-acp\/gemini-4-neon@medium/);
+    assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5@low/);
     // Builders and reviewers get only the skills they are given, so TypeScript is passed to both.
     assert.equal(read("build").match(/<skills>\/typescript\/SKILL\.md/g).length, 2);
     assert.match(read("review"), /## Master review/);

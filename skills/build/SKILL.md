@@ -9,9 +9,9 @@ You coordinate; subagents build and review. The todo list is the build's single 
 
 ## Models
 
-- **Builder**: `claude-bridge/claude-sonnet-5-5:low`; a `high` layer `claude-bridge/claude-opus-5-5:low`.
-- **Layer review**: `antigravity-acp/gemini-4-neon:medium`; when that child fails to run, the same review on `claude-bridge/claude-opus-5-5:medium`.
-- **Master review** and **blocker review**: `claude-bridge/claude-opus-5-5:high`; on a ticket with any `high` layer, `claude-bridge/claude-fable-5-2:high`.
+- **Builder**: `claude-bridge/claude-sonnet-5-5@low`; a `high` layer `claude-bridge/claude-opus-5-5@low`.
+- **Layer review**: `antigravity-acp/gemini-4-neon@medium`; when that child fails to run, the same review on `claude-bridge/claude-opus-5-5@medium`.
+- **Master review** and **blocker review**: `claude-bridge/claude-opus-5-5@high`; on a ticket with any `high` layer, `claude-bridge/claude-fable-5-2@high`.
 
 ## Steps
 

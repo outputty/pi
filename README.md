@@ -8,6 +8,7 @@ Install pi and Herdr first, then run:
 
 ```bash
 herdr integration install pi
+pi install npm:@tigorhutasuhut/pi-rules
 pi install npm:pi-claude-bridge
 pi install npm:pi-antigravity-acp-provider
 PI_SERVER_NODE_VERSION=24.23.0 pi install npm:pi-better-subagents
@@ -20,6 +21,9 @@ pi install npm:pi-web-access
 git clone https://github.com/outputty/pi ~/.pi/outputty
 pi install ~/.pi/outputty
 ln -s ~/.pi/outputty/system/rules.md ~/.pi/agent/AGENTS.md
+mkdir -p ~/.pi/agent/rules
+ln -s ~/.pi/outputty/templates/rules/typescript.md ~/.pi/agent/rules/typescript.md
+ln -s ~/.pi/outputty/templates/rules.json ~/.pi/agent/rules.json
 claude auth login
 ```
 
@@ -60,6 +64,7 @@ flowchart LR
 ### The pieces
 
 - **pi** is the agent in every Herdr pane and every subagent. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `git -C ~/.pi/outputty pull` updates both.
+- **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/`. `templates/rules/typescript.md` is linked there: the first time pi reads or edits a `.ts` file or a `tsconfig`, it loads the whole `typescript` skill, and it pauses an edit until the skill is in context. `templates/rules.json` keeps Claude Code's `~/.claude/rules/` out of pi.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
 - **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
 - **GitHub** holds the tickets as issues on a project board, and the work as PRs.
@@ -88,7 +93,7 @@ A builder that cannot go on returns `BLOCKED: <question>`. The build session add
 
 ## Configuration
 
-1. Subagents start with `--no-extensions`, so they load their model's provider and the todo list only from this map, in `~/.pi/agent/settings.json`:
+1. Subagents start with `--no-extensions`, so they load their model's provider, the path rules and the todo list only from this map, in `~/.pi/agent/settings.json`:
 
    ```json
    {
@@ -101,8 +106,8 @@ A builder that cannot go on returns `BLOCKED: <question>`. The build session add
            "todo": "npm:@juicesharp/rpiv-todo"
          },
          "providerExtensions": {
-           "claude-bridge": "npm:pi-claude-bridge",
-           "antigravity-acp": "npm:pi-antigravity-acp-provider"
+           "claude-bridge": ["npm:pi-claude-bridge", "npm:@tigorhutasuhut/pi-rules"],
+           "antigravity-acp": ["npm:pi-antigravity-acp-provider", "npm:@tigorhutasuhut/pi-rules"]
          }
        }
      }

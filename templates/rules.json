@@ -1,0 +1,24 @@
+{
+  "sources": [
+    {
+      "scope": "repo",
+      "kind": "pi"
+    },
+    {
+      "scope": "repo",
+      "kind": "agents"
+    },
+    {
+      "scope": "repo",
+      "kind": "claude"
+    },
+    {
+      "scope": "user",
+      "kind": "pi"
+    },
+    {
+      "scope": "user",
+      "kind": "agents"
+    }
+  ]
+}
