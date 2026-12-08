@@ -13,6 +13,8 @@ describe("outputty loads as a pi package", () => {
     assert.equal(pkg.name, "@outputty/pi");
     assert.equal(pkg.private, undefined);
     assert.equal(pkg.publishConfig.access, "public");
+    assert.equal(pkg.license, "Unlicense");
+    assert.match(readFileSync(join(ROOT, "LICENSE"), "utf8"), /released into the public domain/);
     assert.ok(pkg.keywords.includes("pi-package"));
     const ownSkills = pkg.pi.skills.filter((path) => path.startsWith("./skills/"));
     assert.deepEqual(

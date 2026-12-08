@@ -5,6 +5,7 @@
   "keywords": [
     "pi-package"
   ],
+  "license": "Unlicense",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/outputty/pi.git"
