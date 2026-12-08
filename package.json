@@ -27,7 +27,8 @@
       "./skills/research",
       "./skills/review",
       "./skills/ticket",
-      "./skills/tracker"
+      "./skills/tracker",
+      "./skills/typescript"
     ]
   },
   "repository": {

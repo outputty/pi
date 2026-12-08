@@ -123,10 +123,10 @@ Claude and Gemini Neon see these skills, and the rules, only inside pi. pi loads
 
 ```bash
 pi -p --model claude-bridge/claude-haiku-5-5 "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker
+# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker, typescript
 
 pi -p --model antigravity-acp/gemini-4-neon:medium "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker
+# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker, typescript
 
 pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKILL.md and give its title and the tool you used"
 # # charts
@@ -146,6 +146,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 - **review**: one PR, or a master review of a whole ticket.
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
 - **tracker**: lists, files, reads and moves tickets.
+- **typescript**: the TypeScript rules; builders and reviewers get it with their own skill.
 - **init**, **research**, **prototype**, **audit**, **documentation**, **charts**.
 
 ## Development

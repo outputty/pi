@@ -13,7 +13,7 @@ Input: the folders or files the user names. Output: one report in the reply with
 Copy this checklist into your first reply and tick each item as it lands:
 
 - [ ] 1. Read the **Code** section of `../../system/rules.md` (from this skill's folder) whole. Its bold labels are the audit's rule groups: **Minimal scope**, **Orchestrators and steps**, **Guard clauses**, **Names**, **Docstrings**, **Tests**. A label found there and missing from this list is a rule group all the same.
-- [ ] 2. Read the section of each language in scope in the same file, such as **TypeScript**; each of its bold labels is a rule group too.
+- [ ] 2. Read the skill of each language in scope, such as `../typescript/SKILL.md`; each of its bold labels is a rule group too.
 - [ ] 3. A language with no rule file is held to the general rules alone, and the report says so.
 - [ ] 4. Read the project's `AGENTS.md` (or `CLAUDE.md`) and the rule files it names; each of their headings is a rule group. Its **Language** section is the first source of names.
 - [ ] 5. Where the file disagrees with a rule, it wins and the report names the line.

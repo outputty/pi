@@ -20,7 +20,7 @@ describe("outputty loads as a pi package", () => {
   });
 
   test("every skill's frontmatter names its folder and describes it", () => {
-    assert.equal(skillNames.length, 12);
+    assert.equal(skillNames.length, 13);
     for (const name of skillNames) {
       const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
       const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
@@ -29,10 +29,11 @@ describe("outputty loads as a pi package", () => {
     }
   });
 
-  test("system/rules.md holds the rules and the TypeScript rules, and init links it as ~/.pi/agent/AGENTS.md", () => {
+  test("system/rules.md holds the rules, the TypeScript rules are a skill, and init links the rules as ~/.pi/agent/AGENTS.md", () => {
     const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
     assert.match(rules, /^# Outputty rules/);
-    assert.match(rules, /^## TypeScript$/m);
+    assert.doesNotMatch(rules, /TypeScript$/m);
+    assert.match(readFileSync(join(SKILLS, "typescript/SKILL.md"), "utf8"), /\*\*Type traps\*\*/);
     assert.doesNotMatch(rules, /^---$/m);
     const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
     assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
@@ -61,6 +62,8 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
+    // Builders and reviewers get only the skills they are given, so TypeScript is passed to both.
+    assert.equal(read("build").match(/<skills>\/typescript\/SKILL\.md/g).length, 2);
     assert.match(read("review"), /## Master review/);
     assert.match(read("review"), /VERDICT: HALT/);
     assert.match(read("ticket"), /one todo per Implementation criterion/);
