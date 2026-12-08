@@ -1,6 +1,6 @@
 # outputty for pi
 
-A pi package: `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key, and `system/rules.md` is the rules file every pi process reads once `~/.pi/agent/AGENTS.md` links to it.
+The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key with the extensions of the pi packages it depends on, and `system/rules.md` is the rules file every pi process reads once `~/.pi/agent/AGENTS.md` links to it.
 
 ## Where things live
 
@@ -23,5 +23,6 @@ A pi package: `skills/` holds the skills pi loads, declared under `package.json`
 ## This repo
 
 - **Before a commit**: `pnpm format:check` and `pnpm test`.
-- **Version**: bump `version` in `package.json` for each change to `skills/` or `system/` (patch for a fix, minor for new behaviour).
-- **Reload**: a local install picks up an edit after `/reload` in pi; a git install after `pi update`.
+- **Version**: bump `version` in `package.json` for each change to `skills/`, `system/`, `templates/` or `dependencies` (patch for a fix, minor for new behaviour), then `npm publish`.
+- **Dependencies**: a pi package in `dependencies` has each of its `pi` entries listed twice in `package.json`, as `../../<package>/…` and `node_modules/<package>/…`.
+- **Reload**: an installed copy picks up a release after `pi update`.

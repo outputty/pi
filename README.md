@@ -8,26 +8,55 @@ Install pi and Herdr first, then run:
 
 ```bash
 herdr integration install pi
-pi install npm:@tigorhutasuhut/pi-rules
-pi install npm:pi-claude-bridge
-pi install npm:pi-antigravity-acp-provider
-PI_SERVER_NODE_VERSION=24.23.0 pi install npm:pi-better-subagents
-pi install npm:@juicesharp/rpiv-ask-user-question
-pi install npm:@juicesharp/rpiv-todo
-pi install npm:@narumitw/pi-goal
-pi install npm:pi-background-tasks
-pi install npm:pi-lens
-pi install npm:pi-web-access
-git clone https://github.com/outputty/pi ~/.pi/outputty
-pi install ~/.pi/outputty
-ln -s ~/.pi/outputty/system/rules.md ~/.pi/agent/AGENTS.md
+PI_SERVER_NODE_VERSION=24.23.0 pi install npm:@outputty/pi
+ln -s ~/.pi/agent/npm/node_modules/@outputty/pi/system/rules.md ~/.pi/agent/AGENTS.md
 mkdir -p ~/.pi/agent/rules
-ln -s ~/.pi/outputty/templates/rules/typescript.md ~/.pi/agent/rules/typescript.md
-ln -s ~/.pi/outputty/templates/rules.json ~/.pi/agent/rules.json
+ln -s ~/.pi/agent/npm/node_modules/@outputty/pi/templates/rules/typescript.md ~/.pi/agent/rules/typescript.md
+ln -s ~/.pi/agent/npm/node_modules/@outputty/pi/templates/rules.json ~/.pi/agent/rules.json
 claude auth login
 ```
 
 Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two entries under [Configuration](#configuration).
+
+- `PI_SERVER_NODE_VERSION=24.23.0` pins the Node runtime that `pi-better-subagents` installs for itself; without it the install fails on Node 26 with `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`. Required on Node 26.
+- `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
+
+### What it installs
+
+`@outputty/pi` depends on these pi packages; npm installs them beside it and pi loads them through its manifest:
+
+| Package                              | Gives                                         |
+| ------------------------------------ | --------------------------------------------- |
+| `pi-claude-bridge`                   | Claude models through your Claude Code login  |
+| `pi-antigravity-acp-provider`        | Gemini Neon through Google Antigravity        |
+| `pi-better-subagents`                | `subagent_spawn` and the other subagent tools |
+| `@juicesharp/rpiv-todo`              | the `todo` tool                               |
+| `@juicesharp/rpiv-ask-user-question` | `ask_user_question`                           |
+| `@narumitw/pi-goal`                  | `/goal`, `goal_complete`, `goal_wait`         |
+| `pi-background-tasks`                | background shell tasks                        |
+| `pi-lens`                            | diagnostics, symbol search and its skills     |
+| `pi-web-access`                      | `web_search`, `fetch_content`                 |
+| `@tigorhutasuhut/pi-rules`           | path rules from `~/.pi/agent/rules/`          |
+
+### Moving from per-package installs
+
+When these packages were installed one by one, install `@outputty/pi` first, then remove the separate entries so it owns them:
+
+```bash
+pi remove npm:@tigorhutasuhut/pi-rules
+pi remove npm:pi-claude-bridge
+pi remove npm:pi-antigravity-acp-provider
+pi remove npm:pi-better-subagents
+pi remove npm:@juicesharp/rpiv-ask-user-question
+pi remove npm:@juicesharp/rpiv-todo
+pi remove npm:@narumitw/pi-goal
+pi remove npm:pi-background-tasks
+pi remove npm:pi-lens
+pi remove npm:pi-web-access
+pi remove ~/.pi/outputty
+```
+
+Re-create the three links above, since the old ones point into `~/.pi/outputty`.
 
 ## Quick Start
 
@@ -63,7 +92,7 @@ flowchart LR
 
 ### The pieces
 
-- **pi** is the agent in every Herdr pane and every subagent. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `git -C ~/.pi/outputty pull` updates both.
+- **pi** is the agent in every Herdr pane and every subagent. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `pi update` updates both.
 - **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/`. `templates/rules/typescript.md` is linked there: the first time pi reads or edits a `.ts` file or a `tsconfig`, it loads the whole `typescript` skill, and it pauses an edit until the skill is in context. `templates/rules.json` keeps Claude Code's `~/.claude/rules/` out of pi.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
 - **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
@@ -93,7 +122,7 @@ A builder that cannot go on returns `BLOCKED: <question>`. The build session add
 
 ## Configuration
 
-1. Subagents start with `--no-extensions`, so they load their model's provider, the path rules and the todo list only from this map, in `~/.pi/agent/settings.json`:
+1. Subagents start with `--no-extensions`, so they load their model's provider, the path rules and the todo list only from this map, in `~/.pi/agent/settings.json`. Each `npm:` name resolves to `~/.pi/agent/npm/node_modules/<name>`, where npm puts the packages `@outputty/pi` depends on:
 
    ```json
    {
@@ -159,4 +188,13 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 ```bash
 pnpm test
 pnpm format:check
+```
+
+`package.json` lists each dependency's `pi` entries twice: `../../<package>/…`, where npm hoists the package beside `@outputty/pi`, and `node_modules/<package>/…`, where npm nests it on a version clash. pi loads the path that exists. pi's docs say to bundle pi packages instead; bundling would ship one platform's binaries and skip the packages' install scripts, so this relies on pi's loader, which resolves manifest paths without confining them to the package.
+
+Release, after bumping `version`:
+
+```bash
+npm login
+npm publish
 ```

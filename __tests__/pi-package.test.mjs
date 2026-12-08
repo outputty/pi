@@ -8,15 +8,32 @@ const SKILLS = join(ROOT, "skills");
 const skillNames = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
 
 describe("outputty loads as a pi package", () => {
-  test("package.json declares the skills folder to pi, and no extension", () => {
+  test("package.json publishes @outputty/pi with its skills, and loads each pi dependency from where npm hoists or nests it", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    assert.equal(pkg.name, "@outputty/pi");
+    assert.equal(pkg.private, undefined);
+    assert.equal(pkg.publishConfig.access, "public");
     assert.ok(pkg.keywords.includes("pi-package"));
-    assert.equal(pkg.pi.extensions, undefined);
+    const ownSkills = pkg.pi.skills.filter((path) => path.startsWith("./skills/"));
     assert.deepEqual(
-      pkg.pi.skills.map((path) => path.replace("./skills/", "")),
+      ownSkills.map((path) => path.replace("./skills/", "")),
       skillNames,
     );
-    for (const path of pkg.pi.skills) assert.ok(existsSync(join(ROOT, path)), path);
+    for (const path of ownSkills) assert.ok(existsSync(join(ROOT, path)), path);
+    const entries = [...pkg.pi.extensions, ...pkg.pi.skills.filter((path) => !path.startsWith("./skills/"))];
+    const dependencies = Object.keys(pkg.dependencies);
+    for (const entry of entries) {
+      const hoisted = /^\.\.\/\.\.\/((?:@[^/]+\/)?[^/]+)\/(.+)$/.exec(entry);
+      const nested = /^node_modules\/((?:@[^/]+\/)?[^/]+)\/(.+)$/.exec(entry);
+      const [, name, rest] = hoisted ?? nested ?? [];
+      assert.ok(dependencies.includes(name), entry);
+      assert.ok(entries.includes(hoisted ? `node_modules/${name}/${rest}` : `../../${name}/${rest}`), entry);
+    }
+    for (const name of dependencies)
+      assert.ok(
+        pkg.pi.extensions.some((entry) => entry.startsWith(`../../${name}/`)),
+        name,
+      );
   });
 
   test("every skill's frontmatter names its folder and describes it", () => {

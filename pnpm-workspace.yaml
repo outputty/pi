@@ -1,0 +1,8 @@
+allowBuilds:
+  "@ast-grep/cli": false
+  esbuild: false
+  pi-better-server: false
+  protobufjs: false
+minimumReleaseAgeExclude:
+  - pi-better-server@0.16.0
+  - pi-better-subagents@0.44.4

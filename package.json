@@ -1,20 +1,69 @@
 {
-  "name": "outputty",
-  "version": "0.2.0",
-  "private": true,
+  "name": "@outputty/pi",
+  "version": "0.1.0",
   "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with subagents, todos and reviews, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
+  "keywords": [
+    "pi-package"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/outputty/pi.git"
+  },
+  "homepage": "https://github.com/outputty/pi#readme",
+  "files": [
+    "skills",
+    "system",
+    "templates",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test '__tests__/*.test.mjs'"
   },
+  "dependencies": {
+    "@juicesharp/rpiv-ask-user-question": "^2.16.0",
+    "@juicesharp/rpiv-todo": "^2.16.0",
+    "@narumitw/pi-goal": "^0.55.12",
+    "@tigorhutasuhut/pi-rules": "^0.6.0",
+    "pi-antigravity-acp-provider": "^0.1.25",
+    "pi-background-tasks": "^2.6.10",
+    "pi-better-subagents": "^0.44.4",
+    "pi-claude-bridge": "^0.13.2",
+    "pi-lens": "^4.6.0",
+    "pi-web-access": "^0.48.0"
+  },
   "devDependencies": {
     "prettier": "^3.9.4"
   },
-  "keywords": [
-    "pi-package"
-  ],
   "pi": {
+    "extensions": [
+      "../../@tigorhutasuhut/pi-rules/dist/index.js",
+      "node_modules/@tigorhutasuhut/pi-rules/dist/index.js",
+      "../../pi-claude-bridge/src/index.ts",
+      "node_modules/pi-claude-bridge/src/index.ts",
+      "../../pi-antigravity-acp-provider/extensions/index.ts",
+      "node_modules/pi-antigravity-acp-provider/extensions/index.ts",
+      "../../pi-better-subagents/index.ts",
+      "node_modules/pi-better-subagents/index.ts",
+      "../../@juicesharp/rpiv-ask-user-question/index.ts",
+      "node_modules/@juicesharp/rpiv-ask-user-question/index.ts",
+      "../../@juicesharp/rpiv-todo/index.ts",
+      "node_modules/@juicesharp/rpiv-todo/index.ts",
+      "../../@narumitw/pi-goal/dist/index.ts",
+      "node_modules/@narumitw/pi-goal/dist/index.ts",
+      "../../pi-background-tasks/dist/extensions/anthropic-attribution.js",
+      "node_modules/pi-background-tasks/dist/extensions/anthropic-attribution.js",
+      "../../pi-background-tasks/dist/extensions/background-tasks.js",
+      "node_modules/pi-background-tasks/dist/extensions/background-tasks.js",
+      "../../pi-lens/dist/index.js",
+      "node_modules/pi-lens/dist/index.js",
+      "../../pi-web-access/dist",
+      "node_modules/pi-web-access/dist"
+    ],
     "skills": [
       "./skills/audit",
       "./skills/build",
@@ -28,11 +77,9 @@
       "./skills/review",
       "./skills/ticket",
       "./skills/tracker",
-      "./skills/typescript"
+      "./skills/typescript",
+      "../../pi-lens/skills",
+      "node_modules/pi-lens/skills"
     ]
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/outputty/pi.git"
   }
 }
