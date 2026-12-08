@@ -1,6 +1,6 @@
 # outputty for pi
 
-A pi package: `extensions/outputty.ts` injects `system/` into every session's system prompt, and `skills/` holds the skills pi loads; `package.json`'s `pi` key declares both.
+A pi package: `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key, and `system/rules.md` is the rules file every pi process reads once `~/.pi/agent/AGENTS.md` links to it.
 
 ## Where things live
 
@@ -23,5 +23,5 @@ A pi package: `extensions/outputty.ts` injects `system/` into every session's sy
 ## This repo
 
 - **Before a commit**: `pnpm format:check` and `pnpm test`.
-- **Version**: bump `version` in `package.json` for each change to `skills/`, `system/` or `extensions/` (patch for a fix, minor for new behaviour).
+- **Version**: bump `version` in `package.json` for each change to `skills/` or `system/` (patch for a fix, minor for new behaviour).
 - **Reload**: a local install picks up an edit after `/reload` in pi; a git install after `pi update`.

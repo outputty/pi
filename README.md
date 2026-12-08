@@ -17,7 +17,9 @@ pi install npm:@narumitw/pi-goal
 pi install npm:pi-background-tasks
 pi install npm:pi-lens
 pi install npm:pi-web-access
-pi install git:github.com/outputty/pi
+git clone https://github.com/outputty/pi ~/.pi/outputty
+pi install ~/.pi/outputty
+ln -s ~/.pi/outputty/system/rules.md ~/.pi/agent/AGENTS.md
 claude auth login
 ```
 
@@ -57,7 +59,7 @@ flowchart LR
 
 ### The pieces
 
-- **pi** is the agent in every Herdr pane. outputty adds its rules to every session's system prompt (`extensions/outputty.ts` injects `system/rules.md` and `system/typescript.md`) and its skills (`skills/`).
+- **pi** is the agent in every Herdr pane and every subagent. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `git -C ~/.pi/outputty pull` updates both.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
 - **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
 - **GitHub** holds the tickets as issues on a project board, and the work as PRs.
@@ -107,13 +109,34 @@ A builder that cannot go on returns `BLOCKED: <question>`. The build session add
    }
    ```
 
-2. Claude Code would otherwise bring its own plugins, hooks and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
+2. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
 
    ```json
    { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
    ```
 
 `/skill:init` checks both and offers each missing entry.
+
+## How Claude and Antigravity load these skills
+
+Claude and Gemini Neon see these skills, and the rules, only inside pi. pi loads the skills from this package and the rules from `~/.pi/agent/AGENTS.md`, and puts both in its system prompt; both providers pass pi's prompt to the model, and the model opens a skill's `SKILL.md` with pi's own `read` tool.
+
+```bash
+pi -p --model claude-bridge/claude-haiku-5-5 "List the skills available to you"
+# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker
+
+pi -p --model antigravity-acp/gemini-4-neon:medium "List the skills available to you"
+# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker
+
+pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKILL.md and give its title and the tool you used"
+# # charts
+# Tool used: mcp__custom-tools__read
+```
+
+1. **pi** finds the skills through `package.json`'s `pi.skills`, and also picks up `~/.agents/skills/` and the skills other pi packages ship. `init` sets `disable-model-invocation: true`, so the model is not offered it; you run it as `/skill:init`.
+2. **Claude** runs as Claude Code through `pi-claude-bridge`: pi's whole prompt, skill list included, is appended to Claude Code's, and pi's tools reach it as `mcp__custom-tools__*`. Claude Code's own skills and plugins stay out because of `CLAUDE_CODE_SAFE_MODE` (see [Configuration](#configuration)); without it, the output style of a Claude Code plugin reached the model in testing.
+3. **Gemini Neon** runs through `pi-antigravity-acp-provider` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
+4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent_spawn`, `todo`, `goal_wait`, `ask_user_question`.
 
 ## Skills
 

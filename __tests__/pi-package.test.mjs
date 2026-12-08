@@ -8,15 +8,15 @@ const SKILLS = join(ROOT, "skills");
 const skillNames = readdirSync(SKILLS).filter((name) => existsSync(join(SKILLS, name, "SKILL.md")));
 
 describe("outputty loads as a pi package", () => {
-  test("package.json declares the extension and the skills folder to pi", () => {
+  test("package.json declares the skills folder to pi, and no extension", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
     assert.ok(pkg.keywords.includes("pi-package"));
-    assert.deepEqual(pkg.pi.extensions, ["./extensions/outputty.ts"]);
+    assert.equal(pkg.pi.extensions, undefined);
     assert.deepEqual(
       pkg.pi.skills.map((path) => path.replace("./skills/", "")),
       skillNames,
     );
-    for (const path of [...pkg.pi.extensions, ...pkg.pi.skills]) assert.ok(existsSync(join(ROOT, path)), path);
+    for (const path of pkg.pi.skills) assert.ok(existsSync(join(ROOT, path)), path);
   });
 
   test("every skill's frontmatter names its folder and describes it", () => {
@@ -29,14 +29,13 @@ describe("outputty loads as a pi package", () => {
     }
   });
 
-  test("the extension adds the rules and the TypeScript rules to every run's system prompt", async () => {
-    const { default: outputty } = await import(join(ROOT, "extensions/outputty.ts"));
-    const handlers = {};
-    outputty({ on: (event, handler) => (handlers[event] = handler) });
-    const event = { systemPromptOptions: { sections: {} } };
-    await handlers.before_agent_start(event);
-    assert.match(event.systemPromptOptions.sections["outputty-rules"], /^# Outputty rules/);
-    assert.match(event.systemPromptOptions.sections["outputty-typescript"], /^# TypeScript/);
+  test("system/rules.md holds the rules and the TypeScript rules, and init links it as ~/.pi/agent/AGENTS.md", () => {
+    const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
+    assert.match(rules, /^# Outputty rules/);
+    assert.match(rules, /^## TypeScript$/m);
+    assert.doesNotMatch(rules, /^---$/m);
+    const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
+    assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
   });
 });
 

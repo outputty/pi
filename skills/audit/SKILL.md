@@ -13,7 +13,7 @@ Input: the folders or files the user names. Output: one report in the reply with
 Copy this checklist into your first reply and tick each item as it lands:
 
 - [ ] 1. Read the **Code** section of `../../system/rules.md` (from this skill's folder) whole. Its bold labels are the audit's rule groups: **Minimal scope**, **Orchestrators and steps**, **Guard clauses**, **Names**, **Docstrings**, **Tests**. A label found there and missing from this list is a rule group all the same.
-- [ ] 2. Read the rule file of each language in scope, such as `../../system/typescript.md`; each of its bold labels is a rule group too.
+- [ ] 2. Read the section of each language in scope in the same file, such as **TypeScript**; each of its bold labels is a rule group too.
 - [ ] 3. A language with no rule file is held to the general rules alone, and the report says so.
 - [ ] 4. Read the project's `AGENTS.md` (or `CLAUDE.md`) and the rule files it names; each of their headings is a rule group. Its **Language** section is the first source of names.
 - [ ] 5. Where the file disagrees with a rule, it wins and the report names the line.
@@ -46,7 +46,7 @@ Copy this checklist into your first reply and tick each item as it lands:
 
 ## Glossary
 
-- **Standing lines** - `system/rules.md`, which the outputty extension puts into every session's system prompt.
+- **Standing lines** - `system/rules.md`, which every pi session reads as `~/.pi/agent/AGENTS.md`.
 - **Probe** - a run of a tool on a known case, to see that it counts the way the rule does.
 - **Reader agent** - a read-only subagent that reads one folder against the rules and returns findings and questions.
 - **Next** - the report's last heading, holding the open decisions.
