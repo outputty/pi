@@ -5,7 +5,7 @@ description: "Builds one ticket, or one layer of a stack ticket, to a PR ready f
 
 # ticket
 
-Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a PR ready for review and returns a standalone summary to the coordinator. Your todo list is your plan: keep it current with the `todo` tool from the first step to the return. Scripts live in `../build/scripts/` (`layer.mjs`, `checks.mjs`, `drift.mjs`, `cleanup.mjs`, `feed.mjs`) and `../tracker/references/` (`tickets.mjs`, `board.mjs`).
+Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a PR ready for review and returns a standalone summary to the coordinator. Your todo list is your plan: keep it current with the `todo` tool from the first step to the return. Scripts live in `../build/scripts/` (`layer.mjs`, `checks.mjs`, `drift.mjs`, `cleanup.mjs`, `feed.mjs`) and the repo's own tracker skill, `.agents/skills/tracker/references/` (`tickets.mjs`, `board.mjs`).
 
 ## Steps
 

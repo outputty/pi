@@ -40,7 +40,7 @@ describe("outputty loads as a pi package", () => {
   });
 
   test("every skill's frontmatter names its folder and describes it", () => {
-    assert.equal(skillNames.length, 13);
+    assert.equal(skillNames.length, 12);
     for (const name of skillNames) {
       const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
       const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
@@ -59,6 +59,19 @@ describe("outputty loads as a pi package", () => {
     assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
   });
 
+  test("the tracker is a template init copies into each repo's .agents/skills, and build and ticket read the repo's copy", () => {
+    assert.ok(!skillNames.includes("tracker"));
+    assert.ok(existsSync(join(ROOT, "templates/skills/tracker/SKILL.md")));
+    const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
+    assert.match(init, /`<root>\/templates\/skills\/tracker\/` → `\.agents\/skills\/tracker\/`/);
+    for (const name of ["build", "ticket"])
+      assert.match(
+        readFileSync(join(SKILLS, name, "SKILL.md"), "utf8"),
+        /\.agents\/skills\/tracker\/references\//,
+        name,
+      );
+  });
+
   test("the typescript rule loads the typescript skill for TypeScript files, and init links it with a rules.json that drops Claude's user rules", () => {
     const rule = readFileSync(join(ROOT, "templates/rules/typescript.md"), "utf8");
     assert.match(rule, /^paths: \[.*"\*\*\/\*\.ts".*"\*\*\/tsconfig\*\.json".*\]$/m);
@@ -68,7 +81,7 @@ describe("outputty loads as a pi package", () => {
     const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
     assert.match(init, /ln -s <root>\/templates\/rules\/typescript\.md ~\/\.pi\/agent\/rules\/typescript\.md/);
     assert.match(init, /ln -s <root>\/templates\/rules\.json ~\/\.pi\/agent\/rules\.json/);
-    assert.match(init, /@tigorhutasuhut\/pi-rules/);
+    assert.match(readFileSync(join(SKILLS, "init/scripts/check.mjs"), "utf8"), /@tigorhutasuhut\/pi-rules/);
   });
 });
 

@@ -82,7 +82,6 @@
       "./skills/research",
       "./skills/review",
       "./skills/ticket",
-      "./skills/tracker",
       "./skills/typescript",
       "../../pi-lens/skills",
       "node_modules/pi-lens/skills"

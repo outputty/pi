@@ -1,6 +1,6 @@
 # outputty for pi
 
-outputty is a [pi](https://pi.dev) package that turns GitHub issues into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with subagents, reviews every layer and the whole ticket, and leaves the PR for you to merge.
+outputty is a [pi](https://pi.dev) package that turns tickets into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with subagents, reviews every layer and the whole ticket, and leaves the PR for you to merge.
 
 ## Installation
 
@@ -56,8 +56,8 @@ The builder tab ends with a PR into a feature branch, and the orchestrator tab t
 ```mermaid
 flowchart LR
   you([you]) --> plan[plan session<br/>Opus]
-  plan -->|ticket| gh[(GitHub issues<br/>+ board)]
-  gh --> build[build session<br/>Sonnet · todos]
+  plan -->|ticket| tracker[(the repo's tracker)]
+  tracker --> build[build session<br/>Sonnet · todos]
   build -->|one per layer| builder[builder subagent<br/>Sonnet low / Opus low]
   builder -->|PR| review[layer review<br/>Neon medium / Opus medium]
   review -->|findings| builder
@@ -73,7 +73,8 @@ flowchart LR
 - **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/`. `templates/rules/typescript.md` is linked there: the first time pi reads or edits a `.ts` file or a `tsconfig`, it loads the whole `typescript` skill, and it pauses an edit until the skill is in context. `templates/rules.json` keeps Claude Code's `~/.claude/rules/` out of pi.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
 - **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
-- **GitHub** holds the tickets as issues on a project board, and the work as PRs.
+- **The tracker** is each repo's own `tracker` skill, which `/skill:init` copies from `templates/skills/tracker/` into the repo's `.agents/skills/tracker/`; pi loads it once you trust the repo. The template files tickets as GitHub issues on a project board, reads the board ids under **This repo** in the repo's `AGENTS.md`, and can be edited per repo.
+- **GitHub** holds the work as PRs.
 
 ### A build
 
@@ -126,7 +127,7 @@ A builder that cannot go on returns `BLOCKED: <question>`. The build session add
    { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
    ```
 
-`/skill:init` checks both and offers each missing entry.
+`/skill:init` checks both with `skills/init/scripts/check.mjs` and, on your yes, adds the missing entries with `check.mjs --write`, which keeps a `.bak` of each file it changes and leaves an entry you set differently.
 
 ## How Claude and Antigravity load these skills
 
@@ -156,22 +157,6 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 - **ticket**: what a builder subagent follows for one layer.
 - **review**: one PR, or a master review of a whole ticket.
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
-- **tracker**: lists, files, reads and moves tickets.
+- **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets.
 - **typescript**: the TypeScript rules; builders and reviewers get it with their own skill.
 - **init**, **research**, **prototype**, **audit**, **documentation**, **charts**.
-
-## Development
-
-```bash
-pnpm test
-pnpm format:check
-```
-
-`package.json` lists each dependency's `pi` entries twice: `../../<package>/…`, where npm hoists the package beside `@outputty/pi`, and `node_modules/<package>/…`, where npm nests it on a version clash. pi loads the path that exists. pi's docs say to bundle pi packages instead; bundling would ship one platform's binaries and skip the packages' install scripts, so this relies on pi's loader, which resolves manifest paths without confining them to the package.
-
-Release, after bumping `version`:
-
-```bash
-npm login
-npm publish
-```

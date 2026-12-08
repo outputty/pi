@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, test } from "node:test";
+
+const CHECK = resolve(import.meta.dirname, "../skills/init/scripts/check.mjs");
+
+// Runs the real script against its own agent folder; the machine checks run the real pi, herdr and claude.
+function check(agentDir, ...args) {
+  const output = execFileSync("node", [CHECK, ...args], {
+    env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  return JSON.parse(output);
+}
+
+describe("init's check script reports pi's config and adds only what is missing", () => {
+  test("an empty agent folder misses every entry, and --write adds them all with the subagents' rules package", () => {
+    const agentDir = mkdtempSync(join(tmpdir(), "outputty-check-"));
+    assert.ok(check(agentDir).config.every((entry) => entry.state === "missing"));
+    const after = check(agentDir, "--write");
+    assert.ok(after.config.every((entry) => entry.state === "ok"));
+    const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+    assert.deepEqual(settings.piBetterHarness.subagents.providerExtensions["claude-bridge"], [
+      "npm:pi-claude-bridge",
+      "npm:@tigorhutasuhut/pi-rules",
+    ]);
+    const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
+    assert.equal(auth["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
+    for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
+  });
+
+  test("a value the user set differently is reported and kept, and the file it sits in is backed up", () => {
+    const agentDir = mkdtempSync(join(tmpdir(), "outputty-check-"));
+    const settings = { theme: "dark", piBetterHarness: { subagents: { toolExtensions: { todo: "npm:my-todo" } } } };
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify(settings));
+    const after = check(agentDir, "--write");
+    assert.equal(after.config.find((entry) => entry.key.endsWith("toolExtensions.todo")).state, "differs");
+    const written = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+    assert.equal(written.piBetterHarness.subagents.toolExtensions.todo, "npm:my-todo");
+    assert.equal(written.theme, "dark");
+    assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "settings.json.bak"), "utf8")), settings);
+  });
+});

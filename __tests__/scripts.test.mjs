@@ -8,7 +8,7 @@ import { describe, test } from "node:test";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD = join(ROOT, "skills/build/scripts");
-const TRACKER = join(ROOT, "skills/tracker/references");
+const TRACKER = join(ROOT, "templates/skills/tracker/references");
 const HERDR = join(ROOT, "skills/herdr/scripts");
 const load = (path) => import(path);
 const node = (script, args, options = {}) =>

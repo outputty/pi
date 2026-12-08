@@ -5,7 +5,7 @@ description: "Coordinates a build of one or more tickets: lists them as todos, u
 
 # build
 
-You coordinate; subagents build and review. The todo list is the build's single source of state: every step starts by marking its todo `in_progress` and ends by marking it `completed`. Build scripts live in `scripts/` beside this file; `tickets.mjs` lives in `../tracker/references/`. `<skills>` is the absolute path of the folder that holds this skill's folder.
+You coordinate; subagents build and review. The todo list is the build's single source of state: every step starts by marking its todo `in_progress` and ends by marking it `completed`. Build scripts live in `scripts/` beside this file; `tickets.mjs` lives in the repo's own tracker skill, `.agents/skills/tracker/references/`. `<skills>` is the absolute path of the folder that holds this skill's folder.
 
 ## Models
 
