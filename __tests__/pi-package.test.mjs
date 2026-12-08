@@ -22,7 +22,8 @@ describe("outputty loads as a pi package", () => {
       skillNames,
     );
     for (const path of ownSkills) assert.ok(existsSync(join(ROOT, path)), path);
-    const entries = [...pkg.pi.extensions, ...pkg.pi.skills.filter((path) => !path.startsWith("./skills/"))];
+    assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
+    const entries = [...pkg.pi.extensions.slice(1), ...pkg.pi.skills.filter((path) => !path.startsWith("./skills/"))];
     const dependencies = Object.keys(pkg.dependencies);
     for (const entry of entries) {
       const hoisted = /^\.\.\/\.\.\/((?:@[^/]+\/)?[^/]+)\/(.+)$/.exec(entry);

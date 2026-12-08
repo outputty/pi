@@ -9,16 +9,13 @@ Install pi and Herdr first, then run:
 ```bash
 herdr integration install pi
 PI_SERVER_NODE_VERSION=24.23.0 pi install npm:@outputty/pi
-ln -s ~/.pi/agent/npm/node_modules/@outputty/pi/system/rules.md ~/.pi/agent/AGENTS.md
-mkdir -p ~/.pi/agent/rules
-ln -s ~/.pi/agent/npm/node_modules/@outputty/pi/templates/rules/typescript.md ~/.pi/agent/rules/typescript.md
-ln -s ~/.pi/agent/npm/node_modules/@outputty/pi/templates/rules.json ~/.pi/agent/rules.json
 claude auth login
 ```
 
 Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two entries under [Configuration](#configuration).
 
 - `PI_SERVER_NODE_VERSION=24.23.0` pins the Node runtime that `pi-better-subagents` installs for itself; without it the install fails on Node 26 with `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`. Required on Node 26.
+- Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md` and `~/.pi/agent/rules.json` into the installed package when they are missing; a file you already have at one of those paths stays.
 - `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
 
 ### What it installs
@@ -38,26 +35,6 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two
 | `pi-web-access`                      | `web_search`, `fetch_content`                 |
 | `@tigorhutasuhut/pi-rules`           | path rules from `~/.pi/agent/rules/`          |
 
-### Moving from per-package installs
-
-When these packages were installed one by one, install `@outputty/pi` first, then remove the separate entries so it owns them:
-
-```bash
-pi remove npm:@tigorhutasuhut/pi-rules
-pi remove npm:pi-claude-bridge
-pi remove npm:pi-antigravity-acp-provider
-pi remove npm:pi-better-subagents
-pi remove npm:@juicesharp/rpiv-ask-user-question
-pi remove npm:@juicesharp/rpiv-todo
-pi remove npm:@narumitw/pi-goal
-pi remove npm:pi-background-tasks
-pi remove npm:pi-lens
-pi remove npm:pi-web-access
-pi remove ~/.pi/outputty
-```
-
-Re-create the three links above, since the old ones point into `~/.pi/outputty`.
-
 ## Quick Start
 
 In a repo, inside Herdr:
@@ -66,10 +43,10 @@ In a repo, inside Herdr:
 
 ```text
 pi
-/skill:init                                  # once per repo: templates, labels, AGENTS.md, principles.md
-/skill:plan CSV export on the reports page   # interview → ticket #12 filed on the board
-/skill:tracker                               # #12 buildable, with its /goal line
-/skill:herdr build #12                       # a builder tab opens and runs the /goal line
+/skill:init                                        # once per repo: templates, labels, AGENTS.md, principles.md
+/skill:herdr plan CSV export on the reports page   # a plan tab opens; its interview files ticket #12
+/skill:tracker                                     # #12 buildable, with its /goal line
+/skill:herdr build #12                             # a builder tab opens and runs the /goal line
 ```
 
 The builder tab ends with a PR into a feature branch, and the orchestrator tab tells you it is `READY`.
