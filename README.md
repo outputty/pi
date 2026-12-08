@@ -1,36 +1,92 @@
 # outputty for pi
 
-outputty runs planned tickets to pull requests in [pi](https://pi.dev), inside [Herdr](https://herdr.dev): a plan session files a ticket, a build session unwraps tickets into todos and hands each layer to a builder subagent, review subagents check every layer and the whole ticket, and you merge.
+outputty is a [pi](https://pi.dev) package that turns GitHub issues into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with subagents, reviews every layer and the whole ticket, and leaves the PR for you to merge.
 
-```text
-/skill:plan "<idea>"          → a ticket on the board, with Implementation criteria
-/goal tickets #12, #14 built  → build session
-  todo: #12, #14                       the first list holds the tickets only
-  #12 → classify.mjs                   stack? each layer's complexity (Haiku)
-      → L1 build   sonnet:low          builder subagent in .worktrees/, with its own todo list
-      → L1 review  neon:medium         review subagent; opus:medium when Neon fails
-      → L2 build   opus:low            a high layer
-      → L2 review  neon:medium
-      → master     opus:high           fable:high when any layer is high
-      → merge on GO-AHEAD, READY to the orchestrator
-  blocked → review todo → opus:high (fable:high) rules, or asks you in the build pane
+## Installation
+
+Install pi and Herdr first, then run:
+
+```bash
+herdr integration install pi
+pi install npm:pi-claude-bridge
+pi install npm:pi-antigravity-acp-provider
+PI_SERVER_NODE_VERSION=24.23.0 pi install npm:pi-better-subagents
+pi install npm:@juicesharp/rpiv-ask-user-question
+pi install npm:@juicesharp/rpiv-todo
+pi install npm:@narumitw/pi-goal
+pi install npm:pi-background-tasks
+pi install npm:pi-lens
+pi install npm:pi-web-access
+pi install git:github.com/outputty/pi
+claude auth login
 ```
 
-## Install
+Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two entries under [Configuration](#configuration).
 
-1. Install pi and Herdr, then `herdr integration install pi`.
-2. Install the packages outputty builds on:
+## Quick Start
 
-   ```bash
-   for p in pi-claude-bridge pi-antigravity-acp-provider pi-better-subagents @juicesharp/rpiv-ask-user-question \
-            @juicesharp/rpiv-todo @narumitw/pi-goal pi-background-tasks pi-lens pi-web-access; do pi install "npm:$p"; done
-   pi install git:github.com/outputty/pi
-   ```
+In a repo, inside Herdr:
 
-   `pi-better-subagents` fails to install on Node 26; prefix its install with `PI_SERVER_NODE_VERSION=24.23.0`.
+<!-- illustrative -->
 
-3. Log in: `claude auth login` for the Claude bridge, then `/login` in pi for Google Antigravity (ACP).
-4. Wire the subagents, in `~/.pi/agent/settings.json`:
+```text
+pi
+/skill:init                                  # once per repo: templates, labels, AGENTS.md, principles.md
+/skill:plan CSV export on the reports page   # interview → ticket #12 filed on the board
+/skill:tracker                               # #12 buildable, with its /goal line
+/skill:herdr build #12                       # a builder tab opens and runs the /goal line
+```
+
+The builder tab ends with a PR into a feature branch, and the orchestrator tab tells you it is `READY`.
+
+## Core Concepts
+
+```mermaid
+flowchart LR
+  you([you]) --> plan[plan session<br/>Opus]
+  plan -->|ticket| gh[(GitHub issues<br/>+ board)]
+  gh --> build[build session<br/>Sonnet · todos]
+  build -->|one per layer| builder[builder subagent<br/>Sonnet low / Opus low]
+  builder -->|PR| review[layer review<br/>Neon medium / Opus medium]
+  review -->|findings| builder
+  build --> master[master review<br/>Opus high / Fable high]
+  build -->|READY| orch[orchestrator]
+  orch -->|GO-AHEAD| build
+  build -.->|question| you
+```
+
+### The pieces
+
+- **pi** is the agent in every Herdr pane. outputty adds its rules to every session's system prompt (`extensions/outputty.ts` injects `system/rules.md` and `system/typescript.md`) and its skills (`skills/`).
+- **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
+- **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
+- **GitHub** holds the tickets as issues on a project board, and the work as PRs.
+
+### A build
+
+A build session takes one or more tickets under a `/goal` and keeps its state in a todo list.
+
+1. The first todos are the tickets, nothing more.
+2. When a ticket's turn comes, `classify.mjs` (Haiku) decides whether it is a stack and rates each layer `simple`, `standard` or `high`; the session writes the ticket's plan as todos: build and review per layer, then the master review, then merge.
+3. Each build todo starts a builder subagent in its own worktree, with the `ticket` skill and its own todo list of criteria.
+4. Each review todo starts a review subagent with the `review` skill; it ends `VERDICT: PASS`, `FINDINGS` or `HALT`. Findings go back to the same builder.
+5. The master review checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
+6. The PR merges into the feature branch only under the orchestrator's `GO-AHEAD`.
+
+### Models
+
+- **Builder**: `claude-sonnet-5-5:low`; a `high` layer `claude-opus-5-5:low`.
+- **Layer review**: `gemini-4-neon:medium`; `claude-opus-5-5:medium` when Neon fails.
+- **Master review**, **blocker review**, **plan review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
+- **Classifier**: `claude-haiku-5-5`.
+
+### Questions
+
+A builder that cannot go on returns `BLOCKED: <question>`. The build session adds a review todo, and a review subagent rules on it; a question that changes what you see or ship is asked in the build session's own pane, while every other todo keeps going.
+
+## Configuration
+
+1. Subagents start with `--no-extensions`, so they load their model's provider and the todo list only from this map, in `~/.pi/agent/settings.json`:
 
    ```json
    {
@@ -51,26 +107,27 @@ outputty runs planned tickets to pull requests in [pi](https://pi.dev), inside [
    }
    ```
 
-   and keep Claude Code's own plugins, hooks and output style out of bridge turns, in `~/.pi/agent/auth.json`:
+2. Claude Code would otherwise bring its own plugins, hooks and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
 
    ```json
    { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
    ```
 
-5. In each repo, run `/skill:init`: it checks the above, copies the ticket and PR templates and the pre-commit hook, and drafts the repo's `AGENTS.md` and `principles.md` with you.
+`/skill:init` checks both and offers each missing entry.
 
-## Sessions
+## Skills
 
-`skills/herdr/scripts/session.mjs` starts every session in its own Herdr tab or pane, in a worktree under `.worktrees/`, and sends its first message:
+- **plan**: interviews you and files one ticket with Implementation criteria.
+- **build**: coordinates a build, as above.
+- **ticket**: what a builder subagent follows for one layer.
+- **review**: one PR, or a master review of a whole ticket.
+- **herdr**: starts plan, build, research, prototype and orchestrator sessions.
+- **tracker**: lists, files, reads and moves tickets.
+- **init**, **research**, **prototype**, **audit**, **documentation**, **charts**.
 
-- **Plan** (`plan`): Opus; ends with one ticket filed.
-- **Build** (`build`, `build-loop`): Sonnet at medium; coordinates, never writes code; asks you its questions in its own pane.
-- **Orchestrator**: one per workspace; hears `READY` and relays `GO-AHEAD` / `STOP`.
-- **Research** and **Prototype**: their own tabs.
+## Development
 
-## What is in this repo
-
-- `extensions/outputty.ts` puts `system/rules.md` and `system/typescript.md` into every session's system prompt.
-- `skills/` holds the skills pi loads: audit, build, charts, documentation, herdr, init, plan, prototype, research, review, ticket, tracker.
-- `templates/` holds what init copies into a repo.
-- `__tests__/` runs with `pnpm test`.
+```bash
+pnpm test
+pnpm format:check
+```
