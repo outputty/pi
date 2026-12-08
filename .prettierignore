@@ -1,0 +1,9 @@
+# Generated or foreign files; Markdown is formatted (proseWrap: never unwraps hand-broken lines).
+node_modules/
+.wolf/
+prod/
+pnpm-lock.yaml
+**/*.svg
+**/*.jsonl
+tmp/
+.claude/worktrees/

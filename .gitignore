@@ -1,0 +1,20 @@
+# Local reference / scratch drop — not plugin content
+prod/
+
+# macOS archive artifacts
+__MACOSX/
+._*
+.DS_Store
+
+# Node dev tooling (prettier) - pnpm-lock.yaml is committed, node_modules is not
+node_modules/
+
+
+# Scratch for probes and spikes — never committed
+tmp/
+
+# npm is not this repo's package manager — pnpm-lock.yaml is the committed lockfile
+package-lock.json
+.claude/stage
+evals/results/
+*/evals/results/

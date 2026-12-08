@@ -1,0 +1,43 @@
+{
+  "name": "outputty",
+  "version": "0.1.0",
+  "private": true,
+  "description": "outputty for pi: the reply rules in every session's system prompt, and the plan, build, ticket, review and herdr skills that run tickets to PRs with subagents, todos and reviews.",
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test '__tests__/*.test.mjs'"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.4"
+  },
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/outputty.ts"
+    ],
+    "skills": [
+      "./skills/audit",
+      "./skills/build",
+      "./skills/charts",
+      "./skills/documentation",
+      "./skills/herdr",
+      "./skills/init",
+      "./skills/plan",
+      "./skills/prototype",
+      "./skills/research",
+      "./skills/review",
+      "./skills/ticket",
+      "./skills/tracker"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/outputty/pi.git"
+  }
+}

@@ -1,0 +1,27 @@
+# outputty for pi
+
+A pi package: `extensions/outputty.ts` injects `system/` into every session's system prompt, and `skills/` holds the skills pi loads; `package.json`'s `pi` key declares both.
+
+## Where things live
+
+- Everything a user reads - the flow, the install, the sessions: `README.md`.
+- What is open: the tickets on the board, per the `tracker` skill.
+- Behaviour: `__tests__/`.
+- Scratch: `tmp/` at the repo root, gitignored.
+
+## Language
+
+- **Build session** - a session on its own worktree, under a `/goal`, that lists its tickets as todos, unwraps each when reached, and starts builder and review subagents; it writes no code.
+- **Coordinator** - the build session in its role of starting subagents, merging, keeping the ledger and asking the user.
+- **Builder** - the subagent that builds one layer with the `ticket` skill, on Sonnet at low effort, or Opus at low effort for a `high` layer.
+- **Layer review** - the review subagent on one layer's PR: Neon at medium, Opus at medium when Neon fails.
+- **Master review** - the review subagent over a whole ticket's branch against the base its first layer targets: Opus at high effort, Fable at high effort when any layer is `high`.
+- **Blocker review** - the subagent that rules on a blocked task, on the master-review model; what it cannot settle goes to the user in the build pane.
+- **Complexity** - `simple`, `standard` or `high`, rated for each layer by `classify.mjs`; the labels `stack`, `no-stack` and `high` override it.
+- **Ticket**, **Layer**, **Stack**, **Implementation criteria**, **Halt**, **Principles** - as the `build`, `ticket` and `plan` skills use them.
+
+## This repo
+
+- **Before a commit**: `pnpm format:check` and `pnpm test`.
+- **Version**: bump `version` in `package.json` for each change to `skills/`, `system/` or `extensions/` (patch for a fix, minor for new behaviour).
+- **Reload**: a local install picks up an edit after `/reload` in pi; a git install after `pi update`.
