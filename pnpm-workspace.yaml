@@ -5,7 +5,7 @@ allowBuilds:
   pi-better-server: false
   protobufjs: false
 minimumReleaseAgeExclude:
-  - "@outputty/piqa@0.1.0"
+  - "@outputty/piqa@0.1.1"
   - pi-better-server@0.16.0
   - pi-better-subagents@0.44.4
   - context-mode@2.2.11
