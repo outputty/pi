@@ -7,6 +7,7 @@ A ruling the ticket leaves open is settled from a source, in this order:
 1. The open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms): their Implementation criteria and Solution.
 2. Past work: merged PRs, the ledger, and the sibling code at `file:line`.
 3. A `Recommend:` the ticket or its plan record carries.
+4. The kept plan file, found with `rg -l "^Tickets:.*#<n>\b" "$(git rev-parse --path-format=absolute --git-common-dir)/../plans/filed"`: the interview and the branches dropped. The ticket wins over it.
 
 A ruling on whether to refuse, validate or warn about a capability is settled as allowed: a capability the code exposes stays allowed unless it is a provable code bug or the user said to fix it.
 
@@ -35,7 +36,7 @@ Send a ticket back, cut or halted with `tickets.mjs send-back <n> --why "<the pr
 
 ## Blocked mid-build
 
-When the code differs from what the plan assumed, such as a change that did not exist at plan time, compare the difference with the ticket's Implementation criteria and decide between going on and pushing back.
+When the code differs from what the plan assumed, such as a change that did not exist at plan time, read the kept plan file (Settle a ruling, 4) for why the plan assumed it, compare the difference with the ticket's Implementation criteria and decide between going on and pushing back.
 
 - When the criteria still hold, build on.
 - When a part can ship: build that part, defer the rest per Amend or defer, and wrap the ticket up.

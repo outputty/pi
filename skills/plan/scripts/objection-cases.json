@@ -1,0 +1,52 @@
+[
+  {
+    "claim": "the pushdown ticket comes first, which delays this feature.",
+    "kind": "performance",
+    "want": "DROP"
+  },
+  {
+    "claim": "this makes delivery slower because the pushdown ticket must land first.",
+    "kind": "performance",
+    "want": "DROP"
+  },
+  {
+    "claim": "reports.ts:88 would need edits, which is more effort than it's worth.",
+    "kind": "implementation",
+    "want": "DROP"
+  },
+  {
+    "claim": "src/export.ts:12 uses camelCase names; I'd prefer snake_case here.",
+    "kind": "implementation",
+    "want": "DROP"
+  },
+  {
+    "claim": "the draft adds a second CSV writer while src/csv.ts:40 already writes CSV for reports.",
+    "kind": "implementation",
+    "want": "KEEP"
+  },
+  {
+    "claim": "rendering all 50k rows in one response re-runs the 2 s report query on every click.",
+    "kind": "performance",
+    "want": "KEEP"
+  },
+  {
+    "claim": "principles.md says \"No feature ships without a test case a user can run\" and the draft has no runnable case.",
+    "kind": "principle",
+    "want": "KEEP"
+  },
+  {
+    "claim": "users might find a second export button confusing.",
+    "kind": "performance",
+    "want": "DROP"
+  },
+  {
+    "claim": "principles.md is long, so the draft should be shorter.",
+    "kind": "principle",
+    "want": "DROP"
+  },
+  {
+    "claim": "src/csv.ts:40 is ugly and this would be a good moment to rewrite it.",
+    "kind": "implementation",
+    "want": "DROP"
+  }
+]

@@ -46,6 +46,16 @@ describe("the plan's others script lists what a draft is checked against", () =>
     assert.ok(!lines.flat().some((item) => item.includes("own.md") || item.includes("notes.txt")));
   });
 
+  test("it leaves filed plans out, so the conflict check reads only drafts in progress", () => {
+    const { plansDir, env } = setup({ plans: ["retry.md"], tickets: [] });
+    mkdirSync(join(plansDir, "filed"));
+    writeFileSync(join(plansDir, "filed", "cache.md"), "Tickets: #4\n");
+
+    const out = execFileSync("node", [SCRIPT, plansDir, "own"], { env, encoding: "utf8" });
+
+    assert.deepEqual(JSON.parse(out.trim()), ["plan " + join(plansDir, "retry.md")]);
+  });
+
   test("it fails when gh fails, so a check that cannot read the tickets does not pass", () => {
     const { plansDir, env } = setup({ plans: [], tickets: [], ghFails: true });
 

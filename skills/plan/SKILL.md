@@ -10,15 +10,42 @@ Plans an idea, `needs-planning`/`parked` ticket, or `prototype/<name>` branch in
 ## Steps
 
 - [ ] 1. **Principles first**: read `principles.md` and the docs named in `CLAUDE.md`/`AGENTS.md`. If the idea contradicts a principle, say so in your first reply - **quote the conflicting principle line** and the conflicting part first - and make resolving it the **first decision**: keep the principle and adapt the idea, or agree a **new principle** (landed first in its own PR, with new terms added to **Language**, before filing).
-- [ ] 2. **Load context**: for a ticket `#<n>`, open with the **Why** and **What** of its last `needs-planning:` comment; for `prototype/<name>`, treat its diff tests as requirements and each `TODO: stub` as a decision.
-- [ ] 3. **XY check** ([references/xy-check.md](references/xy-check.md)): write the goal (X) and ask (Y) as end-to-end examples. List three explicit branches as the first decision (least work first): **Refuse the case**, **Drop Y**, and **Build Y**.
-- [ ] 4. **Decision tree & interview** ([references/decision-tree.md](references/decision-tree.md), [references/question.md](references/question.md)): open every round with a short ASCII decision tree (`✓` settled, `→` asked now, `○` waiting) and ask **all independent ready decisions** in one round using `ask_user_question` (up to four questions per call). Reuse existing repo patterns without asking how, and decide ticket organization (size, order, stacking, gating, priority, closing) yourself.
-- [ ] 5. **Spike examples & settled state**: whenever spiking or proposing a design, show one concrete runnable **end-state example** covering existing cases with its command/output (or `not run`). Keep a **Settled** list in the scratch file; after compaction, re-read it and the user's first message before the next round.
+- [ ] 2. **Load context**: for a ticket `#<n>`, open with the **Why** and **What** of its last `needs-planning:` comment, and read its kept plan file (`rg -l "^Tickets:.*#<n>\b" "$(git rev-parse --path-format=absolute --git-common-dir)/../plans/filed"`) for why it was planned as it was; for `prototype/<name>`, treat its diff tests as requirements and each `TODO: stub` as a decision.
+- [ ] 3. **XY check** ([references/xy-check.md](references/xy-check.md)): write the goal (X) and ask (Y) as end-to-end examples. Run **Constraints** on each constraint X or Y inherits. List three explicit branches as the first decision (least work first): **Refuse the case**, **Drop Y**, and **Build Y**.
+- [ ] 4. **Decision tree & interview** ([references/decision-tree.md](references/decision-tree.md), [references/question.md](references/question.md)): open every round with a short ASCII decision tree (`✓` settled, `→` asked now, `○` waiting) and ask **all independent ready decisions** in one round, each with its own `ask` call in the shape of [references/question.md](references/question.md), a follow-up with `parent` set; keep researching while they are open, and take each final answer as it arrives. Reuse existing repo patterns without asking how, and decide ticket organization (size, order, stacking, gating, priority, closing) yourself.
+- [ ] 5. **Spike examples & settled state**: whenever spiking or proposing a design, show one concrete runnable **end-state example** covering existing cases with its command/output, proved as a fact. Build each spike on a local branch `spike/<slug>-<name>`, never pushed or deleted, and list every spike branch under `## Spikes` in the scratch file with what it proved and its fact ids. Before proposing a new method, option or verb, run the composition of existing calls that does the same job and show both side by side; propose the new surface only for what the composition cannot do. Keep a **Settled** list in the scratch file; after compaction, re-read it and the user's first message before the next round.
 - [ ] 6. **End-state-only ticket**: `## Solution` and `## Implementation criteria` state **end state and concrete usage examples only** - never include file paths, symbols, seams, test commands, or implementation steps ("how"), even if mentioned during the interview. Every criterion has a failing-before / passing-after case.
 - [ ] 7. **Conflict check & review**: after the user approves the draft, run `node scripts/others.mjs <plans-dir> <slug>`, start one read-only `subagent_spawn` per 10 items (`model: "claude-bridge/claude-sonnet-5-5@low"`, `skills: []`, `tools: ["read", "bash"]`) to check for conflicts, settle non-behavioral conflicts yourself (if none exist, proceed straight to review and filing without asking for confirmation), then review the draft before filing with one `subagent_spawn` (`model: "claude-bridge/claude-opus-5-5@high"`, or `claude-bridge/claude-fable-5-2@high` when the draft's Complexity is `high`; `skills: []`, `tools: ["read", "bash"]`) briefed with the draft, the conflict results and `principles.md`, and wait for its completion message. Put its findings into the draft and tell the user in one line.
-- [ ] 8. **File**: file the ticket (`tracker` skill) with **Base**, **Drafted against**, **How to validate**, blockers, and priority. File split tickets directly as `ready` (never `needs-planning`), each with its own Implementation criteria and **How to validate**, post the plan record as one comment, delete the scratch file, and stop.
+- [ ] 8. **File**: file the ticket (`tracker` skill) with **Base**, **Drafted against**, **How to validate**, blockers, and priority. File split tickets directly as `ready` (never `needs-planning`), each with its own Implementation criteria and **How to validate**, post the plan record as one comment, move the scratch file to `plans/filed/<slug>.md` with the first line `Tickets: #<n> …`, and stop.
+
+## Constraints
+
+Run it on each constraint the plan inherits, from `principles.md`, a ticket, a past benchmark or the prompt, before a design rests on it.
+
+- Enter it in the fact table's `constraints` with its text, where it was set, and the facts that show whether it fits this case.
+- For a past benchmark, show from facts whether it fits this context: the same workload, code path and data. Then ask the user with `ask` whether it is usable here and whether it matters, and record the answer word for word with `usable`.
+- Ask the user what establishes ground truth for this plan: the command, data or check that shows it worked. Enter the answer as a constraint.
+- When the design copies an existing API shape, such as a builder that repeats its verb at each level, enter that shape as a constraint with where it comes from, and ask whether to keep it.
+- A constraint the user drops leaves the plan, and no spike measures it.
+
+## Facts
+
+Every claim a reply rests on is a fact in the fact table: the scratch file's block opened with ` ```json facts `, in the shape of [references/facts.md](references/facts.md).
+
+- Before each reply, run `node scripts/facts.mjs plans/<slug>.md` from the repo. State only proved facts, each with its id, and show the rows the reply uses with their proof and status.
+- Give each fact a `scope`: `today` for what the code does now, `end` for what a spike shows the design can do. A `today` fact limits the plan only as a conflict with existing code: before saying the end state cannot do something, prove it with an `end` fact.
+- Keep the scratch file in the shape of [references/plan-file.md](references/plan-file.md): `facts.mjs` fails while a section is missing.
+- An unproved fact becomes a question or a spike, never a claim.
+- A later run that contradicts an earlier fact is the first line of the reply.
+
+## Objections
+
+- Object only with a principle, implementation or performance objection, entered in the fact table with the facts that prove it. Leave an objection about order, schedule, delay or effort out of the reply.
+- Before a reply that objects, run `node scripts/objection.mjs plans/<slug>.md`. Show only the objections it keeps, with their facts; with none kept, write `Objection: none`.
+- A performance objection rests on a perf fact: a spike on a benchmark the user accepted under **Constraints**, measured before and after.
+- When the classifier's prompt or model changes, run `node scripts/objection-agreement.mjs 10` and keep the change only when every case in `scripts/objection-cases.json` matches its label in 10 of 10 runs.
 
 ## Do
 
-- Edit repo files only for an agreed `principles.md` PR; never build code during planning.
+- Edit repo files only for an agreed `principles.md` PR and on spike branches; never build code during planning.
 - Keep **Attempted** as one line per dropped branch/option and why it was ruled out.
