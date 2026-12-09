@@ -15,7 +15,7 @@ claude auth login
 Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two entries under [Configuration](#configuration).
 
 - `PI_SERVER_NODE_VERSION=24.23.0` pins the Node runtime that `pi-better-subagents` installs for itself; without it the install fails on Node 26 with `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`. Required on Node 26.
-- Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md` and `~/.pi/agent/rules.json` into the installed package when they are missing; a file you already have at one of those paths stays.
+- Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md`, `~/.pi/agent/rules.json` and `~/.pi/agent/pi-goal.json` (unlimited automatic turns) into the installed package when they are missing; a file you already have at one of those paths stays.
 - `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
 
 ### What it installs
@@ -30,7 +30,6 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two
 | `@juicesharp/rpiv-todo` | the `todo` tool |
 | `@narumitw/pi-goal` | `/goal`, `goal_complete`, `goal_wait` |
 | `pi-background-tasks` | background shell tasks |
-| `pi-lens` | diagnostics, symbol search and its skills |
 | `pi-web-access` | `web_search`, `fetch_content` |
 | `@outputty/piqa` | `ask`, `reopen_question`, per-question agents and the native Glimpse questions window |
 | `@tigorhutasuhut/pi-rules` | path rules from `~/.pi/agent/rules/` |
@@ -136,10 +135,10 @@ Claude and Gemini Neon see these skills, and the rules, only inside pi. pi loads
 
 ```bash
 pi -p --model claude-bridge/claude-haiku-5-5 "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker, typescript
+# wallaby-cli, pi-advisor-flow, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker, typescript
 
 pi -p --model antigravity-acp/gemini-4-neon:medium "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, pi-lens-…, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker, typescript
+# wallaby-cli, pi-advisor-flow, audit, build, charts, documentation, herdr, plan, prototype, research, review, ticket, tracker, typescript
 
 pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKILL.md and give its title and the tool you used"
 # # charts

@@ -36,7 +36,6 @@
     "pi-background-tasks": "^2.6.10",
     "pi-better-subagents": "^0.44.4",
     "pi-claude-bridge": "^0.13.2",
-    "pi-lens": "^4.6.0",
     "pi-web-access": "^0.48.0"
   },
   "peerDependencies": {
@@ -66,8 +65,6 @@
       "node_modules/pi-background-tasks/dist/extensions/anthropic-attribution.js",
       "../../pi-background-tasks/dist/extensions/background-tasks.js",
       "node_modules/pi-background-tasks/dist/extensions/background-tasks.js",
-      "../../pi-lens/dist/index.js",
-      "node_modules/pi-lens/dist/index.js",
       "../../pi-web-access/dist",
       "node_modules/pi-web-access/dist",
       "../../context-mode/pi/index.js",
@@ -86,8 +83,6 @@
       "./skills/review",
       "./skills/ticket",
       "./skills/typescript",
-      "../../pi-lens/skills",
-      "node_modules/pi-lens/skills",
       "../../context-mode/pi/skills",
       "node_modules/context-mode/pi/skills"
     ]

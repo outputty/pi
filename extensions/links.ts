@@ -22,6 +22,7 @@ const RULE_LINKS: RuleLink[] = [
   { source: "system/rules.md", target: "AGENTS.md" },
   { source: "templates/rules/typescript.md", target: "rules/typescript.md" },
   { source: "templates/rules.json", target: "rules.json" },
+  { source: "templates/pi-goal.json", target: "pi-goal.json" },
 ];
 
 /** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */

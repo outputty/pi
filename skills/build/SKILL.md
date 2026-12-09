@@ -5,7 +5,7 @@ description: "Coordinates a build of one or more tickets: lists them as todos, u
 
 # build
 
-You coordinate; subagents build and review. The todo list is the build's single source of state: every step starts by marking its todo `in_progress` and ends by marking it `completed`. Build scripts live in `scripts/` beside this file; `tickets.mjs` lives in the repo's own tracker skill, `.agents/skills/tracker/references/`. `<skills>` is the absolute path of the folder that holds this skill's folder.
+You coordinate; subagents build, fix, and review. The `todo` list is the build's single observable source of state: **nothing happens outside a todo** - before running any PR fix, conflict resolution, merge, or ticket step, write every planned item into `todo`, mark each `in_progress` before starting it, and mark it `completed` when done. Build scripts live in `scripts/` beside this file; `tickets.mjs` lives in the repo's own tracker skill, `.agents/skills/tracker/references/`. `<skills>` is the absolute path of the folder that holds this skill's folder.
 
 ## Models
 
@@ -15,11 +15,11 @@ You coordinate; subagents build and review. The todo list is the build's single 
 
 ## Steps
 
-- [ ] 1. Run `tickets.mjs list` (or take the goal's tickets), then `pick.mjs --feature <branch> <tickets in order>`. Create one todo per `take`, in pick order, each `blockedBy` the one before when `pick.mjs` orders them. For `outdated`: run `tickets.mjs send-back <n> --why "<why>" --what "<what>"` and create no todo.
+- [ ] 1. **Populate the todo list first** (before any fix, merge, or build work): list any existing open PRs/fixes named by the goal, then run `tickets.mjs list` (or take the goal's tickets) and `pick.mjs --feature <branch> <tickets in order>`. Create one `todo` per open PR action and per `take`, in execution order, each `blockedBy` the one before when ordered. For `outdated`: run `tickets.mjs send-back <n> --why "<why>" --what "<what>"` and create no todo.
 - [ ] 2. **Unwrap a ticket when its todo starts**, never before:
   - Run `classify.mjs --ticket <n>` for `stack` and each layer's `complexity`.
   - Read the ticket and write its plan as todos, each `blockedBy` the one before: per layer a **build** todo and a **review** todo, then **master review**, then **merge and READY**. Add any other step the ticket needs (a spike, a migration check) as its own todo.
-- [ ] 3. **Build todo**: `git worktree add .worktrees/ticket-<n>-L<k> origin/<base>`, then `subagent_spawn({ name: "ticket-<n>-L<k>", model: <builder>, prompt: "ticket <n>, base <base>, feature <branch>, builder <you>[, layer <k>]", skills: ["<skills>/ticket/SKILL.md", "<skills>/documentation/SKILL.md", "<skills>/typescript/SKILL.md"], cwd: "<that worktree>", isolation: false })`. The child runs in the background and shares the repo's git directory, so `feed.mjs` and `ledger.mjs` see its work; its completion message wakes you.
+- [ ] 3. **Build or PR-fix todo**: never edit source files, resolve merge conflicts, or run test suites inline in the coordinator. Create a worktree off the repo's main checkout (`git worktree add <repo-root>/.worktrees/ticket-<n>-L<k> origin/<base>`, never nested inside another worktree), then `subagent_spawn({ name: "ticket-<n>-L<k>", model: <builder>, prompt: "ticket <n>, base <base>, feature <branch>, builder <you>[, layer <k>]", skills: ["<skills>/ticket/SKILL.md", "<skills>/documentation/SKILL.md", "<skills>/typescript/SKILL.md"], cwd: "<that worktree>", isolation: false })`. The child runs in the background and shares the repo's git directory, so `feed.mjs` and `ledger.mjs` see its work; its completion message wakes you.
 - [ ] 4. **Review todo**: `subagent_spawn({ name: "review-<n>-L<k>", model: <layer review>, prompt: "PR <pr>, ticket <n>", skills: ["<skills>/review/SKILL.md", "<skills>/typescript/SKILL.md"], tools: ["read", "bash", "todo"], cwd: "<repo checkout>", isolation: false })`. A child that ends `failed` runs again on the backup model. Read its last line:
   - `VERDICT: FINDINGS`: one todo per finding, continue the builder with `subagent_spawn({ session_id, prompt: "fix: <findings>" })`, then review again.
   - `VERDICT: HALT`: `tickets.mjs send-back`, delete the ticket's remaining todos with the reason.
@@ -35,6 +35,7 @@ You coordinate; subagents build and review. The todo list is the build's single 
 
 ## Do
 
+- Never end a turn with only a status sentence while todos remain: call the next tool (or `goal_wait` when waiting on background children/user input) in the same turn.
 - Answer a user question about a ticket with four headings: **Context**, **Now**, **End state**, **Example**.
 - Run `/goal clear` when the goal is reversed, or when every ticket is sent back or `HALT`ed.
 - Steer a running child by stopping it (`subagent_stop`) and continuing it with `subagent_spawn({ session_id, prompt })`.

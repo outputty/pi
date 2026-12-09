@@ -1,0 +1,8 @@
+{
+  "retryUsageLimits": false,
+  "rpc": { "enabled": false },
+  "continuationLimits": {
+    "automaticTurns": null,
+    "noProgressTurns": 3
+  }
+}
