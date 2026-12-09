@@ -12,7 +12,7 @@ Input: a topic. Output: a reference document `docs/research/<slug>.md` in a PR t
 
 Copy this checklist into your first reply and tick each item as it lands:
 
-- [ ] 1. Grill the user with `ask_user_question`, four per call, calls back to back: what the document must let `/plan` decide, what is already known, what is out of scope. Go on until every branch of the topic has an answer.
+- [ ] 1. Grill the user with `ask`, one call per question and a `parent` for each follow-up: what the document must let `/plan` decide, what is already known, what is out of scope. Go on until every branch of the topic has an answer.
 - [ ] 2. Split the topic into questions, and start one read-only `subagent_spawn` per question (`model: "claude-bridge/claude-sonnet-5-5"`, or `claude-haiku-5-5` for a lookup; `skills: []`), briefed with its question, the sources it may read and the check that proves a finding. Each agent returns its findings with the source of each.
 - [ ] 3. Sort the findings into categories with one `subagent_spawn` on `claude-bridge/claude-haiku-5-5`.
 - [ ] 4. Validate each finding against its source yourself. Redo, with a fresh agent, each question whose finding fails or cannot be validated.

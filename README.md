@@ -22,18 +22,19 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two
 
 `@outputty/pi` depends on these pi packages; npm installs them beside it and pi loads them through its manifest:
 
-| Package                              | Gives                                         |
-| ------------------------------------ | --------------------------------------------- |
-| `pi-claude-bridge`                   | Claude models through your Claude Code login  |
-| `pi-antigravity-acp-provider`        | Gemini Neon through Google Antigravity        |
-| `pi-better-subagents`                | `subagent_spawn` and the other subagent tools |
-| `@juicesharp/rpiv-todo`              | the `todo` tool                               |
-| `@juicesharp/rpiv-ask-user-question` | `ask_user_question`                           |
-| `@narumitw/pi-goal`                  | `/goal`, `goal_complete`, `goal_wait`         |
-| `pi-background-tasks`                | background shell tasks                        |
-| `pi-lens`                            | diagnostics, symbol search and its skills     |
-| `pi-web-access`                      | `web_search`, `fetch_content`                 |
-| `@tigorhutasuhut/pi-rules`           | path rules from `~/.pi/agent/rules/`          |
+| Package | Gives |
+| --- | --- |
+| `pi-claude-bridge` | Claude models through your Claude Code login |
+| `pi-antigravity-acp-provider` | Gemini Neon through Google Antigravity |
+| `pi-better-subagents` | `subagent_spawn` and the other subagent tools |
+| `@juicesharp/rpiv-todo` | the `todo` tool |
+| `@narumitw/pi-goal` | `/goal`, `goal_complete`, `goal_wait` |
+| `pi-background-tasks` | background shell tasks |
+| `pi-lens` | diagnostics, symbol search and its skills |
+| `pi-web-access` | `web_search`, `fetch_content` |
+| `@outputty/piqa` | `ask`, `reopen_question`, per-question agents and the native Glimpse questions window |
+| `@tigorhutasuhut/pi-rules` | path rules from `~/.pi/agent/rules/` |
+| `context-mode` | sandboxed code execution and FTS5 search that keep tool output out of the context |
 
 ## Quick Start
 
@@ -96,7 +97,7 @@ A build session takes one or more tickets under a `/goal` and keeps its state in
 
 ### Questions
 
-A builder that cannot go on returns `BLOCKED: <question>`. The build session adds a review todo, and a review subagent rules on it; a question that changes what you see or ship is asked in the build session's own pane, while every other todo keeps going.
+A builder that cannot go on returns `BLOCKED: <question>`. The build session adds a review todo, and a review subagent rules on it; a question that changes what you see or ship goes to `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme), while every other todo keeps going.
 
 ## Configuration
 
@@ -148,7 +149,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 1. **pi** finds the skills through `package.json`'s `pi.skills`, and also picks up `~/.agents/skills/` and the skills other pi packages ship. `init` sets `disable-model-invocation: true`, so the model is not offered it; you run it as `/skill:init`.
 2. **Claude** runs as Claude Code through `pi-claude-bridge`: pi's whole prompt, skill list included, is appended to Claude Code's, and pi's tools reach it as `mcp__custom-tools__*`. Claude Code's own skills and plugins stay out because of `CLAUDE_CODE_SAFE_MODE` (see [Configuration](#configuration)); without it, the output style of a Claude Code plugin reached the model in testing.
 3. **Gemini Neon** runs through `pi-antigravity-acp-provider` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
-4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent_spawn`, `todo`, `goal_wait`, `ask_user_question`.
+4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent_spawn`, `todo`, `goal_wait`, `ask`.
 
 ## Skills
 

@@ -22,8 +22,15 @@ describe("outputty loads as a pi package", () => {
       skillNames,
     );
     for (const path of ownSkills) assert.ok(existsSync(join(ROOT, path)), path);
+    const ownExtensions = pkg.pi.extensions.filter((path) => path.startsWith("./extensions/"));
+    assert.deepEqual(ownExtensions, ["./extensions/links.ts"]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
-    const entries = [...pkg.pi.extensions.slice(1), ...pkg.pi.skills.filter((path) => !path.startsWith("./skills/"))];
+    assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
+    assert.ok("@outputty/piqa" in pkg.dependencies);
+    const entries = [
+      ...pkg.pi.extensions.filter((path) => !path.startsWith("./extensions/")),
+      ...pkg.pi.skills.filter((path) => !path.startsWith("./skills/")),
+    ];
     const dependencies = Object.keys(pkg.dependencies);
     for (const entry of entries) {
       const hoisted = /^\.\.\/\.\.\/((?:@[^/]+\/)?[^/]+)\/(.+)$/.exec(entry);

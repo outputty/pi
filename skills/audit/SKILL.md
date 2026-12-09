@@ -19,13 +19,13 @@ Copy this checklist into your first reply and tick each item as it lands:
 - [ ] 5. Where the file disagrees with a rule, it wins and the report names the line.
 - [ ] 6. Take the standing lines the session started with. List each line that rules how a session behaves as not checked, with **Exploring**. Check each line that rules what is written in the code's comments and docstrings.
 - [ ] 7. Write every rule into the reply as one line: its group and its opening words. That list is the checklist the report answers, rule by rule.
-- [ ] 8. Set the scope: what the user named. With nothing named, ask which folders with one `ask_user_question`, offering the places the project's `AGENTS.md` gives for source and tests.
+- [ ] 8. Set the scope: what the user named. With nothing named, ask which folders with one blocking `ask`, offering the places the project's `AGENTS.md` gives for source and tests.
 - [ ] 9. List the files in scope by language, leaving out generated, vendored and built files, and name what was left out.
 - [ ] 10. A scope too large to read in one session is split by folder, one read-only `subagent_spawn` each (`model: "claude-bridge/claude-sonnet-5-5"`, `skills: []`). Its brief gives the paths of the rule files, its files, the facts from step 11 and the shape of a finding and of a question; it edits nothing, assumes nothing and returns its questions.
 - [ ] 11. List the facts a tool can state, each with the command that produced it, and write them to a scratch file in the scratch folder the project's `AGENTS.md` names: each class's and module's public surface from the compiler's emitted declarations or the language server; the names declared for each type and concept, tallied; what the repo's linter and compiler already report.
 - [ ] 12. Read every file. Judge **Structure**, **Docstrings and comments** and **Tests** by reading, with references from the language server; **Names** from the tally, against the **Language** section first.
 - [ ] 13. Record each discrepancy as a finding under the group of the rule it quotes, and each unclear case as a question, per the Do lines.
-- [ ] 14. Put every question to the user with `ask_user_question`, four per call, each naming its `file:line` and offering its readings as the options, with what each reading would make of the code.
+- [ ] 14. Put every question to the user with `ask`, one call per question, each naming its `file:line` and offering its readings as the options, with what each reading would make of the code.
 - [ ] 15. An answer turns the question into a finding or drops it. A question left open stays open in the report, and the plan holds only what no open question touches.
 - [ ] 16. Where the session cannot ask, the report lists the questions instead.
 - [ ] 17. Report in the shape of [references/report.md](references/report.md).
