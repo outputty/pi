@@ -4,7 +4,9 @@
 
 ### Minor Changes
 
-- Builds run on `pi-subagents` and `pi-intercom` in place of `pi-better-subagents`. The package ships `ticket` and `review` agents: each layer's ticket agent starts its own review, fixes the findings until the review passes, runs the master review on the last layer, and reports to the coordinator with `contact_supervisor`, so the coordinator reads one report per layer. Init no longer writes `piBetterHarness` settings, since background children load pi's extensions and providers themselves.
+- Builds run on `pi-subagents` and `pi-intercom` in place of `pi-better-subagents`. The package ships `ticket` and `review` agents: each layer's ticket agent starts its own review, fixes the findings until the review passes, runs the master review on the last layer, and alone reports to the build session: a line over `intercom` at each step, and its questions with `contact_supervisor`; review agents report only to it. The build session's todo list holds the tickets alone, `#<n> <title>`: in progress with the ticket agent's latest line, struck through once merged. Init no longer writes `piBetterHarness` settings, since background children load pi's extensions and providers themselves.
+
+- Takes `@outputty/piqa` 0.3.0: agents offer clickable choices, folded exchanges read as one line of what they did, the summary page lists each ticket as an executive summary, and the window's sidebar resizes and collapses. The plan skill's question guide writes the summary as ticket cards.
 
 ## 0.3.1
 

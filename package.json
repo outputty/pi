@@ -32,7 +32,7 @@
   "dependencies": {
     "@juicesharp/rpiv-todo": "^2.16.0",
     "@narumitw/pi-goal": "^0.55.12",
-    "@outputty/piqa": "^0.2.1",
+    "@outputty/piqa": "^0.3.0",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
     "context-mode": "^2.2.11",
     "pi-antigravity-acp-provider": "^0.1.25",

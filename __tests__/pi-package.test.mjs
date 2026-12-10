@@ -132,6 +132,8 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
     assert.equal(field("review", "thinking"), "medium");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
+    // Only the ticket agent reports to the build session.
+    assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
   });
 });
 
@@ -155,6 +157,11 @@ describe("the skills name pi's tools, not another harness's", () => {
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);
+    // The user's todo list holds the tickets alone, each showing its ticket agent's latest line.
+    assert.match(read("build"), /one todo per ticket, its subject `#<n> <ticket title>`/);
+    assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
+    assert.match(read("ticket"), /You alone report to the coordinator/);
+    assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
     assert.match(read("review"), /## Master review/);

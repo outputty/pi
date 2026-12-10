@@ -9,6 +9,8 @@ inheritGlobalContext: true
 inheritSkills: false
 skills: review, typescript
 tools: read, bash, todo
+# Only the ticket agent reports to the build session; findings go back to it alone.
+excludeTools: contact_supervisor, intercom
 timeoutMs: 5400000
 ---
 
