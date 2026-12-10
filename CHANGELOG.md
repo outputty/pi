@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.4.3
+
+### Patch Changes
+
+- Takes `@outputty/piqa` 0.4.0 and loads its `questions` skill, which replaces the plan skill's own question guide: every session with piqa now learns how to ask, not only plan sessions.
+
 ## 0.4.2
 
 ### Patch Changes
