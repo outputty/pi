@@ -1,7 +1,7 @@
 {
   "name": "@outputty/pi",
-  "version": "0.4.3",
-  "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with ticket agents that review their own PRs, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
+  "version": "0.4.4",
+  "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with builders that review their own PRs, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
   ],

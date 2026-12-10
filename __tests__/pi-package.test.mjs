@@ -114,25 +114,28 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
   });
 
   test("each agent names its file, reads the global rules, and gets its own skills and TypeScript", () => {
-    assert.deepEqual(readdirSync(AGENTS).sort(), ["review.md", "ticket.md"]);
-    for (const name of ["ticket", "review"]) {
+    assert.deepEqual(readdirSync(AGENTS).sort(), ["builder.md", "review.md"]);
+    for (const [name, skill] of [
+      ["builder", "ticket"],
+      ["review", "review"],
+    ]) {
       assert.equal(field(name, "name"), name);
       assert.equal(field(name, "inheritGlobalContext"), "true", name);
       const skills = field(name, "skills").split(", ");
-      assert.ok(skills.includes(name) && skills.includes("typescript"), name);
+      assert.ok(skills.includes(skill) && skills.includes("typescript"), name);
       for (const skill of skills) assert.ok(skillNames.includes(skill), skill);
     }
   });
 
-  test("the ticket agent starts only review agents and never asks the user; the review agent starts none", () => {
-    assert.equal(field("ticket", "allowNestedSubagents"), "true");
-    assert.equal(field("ticket", "allowedAgents"), "review");
-    assert.equal(field("ticket", "excludeTools"), "ask");
-    assert.equal(field("ticket", "model"), "claude-bridge/claude-sonnet-5-5");
+  test("the builder starts only review agents and never asks the user; the review agent starts none", () => {
+    assert.equal(field("builder", "allowNestedSubagents"), "true");
+    assert.equal(field("builder", "allowedAgents"), "review");
+    assert.equal(field("builder", "excludeTools"), "ask");
+    assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
     assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
     assert.equal(field("review", "thinking"), "medium");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
-    // Only the ticket agent reports to the build session.
+    // Only the builder reports to the build session.
     assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
   });
 });
@@ -175,7 +178,7 @@ describe("the skills name pi's tools, not another harness's", () => {
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);
-    // The user's todo list holds the tickets alone, each showing its ticket agent's latest line.
+    // The user's todo list holds the tickets alone, each showing its builder's latest line.
     assert.match(read("build"), /one todo per ticket, its subject `#<n> <ticket title>`/);
     assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
     assert.match(read("ticket"), /You alone report to the coordinator/);
