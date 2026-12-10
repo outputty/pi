@@ -23,7 +23,7 @@ describe("outputty loads as a pi package", () => {
     );
     for (const path of ownSkills) assert.ok(existsSync(join(ROOT, path)), path);
     const ownExtensions = pkg.pi.extensions.filter((path) => path.startsWith("./extensions/"));
-    assert.deepEqual(ownExtensions, ["./extensions/links.ts"]);
+    assert.deepEqual(ownExtensions, ["./extensions/links.ts", "./extensions/subagents.ts"]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
     assert.ok("@outputty/piqa" in pkg.dependencies);
@@ -161,6 +161,10 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("build"), /one todo per ticket, its subject `#<n> <ticket title>`/);
     assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
     assert.match(read("ticket"), /You alone report to the coordinator/);
+    // A run's status row names its ticket.
+    assert.match(read("build"), /label: "#<n> L<k>"/);
+    assert.match(read("build"), /never one workflow for several/);
+    assert.match(read("ticket"), /label: "#<n> L<k> review"/);
     assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);

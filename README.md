@@ -15,6 +15,7 @@ claude auth login
 Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the entry under [Configuration](#configuration).
 
 - Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md`, `~/.pi/agent/rules.json` and `~/.pi/agent/pi-goal.json` (unlimited automatic turns) into the installed package when they are missing; a file you already have at one of those paths stays.
+- Before each turn of a top-level session, outputty turns on `subagent` and `subagent_supervisor` when they are off, as in a session resumed from before `pi-subagents` was installed.
 - `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
 
 ### What it installs

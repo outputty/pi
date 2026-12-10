@@ -18,11 +18,11 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR and
   - Write the docs layer last (`documentation` skill), updating changed user docs, re-running changed snippets, and recording any rule departure in `CLAUDE.md`/`AGENTS.md`.
   - Run every Implementation criterion and **How to validate** and paste real outputs into the PR's **Solution**.
   - Run the merge classifier on Haiku: `gh pr diff <pr> > tmp/pr-<pr>.diff && pi -p --no-session --model claude-bridge/claude-haiku-5-5 @tmp/pr-<pr>.diff "Report exactly three lines on this diff: Public API change, Possibly breaking functionality, Major refactor."`
-- [ ] 7. **Review**: `subagent({ agent: "review", task: "PR <pr>, ticket <n>", label: "review-<n>-L<k>" })`, then `bg_wait` for it. A review child that ends `failed` runs again with `model: "claude-bridge/claude-opus-5-5:medium"`. Read its last line:
+- [ ] 7. **Review**: `subagent({ agent: "review", task: "PR <pr>, ticket <n>", label: "#<n> L<k> review" })`, then `bg_wait` for it. A review child that ends `failed` runs again with `model: "claude-bridge/claude-opus-5-5:medium"`. Read its last line:
   - `VERDICT: FINDINGS`: one todo per finding, fix and push them, then start a new review. When the same finding comes back after two fixes, ask the coordinator per Do.
   - `VERDICT: HALT`: send the ticket back per [references/blocked.md](references/blocked.md#principles-halt).
   - `VERDICT: PASS`: go on.
-- [ ] 8. **Master review**, when the task names `master <model>`: `subagent({ agent: "review", model: "<model>", task: "master ticket <n>, first PR <first>, last PR <last>", label: "master-<n>" })`, handled as step 7.
+- [ ] 8. **Master review**, when the task names `master <model>`: `subagent({ agent: "review", model: "<model>", task: "master ticket <n>, first PR <first>, last PR <last>", label: "#<n> master review" })`, handled as step 7.
 - [ ] 9. Return to the coordinator per [references/report.md](references/report.md): PR link, criteria outputs, the 3 classifier lines (on final PR), each review's verdict, 3 delivered lines, inferences, follow-ups, one line of what was skipped/unchecked, and the last line `VERDICT: PASS` or `HALT <n>`.
 
 ## Do
