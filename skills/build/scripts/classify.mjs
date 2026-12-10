@@ -4,9 +4,10 @@
  *
  * Usage: node classify.mjs --ticket <n>
  *
- * The labels `stack`, `no-stack` and `high` win over the classifier. Haiku answers the rest from the fixed prompt
- * in `classify/prompt.md`, and the answer is checked against the shape below before it prints:
- * `{"stack":bool,"layers":[{"title","complexity"}],"reason","source"}`.
+ * A ticket is one PR unless the change is large: Haiku estimates the lines it changes outside tests and docs, from the
+ * fixed prompt in `classify/prompt.md`, and only an estimate above STACK_ABOVE_LINES stacks, in the fewest layers of
+ * about LAYER_LINES each. The labels `stack`, `no-stack` and `high` win over both. The answer is checked against the
+ * shape below before it prints: `{"stack":bool,"lines":n,"layers":[{"title","complexity"}],"reason","source"}`.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -16,11 +17,16 @@ import { parseArgs } from "node:util";
 import { askModel } from "./lib/model-call.mjs";
 
 const RATINGS = ["simple", "standard", "high"];
+// A reviewer reads a PR of this size in one sitting, so a smaller change stays one PR.
+const STACK_ABOVE_LINES = 1000;
+const LAYER_LINES = 600;
 const PROMPT = join(dirname(fileURLToPath(import.meta.url)), "classify", "prompt.md");
 
 /** Throws unless the answer has the classifier's shape. */
 export function assertClassification(answer) {
   if (typeof answer.stack !== "boolean") throw new Error("classifier: stack must be true or false");
+  if (!Number.isInteger(answer.lines) || answer.lines < 1)
+    throw new Error("classifier: lines must be a positive whole number");
   if (!Array.isArray(answer.layers) || answer.layers.length === 0)
     throw new Error("classifier: layers must be a non-empty list");
   for (const layer of answer.layers) {
@@ -33,12 +39,39 @@ export function assertClassification(answer) {
     throw new Error("classifier: a ticket that is not stacked has one layer");
 }
 
+/** Returns the hardest complexity among layers. */
+function hardestOf(layers) {
+  return RATINGS[Math.max(...layers.map((layer) => RATINGS.indexOf(layer.complexity)))];
+}
+
+/** Joins neighbouring layers into `count` layers, each carrying its parts' titles and the hardest complexity. */
+function mergeLayers(layers, count) {
+  const size = Math.ceil(layers.length / count);
+  return Array.from({ length: Math.ceil(layers.length / size) }, (_, index) => {
+    const group = layers.slice(index * size, (index + 1) * size);
+    return { title: group.map((layer) => layer.title).join("; "), complexity: hardestOf(group) };
+  });
+}
+
+/**
+ * The size rule over the classifier's answer: a change of at most STACK_ABOVE_LINES is one PR, and a larger one has
+ * at most one layer per LAYER_LINES. A `stack` label keeps the classifier's cut.
+ */
+export function applySize(answer, labels) {
+  if (labels.some((label) => label.name === "stack")) return answer;
+  if (answer.lines <= STACK_ABOVE_LINES)
+    return { ...answer, stack: false, layers: [{ title: "whole ticket", complexity: hardestOf(answer.layers) }] };
+  const most = Math.ceil(answer.lines / LAYER_LINES);
+  if (answer.layers.length <= most) return answer;
+  return { ...answer, layers: mergeLayers(answer.layers, most) };
+}
+
 /** The user's labels over the classifier's answer: `stack` and `no-stack` set the stack, `high` rates every layer high. */
 export function applyLabels(answer, labels) {
   const names = labels.map((label) => label.name);
   const result = { ...answer, source: "classifier" };
   // One PR carries the hardest part of the cut it replaces.
-  const hardest = RATINGS[Math.max(...answer.layers.map((layer) => RATINGS.indexOf(layer.complexity)))];
+  const hardest = hardestOf(answer.layers);
   if (names.includes("no-stack"))
     Object.assign(result, {
       stack: false,
@@ -60,5 +93,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const answer = askModel("haiku", prompt);
   assertClassification(answer);
-  console.log(JSON.stringify(applyLabels(answer, issue.labels), null, 2));
+  console.log(JSON.stringify(applyLabels(applySize(answer, issue.labels), issue.labels), null, 2));
 }

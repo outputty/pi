@@ -366,6 +366,7 @@ describe("the build classifies a ticket", () => {
     const classify = await load(join(BUILD, "classify.mjs"));
     const answer = {
       stack: true,
+      lines: 2400,
       layers: [
         { title: "a", complexity: "simple" },
         { title: "b", complexity: "standard" },
@@ -383,8 +384,28 @@ describe("the build classifies a ticket", () => {
       [false, [{ title: "whole ticket", complexity: "standard" }], "label no-stack"],
     );
     assert.throws(
-      () => classify.assertClassification({ stack: false, layers: [answer.layers[0], answer.layers[1]] }),
+      () => classify.assertClassification({ stack: false, lines: 10, layers: [answer.layers[0], answer.layers[1]] }),
       /one layer/,
+    );
+  });
+
+  test("a change of at most 1000 lines is one PR, and a larger one has at most one layer per 600 lines, unless labelled stack", async () => {
+    const classify = await load(join(BUILD, "classify.mjs"));
+    const layers = ["a", "b", "c", "d", "e", "f"].map((title) => ({
+      title,
+      complexity: title === "e" ? "high" : "simple",
+    }));
+    const small = classify.applySize({ stack: true, lines: 300, layers, reason: "r" }, []);
+    assert.deepEqual([small.stack, small.layers], [false, [{ title: "whole ticket", complexity: "high" }]]);
+    const large = classify.applySize({ stack: true, lines: 1500, layers, reason: "r" }, []);
+    assert.deepEqual(large.layers, [
+      { title: "a; b", complexity: "simple" },
+      { title: "c; d", complexity: "simple" },
+      { title: "e; f", complexity: "high" },
+    ]);
+    assert.equal(
+      classify.applySize({ stack: true, lines: 300, layers, reason: "r" }, [{ name: "stack" }]).layers.length,
+      6,
     );
   });
 
