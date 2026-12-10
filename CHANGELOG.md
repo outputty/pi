@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.7.2
+
+### Patch Changes
+
+- 04f6179: Ships @outputty/piqa 0.5.0: the questions window's summary page opens with the reply that closed the session's latest turn.
+
 ## 0.7.1
 
 ### Patch Changes
