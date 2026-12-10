@@ -6,7 +6,7 @@ The full report goes on the PR, where the user and later sessions read it; the c
    - **PR**: `<PR URL>` (for a `stack` ticket, the bottom PR's URL)
    - **Criteria**: command + real output for each Implementation criterion and **How to validate**
    - **Classifier** _(final/top PR only)_: `Public API change`, `Possibly breaking functionality`, `Major refactor`
-   - **Reviews**: each review's verdict, and the findings fixed after it
+   - **Review**: its verdict, the findings it fixed, and each one it left unfixed with the ruling applied
    - **Delivered**: three lines of what shipped
    - **Inferences / follow-ups**: `Inferred:`, `Amended:`, `Deferred:` entries
    - **Skipped / unchecked**: one line of what was not run or checked
