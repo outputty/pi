@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  # Format only: the test suite drives the real pi, herdr and claude, which a hosted runner lacks.
+  # A merge publishes when its package.json version is not on npm yet; npm trusts this workflow by OIDC, so no token.
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          registry-url: "https://registry.npmjs.org"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - name: Find an unpublished version
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # npm view exits 1 with E404 for a version the registry lacks.
+          if ! npm view "@outputty/pi@$version" version > /dev/null 2>&1; then echo "unpublished=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.version.outputs.unpublished == 'true'
+        run: npm publish
+      - if: steps.version.outputs.unpublished == 'true'
+        run: |
+          git tag "v${{ steps.version.outputs.version }}"
+          git push origin "v${{ steps.version.outputs.version }}"
