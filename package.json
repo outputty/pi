@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with subagents, todos and reviews, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -31,7 +31,7 @@
   "dependencies": {
     "@juicesharp/rpiv-todo": "^2.16.0",
     "@narumitw/pi-goal": "^0.55.12",
-    "@outputty/piqa": "^0.2.0",
+    "@outputty/piqa": "^0.2.1",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
     "context-mode": "^2.2.11",
     "pi-antigravity-acp-provider": "^0.1.25",
