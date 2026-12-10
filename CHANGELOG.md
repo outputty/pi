@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.8.1
+
+### Patch Changes
+
+- Depends on `@outputty/piqa` ^0.8.0: answers wait for their section, a section's agent on Sonnet does the section's checks and spikes and reports back, question agents run on Sonnet, and `ask` refuses an example with a relative import.
+
 ## 0.8.0
 
 ### Minor Changes
