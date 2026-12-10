@@ -83,9 +83,9 @@ flowchart LR
 A build session takes one or more tickets under a `/goal`. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its builder's latest line beside it, a merged one is struck through, and the rest are pending.
 
 1. The session lists the tickets as todos in build order.
-2. When a ticket's turn comes, `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests and docs included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
+2. When a ticket's turn comes, `drift.mjs` checks that its plan was read on the branch the build starts from and that every path it names still exists; a stale ticket goes back to planning before any builder starts. Then `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests and docs included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
 3. Each build todo starts a builder in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. The builder opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. The builder fixes the findings and starts a new review until one passes, and sends the build session one line with `intercom` at each step, such as `#12 L1 of 2: review round 2, fixing 3 findings`. Only the builder reports to the build session; its review agents report to it alone.
+4. The builder opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. Before each review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It fixes the findings and starts a re-review of the fix commits alone until one passes, and sends the build session one line with `intercom` at each step, such as `#12 L1 of 2: review round 2, fixing 3 findings`. Only the builder reports to the build session; its review agents report to it alone.
 5. On the last layer, the builder also runs the master review, which checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
 6. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`.
 
@@ -133,10 +133,10 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 
 ## Skills
 
-- **plan**: interviews you and files one ticket with Implementation criteria.
+- **plan**: interviews you and files one ticket with Implementation criteria, its **Edge cases** decided, a **Touches** map of the code it reaches and its **Conflicts** with open tickets, verified on the ticket's Base.
 - **build**: coordinates a build, as above.
 - **ticket**: what a builder follows for one layer: build it, review it, fix the findings.
-- **review**: one PR, or a master review of a whole ticket.
+- **review**: one PR, a re-review of the fix commits after a round of findings, or a master review of a whole ticket.
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
 - **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets.
 - **typescript**: the TypeScript rules; the ticket and review agents get it with their own skill.
