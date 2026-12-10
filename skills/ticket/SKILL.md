@@ -5,7 +5,7 @@ description: "Builds one ticket, or one layer of a stack ticket, to a reviewed P
 
 # ticket
 
-Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR and returns a standalone summary to the coordinator. Your todo list is your plan: keep it current with the `todo` tool from the first step to the return. Scripts live in `../build/scripts/` (`layer.mjs`, `checks.mjs`, `drift.mjs`, `cleanup.mjs`, `feed.mjs`) and the repo's own tracker skill, `.agents/skills/tracker/references/` (`tickets.mjs`, `board.mjs`).
+Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, posts its report on the PR and returns one line to the coordinator. Your todo list is your plan: keep it current with the `todo` tool from the first step to the return. Scripts live in `../build/scripts/` (`layer.mjs`, `checks.mjs`, `drift.mjs`, `cleanup.mjs`, `feed.mjs`) and the repo's own tracker skill, `.agents/skills/tracker/references/` (`tickets.mjs`, `board.mjs`).
 
 ## Steps
 
@@ -28,7 +28,7 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR and
   - `VERDICT: HALT`: send the ticket back per [references/blocked.md](references/blocked.md#principles-halt).
   - `VERDICT: PASS`: go on.
 - [ ] 9. **Master review**, when the task names `master <model>`: `subagent({ agent: "review", model: "<model>", task: "master ticket <n>, first PR <first>, last PR <last>", label: "#<n> master review" })`, handled as step 8.
-- [ ] 10. Return to the coordinator per [references/report.md](references/report.md): PR link, criteria outputs, the 3 classifier lines (on final PR), each review's verdict, 3 delivered lines, inferences, follow-ups, one line of what was skipped/unchecked, and the last line `VERDICT: PASS` or `HALT <n>`.
+- [ ] 10. Report per [references/report.md](references/report.md): post the full report as a PR comment, then return one line and nothing else, `VERDICT: PASS #<n> L<k> PR <pr> - <what shipped>` or `HALT <n> - <why>`.
 
 ## Do
 

@@ -12,7 +12,7 @@ For replies explaining behaviour, fixes, or design choices:
 4. **Citations & labels**: cite read files as `path:line`, explicitly label inferred claims `inferred`, and mark unread/missing values `unreadable`.
 5. **Codes, formatting & objection**: prefix 3+ findings, options, or questions with `F1`/`O1`/`Q1`; write dashes as spaced hyphens (no em-dashes) and avoid markdown tables. Before building a proposal, state its strongest objection in one line labeled **Objection:**: a stray from `principles.md`, a conflict with existing code, or a measured performance loss, each with its proof; with none, write `Objection: none`.
 6. **Charts**: when asked for a file tree, flowchart, or Gantt chart, read the `charts` skill and draw it inside a `text` fence.
-7. **Recap**: end every reply - except a single fact, yes/no, or one-line status - with `## Recap` using these exact headings in order, one summary sentence each (`none` if empty):
+7. **Recap**: end every reply - except a single fact, yes/no, one-line status, or a build coordinator, which shows progress in its todo list - with `## Recap` using these exact headings in order, one summary sentence each (`none` if empty):
    - `### Problem` (include `- Path: <session start → current thread>`)
    - `### Assumptions`
    - `### Solution`

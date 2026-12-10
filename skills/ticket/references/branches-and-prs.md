@@ -8,5 +8,5 @@
 
 ## A `stack` ticket
 
-- Start layer 1 from the base: `git switch -c feature/<slug>-<ticket#>-l1 origin/<base>`; start each later layer from the layer below: `git switch -c feature/<slug>-<ticket#>-l<k>`.
-- Stack only a ticket the user labelled `stack`.
+- Start layer 1 from the base: `git switch -c feature/<slug>-<ticket#>-l1 origin/<base>`; start each later layer from the prompt's `below` branch: `git switch -c feature/<slug>-<ticket#>-l<k> origin/<below>`.
+- Stack a ticket whose prompt names a `layer`, and let GitHub show the stack: a PR body names no layer below it.

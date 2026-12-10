@@ -110,6 +110,8 @@ Subagents run in the background and load pi's own extensions and providers, so t
 
 `/skill:init` checks it with `skills/init/scripts/check.mjs` and, on your yes, adds the missing entries with `check.mjs --write`, which keeps a `.bak` of each file it changes and leaves an entry you set differently.
 
+- `OUTPUTTY_CONTEXT_CAP` - optional, default `200000`. A session that settles with more context tokens than this compacts, so a long-lived session such as a build coordinator re-reads at most about the cap on each turn. A model whose window is at or under the cap keeps pi's own threshold.
+
 ## How Claude and Antigravity load these skills
 
 Claude and Gemini Neon see these skills, and the rules, only inside pi. pi loads the skills from this package and the rules from `~/.pi/agent/AGENTS.md`, and puts both in its system prompt; both providers pass pi's prompt to the model, and the model opens a skill's `SKILL.md` with pi's own `read` tool.

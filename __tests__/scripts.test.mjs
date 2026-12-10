@@ -139,6 +139,13 @@ describe("the build scripts read state and do only what is missing", () => {
       { branch: "l3", onto: "l2" },
     ]);
     assert.throws(() => chain.chainFrom(prs, "l3", "main"), /no open PR for branch feature\/x/);
+    chain.requireLayerOnChain(chain.chainFrom(prs, "l3", "feature/x"), 3);
+    // Layer 2 opened on the feature branch, as #2093 was, is no stack.
+    const opened = [{ number: 5, headRefName: "l2", baseRefName: "feature/x" }];
+    assert.throws(
+      () => chain.requireLayerOnChain(chain.chainFrom(opened, "l2", "feature/x"), 2),
+      /layer 2 has 0 open layer PR\(s\) under it, not 1/,
+    );
   });
 
   test("checks tells a new error from one the base commit already prints", () => {

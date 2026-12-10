@@ -15,6 +15,15 @@ export function chainFrom(prs, topBranch, base) {
   return chain;
 }
 
+/** Refuses a stack layer whose PR does not sit on the layer below, which GitHub cannot link into one stack. */
+export function requireLayerOnChain(chain, layer) {
+  // Layer k of a stack has the k - 1 layers under it as open PRs; fewer means it was opened on the base.
+  if (chain.length === layer) return;
+  throw new Error(
+    `layer ${layer} has ${chain.length - 1} open layer PR(s) under it, not ${layer - 1}: start it from the layer below and publish with --below <that branch>`,
+  );
+}
+
 /** The branch the walk down from `topBranch` ends on: the base of the lowest PR that has a PR under it. */
 export function bottomBase(prs, topBranch) {
   const byHead = new Map(prs.map((pr) => [pr.headRefName, pr]));
