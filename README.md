@@ -26,7 +26,7 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | `pi-claude-bridge` | Claude models through your Claude Code login |
 | `pi-antigravity-acp-provider` | Gemini Neon through Google Antigravity |
 | `pi-subagents` | `subagent`, `subagent_supervisor` and `bg_wait`, and the `ticket` and `review` agents in `agents/` |
-| `pi-intercom` | `intercom` between pi sessions, and `contact_supervisor`, which a ticket agent reports to its build session with |
+| `pi-intercom` | `intercom` between pi sessions, which a ticket agent reports its progress to the build session with |
 | `@juicesharp/rpiv-todo` | the `todo` tool |
 | `@narumitw/pi-goal` | `/goal`, `goal_complete`, `goal_wait` |
 | `pi-background-tasks` | background shell tasks |
@@ -62,7 +62,7 @@ flowchart LR
   ticket -->|PR| review[layer review<br/>Neon medium / Opus medium]
   review -->|findings| ticket
   ticket -->|last layer| master[master review<br/>Opus high / Fable high]
-  ticket -.->|progress, questions, report| build
+  ticket -.->|intercom progress, questions, report| build
   build -->|READY| orch[orchestrator]
   orch -->|GO-AHEAD| build
   build -.->|question| you
@@ -79,12 +79,12 @@ flowchart LR
 
 ### A build
 
-A build session takes one or more tickets under a `/goal` and keeps its state in a todo list.
+A build session takes one or more tickets under a `/goal`. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its ticket agent's latest line beside it, a merged one is struck through, and the rest are pending.
 
-1. The first todos are the tickets, nothing more.
-2. When a ticket's turn comes, `classify.mjs` (Haiku) decides whether it is a stack and rates each layer `simple`, `standard` or `high`; the session writes the ticket's plan as todos: a build per layer, then merge.
+1. The session lists the tickets as todos in build order.
+2. When a ticket's turn comes, `classify.mjs` (Haiku) decides whether it is a stack and rates each layer `simple`, `standard` or `high`.
 3. Each build todo starts a ticket agent in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. The ticket agent opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. The ticket agent fixes the findings and starts a new review until one passes, and tells the build session each step in one line with `contact_supervisor`.
+4. The ticket agent opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. The ticket agent fixes the findings and starts a new review until one passes, and sends the build session one line with `intercom` at each step, such as `#12 L1 of 2: review round 2, fixing 3 findings`. Only the ticket agent reports to the build session; its review agents report to it alone.
 5. On the last layer, the ticket agent also runs the master review, which checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
 6. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`.
 
