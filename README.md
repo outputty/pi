@@ -1,6 +1,6 @@
 # outputty for pi
 
-outputty is a [pi](https://pi.dev) package that turns tickets into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with subagents, reviews every layer and the whole ticket, and leaves the PR for you to merge.
+outputty is a [pi](https://pi.dev) package that turns tickets into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with ticket agents that review and fix every layer and the whole ticket, and leaves the PR for you to merge.
 
 ## Installation
 
@@ -8,13 +8,12 @@ Install pi and Herdr first, then run:
 
 ```bash
 herdr integration install pi
-PI_SERVER_NODE_VERSION=24.23.0 pi install npm:@outputty/pi
+pi install npm:@outputty/pi
 claude auth login
 ```
 
-Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two entries under [Configuration](#configuration).
+Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the entry under [Configuration](#configuration).
 
-- `PI_SERVER_NODE_VERSION=24.23.0` pins the Node runtime that `pi-better-subagents` installs for itself; without it the install fails on Node 26 with `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`. Required on Node 26.
 - Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md`, `~/.pi/agent/rules.json` and `~/.pi/agent/pi-goal.json` (unlimited automatic turns) into the installed package when they are missing; a file you already have at one of those paths stays.
 - `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
 
@@ -26,7 +25,8 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the two
 | --- | --- |
 | `pi-claude-bridge` | Claude models through your Claude Code login |
 | `pi-antigravity-acp-provider` | Gemini Neon through Google Antigravity |
-| `pi-better-subagents` | `subagent_spawn` and the other subagent tools |
+| `pi-subagents` | `subagent`, `subagent_supervisor` and `bg_wait`, and the `ticket` and `review` agents in `agents/` |
+| `pi-intercom` | `intercom` between pi sessions, and `contact_supervisor`, which a ticket agent reports to its build session with |
 | `@juicesharp/rpiv-todo` | the `todo` tool |
 | `@narumitw/pi-goal` | `/goal`, `goal_complete`, `goal_wait` |
 | `pi-background-tasks` | background shell tasks |
@@ -58,10 +58,11 @@ flowchart LR
   you([you]) --> plan[plan session<br/>Opus]
   plan -->|ticket| tracker[(the repo's tracker)]
   tracker --> build[build session<br/>Sonnet · todos]
-  build -->|one per layer| builder[builder subagent<br/>Sonnet low / Opus low]
-  builder -->|PR| review[layer review<br/>Neon medium / Opus medium]
-  review -->|findings| builder
-  build --> master[master review<br/>Opus high / Fable high]
+  build -->|one per layer| ticket[ticket agent<br/>Sonnet low / Opus low]
+  ticket -->|PR| review[layer review<br/>Neon medium / Opus medium]
+  review -->|findings| ticket
+  ticket -->|last layer| master[master review<br/>Opus high / Fable high]
+  ticket -.->|progress, questions, report| build
   build -->|READY| orch[orchestrator]
   orch -->|GO-AHEAD| build
   build -.->|question| you
@@ -69,7 +70,7 @@ flowchart LR
 
 ### The pieces
 
-- **pi** is the agent in every Herdr pane and every subagent. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `pi update` updates both.
+- **pi** is the agent in every Herdr pane and every subagent; `pi-subagents` starts the subagents, and loads the `ticket` and `review` agents from `agents/`. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `pi update` updates both.
 - **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/`. `templates/rules/typescript.md` is linked there: the first time pi reads or edits a `.ts` file or a `tsconfig`, it loads the whole `typescript` skill, and it pauses an edit until the skill is in context. `templates/rules.json` keeps Claude Code's `~/.claude/rules/` out of pi.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
 - **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
@@ -81,53 +82,32 @@ flowchart LR
 A build session takes one or more tickets under a `/goal` and keeps its state in a todo list.
 
 1. The first todos are the tickets, nothing more.
-2. When a ticket's turn comes, `classify.mjs` (Haiku) decides whether it is a stack and rates each layer `simple`, `standard` or `high`; the session writes the ticket's plan as todos: build and review per layer, then the master review, then merge.
-3. Each build todo starts a builder subagent in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. Each review todo starts a review subagent with the `review` skill; it ends `VERDICT: PASS`, `FINDINGS` or `HALT`. Findings go back to the same builder.
-5. The master review checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
-6. The PR merges into the feature branch only under the orchestrator's `GO-AHEAD`.
+2. When a ticket's turn comes, `classify.mjs` (Haiku) decides whether it is a stack and rates each layer `simple`, `standard` or `high`; the session writes the ticket's plan as todos: a build per layer, then merge.
+3. Each build todo starts a ticket agent in its own worktree, with the `ticket` skill and its own todo list of criteria.
+4. The ticket agent opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. The ticket agent fixes the findings and starts a new review until one passes, and tells the build session each step in one line with `contact_supervisor`.
+5. On the last layer, the ticket agent also runs the master review, which checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
+6. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`.
 
 ### Models
 
-- **Builder**: `claude-sonnet-5-5:low`; a `high` layer `claude-opus-5-5:low`.
+- **Ticket agent**: `claude-sonnet-5-5:low`; a `high` layer `claude-opus-5-5:low`.
 - **Layer review**: `gemini-4-neon:medium`; `claude-opus-5-5:medium` when Neon fails.
 - **Master review**, **blocker review**, **plan review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
 - **Classifier**: `claude-haiku-5-5`.
 
 ### Questions
 
-A builder that cannot go on returns `BLOCKED: <question>`. The build session adds a review todo, and a review subagent rules on it; a question that changes what you see or ship goes to `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme), while every other todo keeps going.
+A ticket agent that cannot go on asks the build session with `contact_supervisor`. The build session adds a blocker todo, an `oracle` subagent rules on it, and the session answers with `subagent_supervisor`; a question that changes what you see or ship goes to `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme), while every other todo keeps going.
 
 ## Configuration
 
-1. Subagents start with `--no-extensions`, so they load their model's provider, the path rules and the todo list only from this map, in `~/.pi/agent/settings.json`. Each `npm:` name resolves to `~/.pi/agent/npm/node_modules/<name>`, where npm puts the packages `@outputty/pi` depends on:
+Subagents run in the background and load pi's own extensions and providers, so they need no settings of their own. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
 
-   ```json
-   {
-     "piBetterHarness": {
-       "subagents": {
-         "defaultTools": "read, bash, edit, write, web_search, fetch_content, todo, codemode",
-         "toolExtensions": {
-           "web_search": "npm:pi-web-access",
-           "fetch_content": "npm:pi-web-access",
-           "todo": "npm:@juicesharp/rpiv-todo"
-         },
-         "providerExtensions": {
-           "claude-bridge": ["npm:pi-claude-bridge", "npm:@tigorhutasuhut/pi-rules"],
-           "antigravity-acp": ["npm:pi-antigravity-acp-provider", "npm:@tigorhutasuhut/pi-rules"]
-         }
-       }
-     }
-   }
-   ```
+```json
+{ "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
+```
 
-2. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
-
-   ```json
-   { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
-   ```
-
-`/skill:init` checks both with `skills/init/scripts/check.mjs` and, on your yes, adds the missing entries with `check.mjs --write`, which keeps a `.bak` of each file it changes and leaves an entry you set differently.
+`/skill:init` checks it with `skills/init/scripts/check.mjs` and, on your yes, adds the missing entries with `check.mjs --write`, which keeps a `.bak` of each file it changes and leaves an entry you set differently.
 
 ## How Claude and Antigravity load these skills
 
@@ -148,15 +128,15 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 1. **pi** finds the skills through `package.json`'s `pi.skills`, and also picks up `~/.agents/skills/` and the skills other pi packages ship. `init` sets `disable-model-invocation: true`, so the model is not offered it; you run it as `/skill:init`.
 2. **Claude** runs as Claude Code through `pi-claude-bridge`: pi's whole prompt, skill list included, is appended to Claude Code's, and pi's tools reach it as `mcp__custom-tools__*`. Claude Code's own skills and plugins stay out because of `CLAUDE_CODE_SAFE_MODE` (see [Configuration](#configuration)); without it, the output style of a Claude Code plugin reached the model in testing.
 3. **Gemini Neon** runs through `pi-antigravity-acp-provider` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
-4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent_spawn`, `todo`, `goal_wait`, `ask`.
+4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent`, `contact_supervisor`, `todo`, `goal_wait`, `ask`.
 
 ## Skills
 
 - **plan**: interviews you and files one ticket with Implementation criteria.
 - **build**: coordinates a build, as above.
-- **ticket**: what a builder subagent follows for one layer.
+- **ticket**: what a ticket agent follows for one layer: build it, review it, fix the findings.
 - **review**: one PR, or a master review of a whole ticket.
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
 - **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets.
-- **typescript**: the TypeScript rules; builders and reviewers get it with their own skill.
+- **typescript**: the TypeScript rules; the ticket and review agents get it with their own skill.
 - **init**, **research**, **prototype**, **audit**, **documentation**, **charts**.
