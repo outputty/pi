@@ -25,10 +25,10 @@ Starts interactive pi sessions inside [Herdr](https://herdr.dev) with `scripts/s
 
 ### Screen layout
 
-The `(agents)` tab keeps `<repo>-orchestrator` in the left column and stacks `<repo>-builder-<k>` panes on the right (`--direction right` for builder 1, `--direction down` for subsequent builders). Plan, prototype and research sessions each open in their own tab.
+The `(agents)` tab keeps `<repo>-orchestrator` in the left column and stacks `<repo>-builder-<k>` panes on the right (`--direction right` for the first build session, `--direction down` for later ones). Plan, prototype and research sessions each open in their own tab.
 
 ## Do
 
-- Prefix every agent name with `<repo>-` for builders and orchestrator (Herdr agent names are workspace-global).
+- Prefix every agent name with `<repo>-` for build sessions and the orchestrator (Herdr agent names are workspace-global).
 - Never start a `build` or `build-loop` from a `plan`, `proto` or `research` session (`session.mjs` enforces this).
-- Use `herdr agent prompt <target> "<msg>"` for `READY #<n>`, `GO-AHEAD <branch>` and `STOP <branch>` handoffs. A builder asks the user its questions with `ask`, in its own questions window.
+- Use `herdr agent prompt <target> "<msg>"` for `READY #<n>`, `GO-AHEAD <branch>` and `STOP <branch>` handoffs. A build session asks the user its questions with `ask`, in its own questions window.

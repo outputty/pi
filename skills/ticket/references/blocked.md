@@ -17,7 +17,7 @@ When no source and no trial settles it, take the simpler shape and defer the res
 
 ## Amend or defer
 
-The ticket agent decides a ticket's scope itself: it chooses between amending, folding in and filing a new ticket on its own judgement.
+The builder decides a ticket's scope itself: it chooses between amending, folding in and filing a new ticket on its own judgement.
 
 - **Amend** a part that serves the ticket's own goal: edit this ticket's criteria and Solution in place with `gh issue edit`, comment what changed, and record `Amended: <what> - <why>` in the PR's Assumptions and in your return. Prefer it when the part ships in this PR at a small cost.
 - **Defer** liberally: an edge case, hardening, a lock, a second capability, an error mode, a defect that was there before, a part that waits on an undecided ruling, a finding beyond the Spec, and a part whose removal unblocks other tickets. Remove its criteria and tasks from this ticket, file them as a `ready` ticket per the `tracker` skill (a body in the template's shape, with Complexity, How to validate, **Drafted against** and `--blocked-by` this ticket when it needs it), and finish this ticket on the happy path. Record `Deferred: <part> - #<m>` the same way.

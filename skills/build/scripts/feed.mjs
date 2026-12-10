@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The live feed of a build: the ticket agent records each milestone, the build session reads them.
+ * The live feed of a build: the builder records each milestone, the build session reads them.
  *
  * Usage:
  *   node feed.mjs add <ticket> <event> ["<one line>"]    append a milestone: started, plan posted, layer pushed,
@@ -10,7 +10,7 @@
  *   node feed.mjs show [<ticket>] [--last <n>]           print the feed, oldest first
  *   node feed.mjs tail                                   print each new entry as it lands, for the Monitor tool
  *
- * The feed lives in the repo's git directory, shared by every worktree, so a ticket agent in its own worktree and
+ * The feed lives in the repo's git directory, shared by every worktree, so a builder in its own worktree and
  * the build session read the same file.
  */
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";

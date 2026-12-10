@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: "Builds one ticket, or one layer of a stack ticket, to a reviewed PR with its docs layer last: starts review subagents, fixes their findings until the review passes, and returns the PR and what it delivered. Run by the ticket agent a build coordinator starts."
+description: "Builds one ticket, or one layer of a stack ticket, to a reviewed PR with its docs layer last: starts review subagents, fixes their findings until the review passes, and returns the PR and what it delivered. Run by the builder a build coordinator starts."
 ---
 
 # ticket

@@ -31,7 +31,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Subagent briefs
 
-- Tell every delegated subagent to spawn no subagents of its own, except the build's ticket agent, which starts its review subagents, and to return every finding with how to validate it (`file:line` or a runnable command).
+- Tell every delegated subagent to spawn no subagents of its own, except a build's builder, which starts its review subagents, and to return every finding with how to validate it (`file:line` or a runnable command).
 
 ## Security & Principles
 

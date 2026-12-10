@@ -1,4 +1,4 @@
-/** The live feed of a build: one short line per milestone of a ticket, appended as the ticket agent reaches it. */
+/** The live feed of a build: one short line per milestone of a ticket, appended as the builder reaches it. */
 
 export const EVENTS = [
   "started",

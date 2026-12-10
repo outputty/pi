@@ -1,6 +1,6 @@
 # outputty for pi
 
-outputty is a [pi](https://pi.dev) package that turns tickets into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with ticket agents that review and fix every layer and the whole ticket, and leaves the PR for you to merge.
+outputty is a [pi](https://pi.dev) package that turns tickets into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds it with builders that review and fix every layer and the whole ticket, and leaves the PR for you to merge.
 
 ## Installation
 
@@ -26,8 +26,8 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | --- | --- |
 | `pi-claude-bridge` | Claude models through your Claude Code login |
 | `pi-antigravity-acp-provider` | Gemini Neon through Google Antigravity |
-| `pi-subagents` | `subagent`, `subagent_supervisor` and `bg_wait`, and the `ticket` and `review` agents in `agents/` |
-| `pi-intercom` | `intercom` between pi sessions, which a ticket agent reports its progress to the build session with |
+| `pi-subagents` | `subagent`, `subagent_supervisor` and `bg_wait`, and the `builder` and `review` agents in `agents/` |
+| `pi-intercom` | `intercom` between pi sessions, which a builder reports its progress to the build session with |
 | `@juicesharp/rpiv-todo` | the `todo` tool |
 | `@narumitw/pi-goal` | `/goal`, `goal_complete`, `goal_wait` |
 | `pi-background-tasks` | background shell tasks |
@@ -47,10 +47,10 @@ pi
 /skill:init                                        # once per repo: templates, labels, AGENTS.md, principles.md
 /skill:herdr plan CSV export on the reports page   # a plan tab opens; its interview files ticket #12
 /skill:tracker                                     # #12 buildable, with its /goal line
-/skill:herdr build #12                             # a builder tab opens and runs the /goal line
+/skill:herdr build #12                             # a build session tab opens and runs the /goal line
 ```
 
-The builder tab ends with a PR into a feature branch, and the orchestrator tab tells you it is `READY`.
+The build session's tab ends with a PR into a feature branch, and the orchestrator tab tells you it is `READY`.
 
 ## Core Concepts
 
@@ -59,11 +59,11 @@ flowchart LR
   you([you]) --> plan[plan session<br/>Opus]
   plan -->|ticket| tracker[(the repo's tracker)]
   tracker --> build[build session<br/>Sonnet · todos]
-  build -->|one per layer| ticket[ticket agent<br/>Sonnet low / Opus low]
-  ticket -->|PR| review[layer review<br/>Neon medium / Opus medium]
-  review -->|findings| ticket
-  ticket -->|last layer| master[master review<br/>Opus high / Fable high]
-  ticket -.->|intercom progress, questions, report| build
+  build -->|one per layer| builder[builder<br/>Sonnet low / Opus low]
+  builder -->|PR| review[layer review<br/>Neon medium / Opus medium]
+  review -->|findings| builder
+  builder -->|last layer| master[master review<br/>Opus high / Fable high]
+  builder -.->|intercom progress, questions, report| build
   build -->|READY| orch[orchestrator]
   orch -->|GO-AHEAD| build
   build -.->|question| you
@@ -71,34 +71,34 @@ flowchart LR
 
 ### The pieces
 
-- **pi** is the agent in every Herdr pane and every subagent; `pi-subagents` starts the subagents, and loads the `ticket` and `review` agents from `agents/`. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `pi update` updates both.
+- **pi** is the agent in every Herdr pane and every subagent; `pi-subagents` starts the subagents, and loads the `builder` and `review` agents from `agents/`. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, and loads its skills from `skills/`. `pi update` updates both.
 - **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/`. `templates/rules/typescript.md` is linked there: the first time pi reads or edits a `.ts` file or a `tsconfig`, it loads the whole `typescript` skill, and it pauses an edit until the skill is in context. `templates/rules.json` keeps Claude Code's `~/.claude/rules/` out of pi.
-- **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the builders. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
+- **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the build sessions. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
 - **Models** come from your subscriptions: Claude through Claude Code (`pi-claude-bridge`), Gemini Neon through Google Antigravity (`pi-antigravity-acp-provider`).
 - **The tracker** is each repo's own `tracker` skill, which `/skill:init` copies from `templates/skills/tracker/` into the repo's `.agents/skills/tracker/`; pi loads it once you trust the repo. The template files tickets as GitHub issues on a project board, reads the board ids under **This repo** in the repo's `AGENTS.md`, and can be edited per repo.
 - **GitHub** holds the work as PRs.
 
 ### A build
 
-A build session takes one or more tickets under a `/goal`. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its ticket agent's latest line beside it, a merged one is struck through, and the rest are pending.
+A build session takes one or more tickets under a `/goal`. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its builder's latest line beside it, a merged one is struck through, and the rest are pending.
 
 1. The session lists the tickets as todos in build order.
 2. When a ticket's turn comes, `classify.mjs` (Haiku) decides whether it is a stack and rates each layer `simple`, `standard` or `high`.
-3. Each build todo starts a ticket agent in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. The ticket agent opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. The ticket agent fixes the findings and starts a new review until one passes, and sends the build session one line with `intercom` at each step, such as `#12 L1 of 2: review round 2, fixing 3 findings`. Only the ticket agent reports to the build session; its review agents report to it alone.
-5. On the last layer, the ticket agent also runs the master review, which checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
+3. Each build todo starts a builder in its own worktree, with the `ticket` skill and its own todo list of criteria.
+4. The builder opens its PR and starts a review agent with the `review` skill, which ends `VERDICT: PASS`, `FINDINGS` or `HALT`. The builder fixes the findings and starts a new review until one passes, and sends the build session one line with `intercom` at each step, such as `#12 L1 of 2: review round 2, fixing 3 findings`. Only the builder reports to the build session; its review agents report to it alone.
+5. On the last layer, the builder also runs the master review, which checks the whole ticket's branch against the base its first layer targets: how the layers tie together, and `principles.md`.
 6. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`.
 
 ### Models
 
-- **Ticket agent**: `claude-sonnet-5-5:low`; a `high` layer `claude-opus-5-5:low`.
+- **Builder**: `claude-sonnet-5-5:low`; a `high` layer `claude-opus-5-5:low`.
 - **Layer review**: `gemini-4-neon:medium`; `claude-opus-5-5:medium` when Neon fails.
 - **Master review**, **blocker review**, **plan review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
 - **Classifier**: `claude-haiku-5-5`.
 
 ### Questions
 
-A ticket agent that cannot go on asks the build session with `contact_supervisor`. The build session adds a blocker todo, an `oracle` subagent rules on it, and the session answers with `subagent_supervisor`; a question that changes what you see or ship goes to `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme), while every other todo keeps going.
+A builder that cannot go on asks the build session with `contact_supervisor`. The build session marks the ticket blocked, an `oracle` subagent rules on it, and the session answers with `subagent_supervisor`; a question that changes what you see or ship goes to `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme), while every other todo keeps going.
 
 ## Configuration
 
@@ -135,7 +135,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 
 - **plan**: interviews you and files one ticket with Implementation criteria.
 - **build**: coordinates a build, as above.
-- **ticket**: what a ticket agent follows for one layer: build it, review it, fix the findings.
+- **ticket**: what a builder follows for one layer: build it, review it, fix the findings.
 - **review**: one PR, or a master review of a whole ticket.
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
 - **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets.

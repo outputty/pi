@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.4.4
+
+### Patch Changes
+
+- The agent that builds a layer is named `builder` (`agents/builder.md`), so the running agents list reads `builder · #1749 L7`; it still follows the `ticket` skill. Its task line drops the unused `builder <name>` field.
+
 ## 0.4.3
 
 ### Patch Changes
