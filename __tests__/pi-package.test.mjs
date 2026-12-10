@@ -23,7 +23,11 @@ describe("outputty loads as a pi package", () => {
     );
     for (const path of ownSkills) assert.ok(existsSync(join(ROOT, path)), path);
     const ownExtensions = pkg.pi.extensions.filter((path) => path.startsWith("./extensions/"));
-    assert.deepEqual(ownExtensions, ["./extensions/links.ts", "./extensions/subagents.ts"]);
+    assert.deepEqual(ownExtensions, [
+      "./extensions/links.ts",
+      "./extensions/subagents.ts",
+      "./extensions/context-cap.ts",
+    ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
     assert.ok("@outputty/piqa" in pkg.dependencies);
@@ -229,5 +233,25 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
     assert.match(read("review"), /one todo per axis, and one todo per finding/);
+  });
+
+  test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {
+    const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
+    const report = readFileSync(join(SKILLS, "ticket/references/report.md"), "utf8");
+    // The report lives on the PR; the coordinator re-reads only what it is given, on every later turn.
+    assert.match(report, /gh pr comment <pr> --body-file tmp\/report\.md/);
+    assert.match(report, /Return exactly one line and nothing else: `VERDICT: PASS #<n> L<k> PR <pr> - /);
+    assert.match(build, /never read a builder's output with `subagent_result`, `ctx_search` or `ctx_execute`/);
+    // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
+    assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
+    assert.match(
+      build,
+      /show progress through the todo list alone: write text to the user only to answer a question they asked/,
+    );
+    assert.match(build, /Answer a builder's `contact_supervisor` question before any other step/);
+    assert.match(
+      readFileSync(join(ROOT, "system/rules.md"), "utf8"),
+      /or a build coordinator, which shows progress in its todo list - with `## Recap`/,
+    );
   });
 });

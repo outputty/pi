@@ -3,7 +3,7 @@
  * Publishes a layer's branch as a PR, links a stack on GitHub, rebases a stack after a lower layer changed, and merges.
  *
  * Usage:
- *   node layer.mjs publish --base <base> [--below <branch>] [--stack] --title <title> --body-file <file>
+ *   node layer.mjs publish --base <base> [--below <branch>] [--stack --layer <k>] --title <title> --body-file <file>
  *   node layer.mjs restack --base <base> --top <branch> --changed <branch>
  *   node layer.mjs merge <pr> [--stack]     merges, then closes the ticket the PR's body closes
  *
@@ -11,7 +11,7 @@
  * Every command reads the state first and does only what is missing, so running it again is safe.
  */
 import { parseArgs } from "node:util";
-import { bottomBase, chainFrom, restackPlan } from "./lib/chain.mjs";
+import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
 import { ticketClosedBy } from "./lib/closing.mjs";
 import { print, run } from "./lib/shell.mjs";
 
@@ -48,6 +48,7 @@ function publish(flags) {
   const linked = [];
   if (flags.stack) {
     const chain = chainFrom(openPrs(), branch, flags.base);
+    if (flags.layer) requireLayerOnChain(chain, Number(flags.layer));
     // A first layer alone is not a stack yet, so there is nothing to link.
     if (chain.length > 1) {
       linked.push(...chain.map((pr) => pr.number));
@@ -110,6 +111,7 @@ const { positionals, values } = parseArgs({
     title: { type: "string" },
     "body-file": { type: "string" },
     stack: { type: "boolean" },
+    layer: { type: "string" },
   },
 });
 const [command, argument] = positionals;

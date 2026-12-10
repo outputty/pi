@@ -1,13 +1,14 @@
 # The build report
 
-Return this standalone summary to the coordinator (omit empty sections):
+The full report goes on the PR, where the user and later sessions read it; the coordinator gets one line, because every word it receives is re-read on each of its later turns.
 
-- **PR**: `<PR URL>` (for a `stack` ticket, the bottom PR's URL)
-- **Criteria**: command + real output for each Implementation criterion and **How to validate**
-- **Classifier** _(final/top PR only)_: `Public API change`, `Possibly breaking functionality`, `Major refactor`
-- **Reviews**: each review's verdict, and the findings fixed after it
-- **Delivered**: three lines of what shipped
-- **Inferences / follow-ups**: `Inferred:`, `Amended:`, `Deferred:` entries
-- **Skipped / unchecked**: one line of what was not run or checked
-- **Todos**: the final list, every todo `completed` or `deleted` with its reason
-- The last line: `VERDICT: PASS` when the last review passed, or `HALT <n>`
+1. Write `tmp/report.md` (omit empty sections):
+   - **PR**: `<PR URL>` (for a `stack` ticket, the bottom PR's URL)
+   - **Criteria**: command + real output for each Implementation criterion and **How to validate**
+   - **Classifier** _(final/top PR only)_: `Public API change`, `Possibly breaking functionality`, `Major refactor`
+   - **Reviews**: each review's verdict, and the findings fixed after it
+   - **Delivered**: three lines of what shipped
+   - **Inferences / follow-ups**: `Inferred:`, `Amended:`, `Deferred:` entries
+   - **Skipped / unchecked**: one line of what was not run or checked
+2. Post it on the PR: `gh pr comment <pr> --body-file tmp/report.md`.
+3. Return exactly one line and nothing else: `VERDICT: PASS #<n> L<k> PR <pr> - <what shipped, one sentence>` when the last review passed, or `HALT <n> - <why, one sentence>`.

@@ -53,6 +53,7 @@
     "extensions": [
       "./extensions/links.ts",
       "./extensions/subagents.ts",
+      "./extensions/context-cap.ts",
       "../../@outputty/piqa/extensions/index.ts",
       "node_modules/@outputty/piqa/extensions/index.ts",
       "../../@tigorhutasuhut/pi-rules/dist/index.js",
