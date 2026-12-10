@@ -20,8 +20,8 @@ When no source and no trial settles it, take the simpler shape and defer the res
 The builder decides a ticket's scope itself: it chooses between amending, folding in and filing a new ticket on its own judgement.
 
 - **Amend** a part that serves the ticket's own goal: edit this ticket's criteria and Solution in place with `gh issue edit`, comment what changed, and record `Amended: <what> - <why>` in the PR's Assumptions and in your return. Prefer it when the part ships in this PR at a small cost.
-- **Defer** liberally: an edge case, hardening, a lock, a second capability, an error mode, a defect that was there before, a part that waits on an undecided ruling, a finding beyond the Spec, and a part whose removal unblocks other tickets. Remove its criteria and tasks from this ticket, file them as a `ready` ticket per the `tracker` skill (a body in the template's shape, with Complexity, How to validate, **Drafted against** and `--blocked-by` this ticket when it needs it), and finish this ticket on the happy path. Record `Deferred: <part> - #<m>` the same way.
-- A part too loosely scoped to build is filed as `needs-planning` and waits for the user to plan it.
+- **Defer** liberally: an edge case, hardening, a lock, a second capability, an error mode, a defect that was there before, a part that waits on an undecided ruling, a finding beyond the Spec, and a part whose removal unblocks other tickets. Remove its criteria and tasks from this ticket, file them with `tickets.mjs file` per the `tracker` skill (a body in the template's whole shape, with Complexity, How to validate, **Drafted against** and `--blocked-by` this ticket when it needs it), and finish this ticket on the happy path. Record `Deferred: <part> - #<m>` the same way.
+- File every ticket with `tickets.mjs file` in the template's whole shape: a part whose outcome is decided is `ready`; a part with an undecided outcome lists its open questions under **Assumptions**, which files it `needs-planning`.
 - Only a finding on `principles.md` sends a ticket to planning for a principle, per Principles halt.
 
 ## Principles halt

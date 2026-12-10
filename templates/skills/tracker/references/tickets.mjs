@@ -9,6 +9,9 @@
  *   node tickets.mjs unpark <n>                 remove the parked label, keeping the others
  *   node tickets.mjs read <n>                   one ticket: body, labels, comments, open blockers, base, draft commit
  *   node tickets.mjs claim <n>                  assign it to you
+ *   node tickets.mjs file --title <t> --body-file <f> [--blocked-by <n,m>] [--stack]
+ *                                               file a ticket: ready when its body is settled, needs-planning when it
+ *                                               lists open questions under Assumptions; a stub is refused
  *   node tickets.mjs send-back <n> --why <text> --what <text>
  *                                               label it needs-planning, post the Why and What, print the plan prompt
  *
@@ -17,7 +20,8 @@
  */
 import { parseArgs } from "node:util";
 import { goalLines, isBuildable, orderTickets, renderList } from "./lib/order.mjs";
-import { baseOf, hasHowToValidate, planPrompt, sendBackComment } from "./lib/ticket.mjs";
+import { readFileSync } from "node:fs";
+import { baseOf, hasHowToValidate, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -103,9 +107,26 @@ function sendBack(number, why, what) {
   return { ticket: Number(number), commented: !posted, prompt: planPrompt(number, why, what) };
 }
 
+function fileTicket(title, bodyFile, blockedBy, isStack) {
+  const label = labelFor(readFileSync(bodyFile, "utf8"));
+  const labels = isStack && label === "ready" ? "ready,stack" : label;
+  const args = ["issue", "create", "--title", title, "--body-file", bodyFile, "--label", labels];
+  if (blockedBy) args.push("--blocked-by", blockedBy);
+  const url = gh(...args);
+  return { ticket: Number(url.split("/").at(-1)), label: labels, url };
+}
+
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { why: { type: "string" }, what: { type: "string" }, parked: { type: "boolean" } },
+  options: {
+    why: { type: "string" },
+    what: { type: "string" },
+    parked: { type: "boolean" },
+    title: { type: "string" },
+    "body-file": { type: "string" },
+    "blocked-by": { type: "string" },
+    stack: { type: "boolean" },
+  },
 });
 const [command, number] = positionals;
 if (command === "list") print(list(values.parked === true));
@@ -116,7 +137,9 @@ else if (command === "claim" && number) {
   gh("issue", "edit", number, "--add-assignee", "@me");
   print({ ticket: Number(number), claimed: true });
 } else if (command === "send-back" && number) print(sendBack(number, values.why ?? "", values.what ?? ""));
+else if (command === "file" && values.title && values["body-file"])
+  print(fileTicket(values.title, values["body-file"], values["blocked-by"], values.stack === true));
 else
   throw new Error(
-    "usage: tickets.mjs list [--parked] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text>",
+    "usage: tickets.mjs list [--parked] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | file --title <t> --body-file <f> [--blocked-by <n,m>] [--stack]",
   );

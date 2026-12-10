@@ -281,6 +281,20 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     assert.equal(body.baseOf("no base"), "main");
   });
 
+  test("a ticket files ready when settled, needs-planning when it lists open questions, and a stub or the bare template is refused", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.mjs"));
+    const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
+    assert.throws(() => ticket.labelFor(template), /needs its Implementation criteria/);
+    const settled =
+      "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### How to validate\n\nRun `laygo rows`.\n\n## Next\n\n### Implementation criteria\n\n- `laygo rows` prints 2 rows.\n";
+    assert.equal(ticket.labelFor(settled), "ready");
+    assert.equal(ticket.labelFor(settled.replace("None", "None open.")), "ready");
+    const open = settled.replace("None", "- Which key does the child take?");
+    assert.equal(ticket.labelFor(open), "needs-planning");
+    assert.deepEqual(ticket.openQuestions(open), ["Which key does the child take?"]);
+    assert.throws(() => ticket.labelFor(settled.replace("Run `laygo rows`.", "")), /needs its How to validate/);
+  });
+
   test("the board is read from a one-line Board entry and from a bullet-per-id layout", async () => {
     const board = await load(join(TRACKER, "lib/board.mjs"));
     // A one-line Board entry, as a repo's AGENTS.md writes it under **This repo**.
