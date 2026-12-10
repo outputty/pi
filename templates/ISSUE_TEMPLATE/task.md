@@ -63,4 +63,18 @@ labels: ready
 - Gating: `none`, or `<FLAG_NAME>`.
 - Complexity: `simple`, `standard` or `high`.
 - Base: `main`, or `prototype/<name>` - the branch on GitHub the build starts from.
-- Drafted against: the `main` commit the plan read, from `git rev-parse origin/main`.
+- Drafted against: the Base commit the plan read, from `git rev-parse origin/<base>`.
+
+### Edge cases
+
+<Each boundary case of the Solution's inputs with its decided outcome, one per line, each also a criterion above: empty, missing or null, the wrong type, several at once, each engine or layout the ticket reaches, and the existing behaviour it must keep. A case left undecided is an open question under Assumptions.>
+
+- `<input at the boundary>` → `<its outcome>`.
+
+### Touches
+
+<A map for the builder, read on the Base branch, with `path:line`: the helpers to reuse, the sibling code paths that must behave the same, the pinned tests that must stay green, and the doc lines that state the behaviour. A map, not a plan: it names where things are, never how to change them.>
+
+### Conflicts
+
+<"None", or each open ticket or PR that edits the same files, with the files and which one lands first.>
