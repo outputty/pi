@@ -154,6 +154,13 @@ describe("the skills name pi's tools, not another harness's", () => {
       for (const file of files) assert.doesNotMatch(readFileSync(file, "utf8"), OTHER_HARNESS, file);
     });
 
+  test("the plan skill asks in the shape of piqa's questions skill, which the package loads from piqa", () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    assert.ok(pkg.pi.skills.includes("node_modules/@outputty/piqa/skills"));
+    assert.ok(!existsSync(join(SKILLS, "plan/references/question.md")));
+    assert.match(readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"), /the `questions` skill from `@outputty\/piqa`/);
+  });
+
   test("every question to the user goes through piqa's ask, never a reply's text", () => {
     assert.match(readFileSync(join(ROOT, "system/rules.md"), "utf8"), /Put every question to the user with `ask`/);
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `ASK USER`, ask the user with `ask`/);
