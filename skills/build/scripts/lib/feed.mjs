@@ -6,9 +6,7 @@ export const EVENTS = [
   "layer pushed",
   "review started",
   "review returned",
-  "recheck",
   "docs",
-  "master review",
   "criteria",
   "ready",
 ];

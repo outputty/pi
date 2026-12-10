@@ -4,8 +4,8 @@
  *
  * Usage:
  *   node feed.mjs add <ticket> <event> ["<one line>"]    append a milestone: started, plan posted, layer pushed,
- *                                                        review started, review returned, recheck, docs,
- *                                                        master review, criteria, ready
+ *                                                        review started, review returned, docs, criteria,
+ *                                                        ready
  *   node feed.mjs report <ticket> <event> <file>         keep a report whole and add its milestone with the path
  *   node feed.mjs show [<ticket>] [--last <n>]           print the feed, oldest first
  *   node feed.mjs tail                                   print each new entry as it lands, for the Monitor tool

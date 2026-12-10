@@ -191,12 +191,22 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
   });
 
-  test("a builder checks its own diff before each review, and a re-review reads only the fix", () => {
+  test("a builder checks its own diff, then one review investigates and fixes in the same pass, with no re-review", () => {
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
-    assert.match(ticket, /Self-check before each review/);
-    assert.match(ticket, /re-review <first fix commit>\^\.\.<last fix commit>/);
+    const review = readFileSync(join(SKILLS, "review/SKILL.md"), "utf8");
+    assert.match(ticket, /Self-check before the review/);
+    assert.match(ticket, /\*\*Review\*\*, once/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
-    assert.match(readFileSync(join(SKILLS, "review/SKILL.md"), "utf8"), /## Re-review/);
+    assert.match(review, /\*\*Fix\*\*: fix every finding on the PR's branch/);
+    // The review edits the PR's branch itself, so it carries the edit tools.
+    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, edit, write, todo$/m);
+    for (const [name, text] of [
+      ["ticket", ticket],
+      ["review", review],
+      ["build", readFileSync(join(SKILLS, "build/SKILL.md"), "utf8")],
+    ]) {
+      assert.doesNotMatch(text, /re-review <|## Re-review|master review|VERDICT: FINDINGS/i, name);
+    }
   });
 
   test("every session files a ticket with tickets.mjs file, so a settled one is ready without another plan session", () => {
@@ -227,7 +237,6 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
-    assert.match(read("review"), /## Master review/);
     assert.match(read("review"), /VERDICT: HALT/);
     assert.match(read("ticket"), /one todo per Implementation criterion/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
