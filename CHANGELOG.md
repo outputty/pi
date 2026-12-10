@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.4.2
+
+### Patch Changes
+
+- Every question to the user goes through piqa's `ask`: the build session asks a blocker the blocker review could not settle in the questions window, under the ticket's section, instead of in the terminal, and the rules say so for every session.
+
 ## 0.4.1
 
 ### Patch Changes

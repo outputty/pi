@@ -24,7 +24,7 @@ Run it on each constraint the plan inherits, from `principles.md`, a ticket, a p
 
 - Enter it in the fact table's `constraints` with its text, where it was set, and the facts that show whether it fits this case.
 - For a past benchmark, show from facts whether it fits this context: the same workload, code path and data. Then ask the user with `ask` whether it is usable here and whether it matters, and record the answer word for word with `usable`.
-- Ask the user what establishes ground truth for this plan: the command, data or check that shows it worked. Enter the answer as a constraint.
+- Ask the user with `ask` what establishes ground truth for this plan: the command, data or check that shows it worked. Enter the answer as a constraint.
 - When the design copies an existing API shape, such as a builder that repeats its verb at each level, enter that shape as a constraint with where it comes from, and ask whether to keep it.
 - A constraint the user drops leaves the plan, and no spike measures it.
 

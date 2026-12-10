@@ -28,7 +28,7 @@ You coordinate; ticket agents build, review and fix, and report to you. The `tod
 
 - When a child asks with `contact_supervisor` (`need_decision`), or a step cannot go on, set the ticket todo's `activeForm` to `blocked: <what>`.
 - Review it on the blocker-review model: `subagent({ agent: "oracle", model, task: "<the question, the ticket, the options, principles.md>. Rule on it with its source, or answer ASK USER when it changes what the user sees or ships.", options: { context: "fresh" } })`. On a ruling, answer the child with `subagent_supervisor({ action: "reply", replyTo, message: "ANSWER: <ruling>" })`. A child whose question went unanswered returns `BLOCKED: <question>`; continue it with `subagent({ action: "resume", id, message: "ANSWER: <ruling>" })`.
-- On `ASK USER`, ask the user in your reply as plain text (`Q<k>`, the options, your recommendation, `Other: <write your own answer>`), keep the ticket `in_progress`, and go on with every ticket it does not block; when nothing is left to start, wait as in step 6. Apply the user's answer the same way as a ruling.
+- On `ASK USER`, ask the user with `ask` (`section: "#<n> <ticket title>"`, the question, the options with your recommendation first, and the blocker review's ruling in `description`), keep the ticket `in_progress`, and go on with every ticket it does not block; when nothing is left to start, wait as in step 6. The answer wakes you; apply it the same way as a ruling.
 
 ## Do
 
