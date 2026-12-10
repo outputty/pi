@@ -138,6 +138,6 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 - **ticket**: what a builder follows for one layer: build it, review it, fix the findings.
 - **review**: one PR, a re-review of the fix commits after a round of findings, or a master review of a whole ticket.
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
-- **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets.
+- **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets. `tickets.mjs file` files a settled ticket `ready` and one with open questions under **Assumptions** `needs-planning`, so a ticket a plan or build session settles needs no second plan session.
 - **typescript**: the TypeScript rules; the ticket and review agents get it with their own skill.
 - **init**, **research**, **prototype**, **audit**, **documentation**, **charts**.
