@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.4.1
+
+### Patch Changes
+
+- Each ticket agent runs as its own `subagent` call labelled with its ticket and layer, `#<n> L<k>`, and its reviews `#<n> L<k> review`, so the running agents list names the ticket each one builds.
+- A session resumed from before pi-subagents was installed gets `subagent` and `subagent_supervisor` again: outputty's extension turns them on before each agent run in a top-level session, and leaves a subagent's tools to its agent file.
+
 ## 0.4.0
 
 ### Minor Changes
