@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.7.3
+
+### Patch Changes
+
+- 6f6b5ec: Ships @outputty/piqa 0.6.0: the questions window's summary page lists every discussion round, the newest first, and opens one on a click.
+
 ## 0.7.2
 
 ### Patch Changes
