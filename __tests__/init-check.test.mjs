@@ -18,16 +18,11 @@ function check(agentDir, ...args) {
 }
 
 describe("init's check script reports pi's config and adds only what is missing", () => {
-  test("an empty agent folder misses every entry, and --write adds them all with the subagents' rules package", () => {
+  test("an empty agent folder misses every entry, and --write adds them all", () => {
     const agentDir = mkdtempSync(join(tmpdir(), "outputty-check-"));
     assert.ok(check(agentDir).config.every((entry) => entry.state === "missing"));
     const after = check(agentDir, "--write");
     assert.ok(after.config.every((entry) => entry.state === "ok"));
-    const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
-    assert.deepEqual(settings.piBetterHarness.subagents.providerExtensions["claude-bridge"], [
-      "npm:pi-claude-bridge",
-      "npm:@tigorhutasuhut/pi-rules",
-    ]);
     const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
     assert.equal(auth["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
     for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
@@ -35,13 +30,14 @@ describe("init's check script reports pi's config and adds only what is missing"
 
   test("a value the user set differently is reported and kept, and the file it sits in is backed up", () => {
     const agentDir = mkdtempSync(join(tmpdir(), "outputty-check-"));
-    const settings = { theme: "dark", piBetterHarness: { subagents: { toolExtensions: { todo: "npm:my-todo" } } } };
-    writeFileSync(join(agentDir, "settings.json"), JSON.stringify(settings));
+    const auth = { other: { type: "oauth" }, "claude-bridge": { type: "oauth" } };
+    writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth));
     const after = check(agentDir, "--write");
-    assert.equal(after.config.find((entry) => entry.key.endsWith("toolExtensions.todo")).state, "differs");
-    const written = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
-    assert.equal(written.piBetterHarness.subagents.toolExtensions.todo, "npm:my-todo");
-    assert.equal(written.theme, "dark");
-    assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "settings.json.bak"), "utf8")), settings);
+    assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
+    const written = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
+    assert.equal(written["claude-bridge"].type, "oauth");
+    assert.equal(written["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
+    assert.deepEqual(written.other, { type: "oauth" });
+    assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "auth.json.bak"), "utf8")), auth);
   });
 });

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.4.0
+
+### Minor Changes
+
+- Builds run on `pi-subagents` and `pi-intercom` in place of `pi-better-subagents`. The package ships `ticket` and `review` agents: each layer's ticket agent starts its own review, fixes the findings until the review passes, runs the master review on the last layer, and reports to the coordinator with `contact_supervisor`, so the coordinator reads one report per layer. Init no longer writes `piBetterHarness` settings, since background children load pi's extensions and providers themselves.
+
 ## 0.3.1
 
 ### Patch Changes

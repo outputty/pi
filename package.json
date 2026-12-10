@@ -1,7 +1,7 @@
 {
   "name": "@outputty/pi",
-  "version": "0.3.1",
-  "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with subagents, todos and reviews, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
+  "version": "0.4.0",
+  "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with ticket agents that review their own PRs, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
   ],
@@ -13,6 +13,7 @@
   "packageManager": "pnpm@11.20.0",
   "homepage": "https://github.com/outputty/pi#readme",
   "files": [
+    "agents",
     "extensions",
     "skills",
     "system",
@@ -36,8 +37,9 @@
     "context-mode": "^2.2.11",
     "pi-antigravity-acp-provider": "^0.1.25",
     "pi-background-tasks": "^2.6.10",
-    "pi-better-subagents": "^0.44.4",
     "pi-claude-bridge": "^0.13.2",
+    "pi-intercom": "^0.19.0",
+    "pi-subagents": "^0.90.0",
     "pi-web-access": "^0.48.0"
   },
   "peerDependencies": {
@@ -58,8 +60,10 @@
       "node_modules/pi-claude-bridge/src/index.ts",
       "../../pi-antigravity-acp-provider/extensions/index.ts",
       "node_modules/pi-antigravity-acp-provider/extensions/index.ts",
-      "../../pi-better-subagents/index.ts",
-      "node_modules/pi-better-subagents/index.ts",
+      "../../pi-subagents/bundle/index.js",
+      "node_modules/pi-subagents/bundle/index.js",
+      "../../pi-intercom/index.ts",
+      "node_modules/pi-intercom/index.ts",
       "../../@juicesharp/rpiv-todo/index.ts",
       "node_modules/@juicesharp/rpiv-todo/index.ts",
       "../../@narumitw/pi-goal/dist/index.ts",
@@ -87,7 +91,16 @@
       "./skills/ticket",
       "./skills/typescript",
       "../../context-mode/pi/skills",
-      "node_modules/context-mode/pi/skills"
-    ]
+      "node_modules/context-mode/pi/skills",
+      "../../pi-subagents/skills",
+      "node_modules/pi-subagents/skills",
+      "../../pi-intercom/skills",
+      "node_modules/pi-intercom/skills"
+    ],
+    "subagents": {
+      "agents": [
+        "./agents"
+      ]
+    }
   }
 }

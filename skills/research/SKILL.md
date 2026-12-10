@@ -13,8 +13,8 @@ Input: a topic. Output: a reference document `docs/research/<slug>.md` in a PR t
 Copy this checklist into your first reply and tick each item as it lands:
 
 - [ ] 1. Grill the user with `ask`, one call per question and a `parent` for each follow-up: what the document must let `/plan` decide, what is already known, what is out of scope. Go on until every branch of the topic has an answer.
-- [ ] 2. Split the topic into questions, and start one read-only `subagent_spawn` per question (`model: "claude-bridge/claude-sonnet-5-5"`, or `claude-haiku-5-5` for a lookup; `skills: []`), briefed with its question, the sources it may read and the check that proves a finding. Each agent returns its findings with the source of each.
-- [ ] 3. Sort the findings into categories with one `subagent_spawn` on `claude-bridge/claude-haiku-5-5`.
+- [ ] 2. Split the topic into questions, and start one read-only `subagent({ agent: "researcher", model: "claude-bridge/claude-sonnet-5-5", task })` per question (`claude-bridge/claude-haiku-5-5` for a lookup), briefed with its question, the sources it may read and the check that proves a finding. Each agent returns its findings with the source of each.
+- [ ] 3. Sort the findings into categories with one `subagent({ agent: "delegate", model: "claude-bridge/claude-haiku-5-5", task })`.
 - [ ] 4. Validate each finding against its source yourself. Redo, with a fresh agent, each question whose finding fails or cannot be validated.
 - [ ] 5. Ask the user each question the findings raise, per step 1, and research the answers.
 - [ ] 6. Write `docs/research/<slug>.md`: the topic, then each category with its findings, each with its source and how to validate it, then what stays unknown.

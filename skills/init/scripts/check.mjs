@@ -5,7 +5,7 @@
  * Usage: node check.mjs [--write]
  *
  * Prints { machine, config }: each machine check with `ok` and the `fix` command when it fails, and each config
- * entry of `~/.pi/agent/settings.json` and `auth.json` (under `PI_CODING_AGENT_DIR` when set) as "ok", "missing" or
+ * entry of `~/.pi/agent/auth.json` (under `PI_CODING_AGENT_DIR` when set) as "ok", "missing" or
  * "differs". --write adds only the missing entries, after copying each file it changes to `<file>.bak`; a
  * "differs" entry is the user's and stays.
  *
@@ -18,40 +18,8 @@ import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { print, run } from "../../build/scripts/lib/shell.mjs";
 
-const RULES_PACKAGE = "npm:@tigorhutasuhut/pi-rules";
-
 /** The entries outputty needs, as a file, a key path and the value at it. */
 const CONFIG_ENTRIES = [
-  {
-    file: "settings.json",
-    key: ["piBetterHarness", "subagents", "defaultTools"],
-    value: "read, bash, edit, write, web_search, fetch_content, todo, codemode",
-  },
-  {
-    file: "settings.json",
-    key: ["piBetterHarness", "subagents", "toolExtensions", "web_search"],
-    value: "npm:pi-web-access",
-  },
-  {
-    file: "settings.json",
-    key: ["piBetterHarness", "subagents", "toolExtensions", "fetch_content"],
-    value: "npm:pi-web-access",
-  },
-  {
-    file: "settings.json",
-    key: ["piBetterHarness", "subagents", "toolExtensions", "todo"],
-    value: "npm:@juicesharp/rpiv-todo",
-  },
-  {
-    file: "settings.json",
-    key: ["piBetterHarness", "subagents", "providerExtensions", "claude-bridge"],
-    value: ["npm:pi-claude-bridge", RULES_PACKAGE],
-  },
-  {
-    file: "settings.json",
-    key: ["piBetterHarness", "subagents", "providerExtensions", "antigravity-acp"],
-    value: ["npm:pi-antigravity-acp-provider", RULES_PACKAGE],
-  },
   { file: "auth.json", key: ["claude-bridge", "type"], value: "api_key" },
   { file: "auth.json", key: ["claude-bridge", "key"], value: "not-used" },
   { file: "auth.json", key: ["claude-bridge", "env", "CLAUDE_CODE_SAFE_MODE"], value: "1" },
@@ -81,7 +49,7 @@ function readMachineChecks() {
     {
       check: "pi package @outputty/pi",
       ok: packages.includes("npm:@outputty/pi"),
-      fix: "PI_SERVER_NODE_VERSION=24.23.0 pi install npm:@outputty/pi",
+      fix: "pi install npm:@outputty/pi",
     },
     { check: "herdr pi integration", ok: /^pi: current\b/m.test(herdr), fix: "herdr integration install pi" },
     { check: "Claude Code login", ok: JSON.parse(claude).loggedIn === true, fix: "claude auth login" },
@@ -113,7 +81,6 @@ function getValueAt(object, key) {
 /** Returns each config entry with its state against the files in `agentDir`. */
 function readConfigStates(agentDir) {
   const files = {
-    "settings.json": readJsonFile(join(agentDir, "settings.json")),
     "auth.json": readJsonFile(join(agentDir, "auth.json")),
   };
   return CONFIG_ENTRIES.map((entry) => {
