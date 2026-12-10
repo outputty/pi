@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.7.0
+
+### Minor Changes
+
+- 4e21900: The build coordinator receives one verdict line per builder, whose full report goes on the PR, and shows progress through the todo list only; a settled session past `OUTPUTTY_CONTEXT_CAP` (200k) compacts; a stack's layers open as GitHub stacked PRs and merge once with `layer.mjs merge <top PR> --stack`.
+
 ## 0.6.0
 
 ### Minor Changes
