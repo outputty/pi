@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.7.1
+
+### Patch Changes
+
+- 9379e53: Ships @outputty/piqa 0.4.1: a session that asks no question loads neither the questions window nor its page renderer.
+
 ## 0.7.0
 
 ### Minor Changes
