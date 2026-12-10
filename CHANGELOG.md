@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.4.5
+
+### Patch Changes
+
+- A ticket is one PR, tests and docs included, unless it is labelled `stack` or the classifier estimates more than 1000 changed lines outside tests and docs; a larger change stacks in the fewest layers of about 600 lines. A bug fix or a limited feature is always one PR, and docs are never a layer of their own.
+
 ## 0.4.4
 
 ### Patch Changes

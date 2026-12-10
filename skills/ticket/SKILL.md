@@ -30,4 +30,5 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR and
 - Leave merging and `READY` handoffs to the coordinator.
 - You alone report to the coordinator; your review agents report only to you. Each time one of your todos starts and each time a review returns, send one present-tense line: `intercom({ action: "send", to: "<coordinator>", message: "#<n> L<k> of <m>: <what is happening now>" })`, such as `#12 L1 of 2: review round 2, fixing 3 findings`.
 - When you cannot go on, add a todo for the question and ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` per [references/blocked.md](references/blocked.md#questions); its reply is `ANSWER: <ruling>`.
+- Ship tests and docs in the PR of the code they cover, never as a layer of their own.
 - Start no subagent other than the `review` agent, never ask the user directly, and never start a session of your own.
