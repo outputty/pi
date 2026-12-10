@@ -23,6 +23,6 @@ The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared un
 ## This repo
 
 - **Before a commit**: `pnpm format:check` and `pnpm test`.
-- **Version**: bump `version` in `package.json` for each change to `skills/`, `system/`, `templates/` or `dependencies` (patch for a fix, minor for new behaviour), and merging to `main` publishes it through `.github/workflows/release.yml`.
+- **Version**: for each change to `skills/`, `system/`, `templates/` or `dependencies`, run `pnpm changeset` (patch for a fix, minor for new behaviour), then `pnpm changeset version` in the same PR; merging to `main` publishes to npm, tags `v<version>` and creates the GitHub Release through `.github/workflows/release.yml`.
 - **Dependencies**: a pi package in `dependencies` has each of its `pi` entries listed twice in `package.json`, as `../../<package>/…` and `node_modules/<package>/…`.
 - **Reload**: an installed copy picks up a release after `pi update`.
