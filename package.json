@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with subagents, todos and reviews, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -25,7 +25,8 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --test '__tests__/*.test.mjs'"
+    "test": "node --test '__tests__/*.test.mjs'",
+    "release": "changeset publish"
   },
   "dependencies": {
     "@juicesharp/rpiv-todo": "^2.16.0",
@@ -43,6 +44,7 @@
     "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "prettier": "^3.9.4"
   },
   "pi": {
