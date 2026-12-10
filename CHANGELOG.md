@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.5.0
+
+### Minor Changes
+
+- Planning settles what reviews kept finding. A ticket carries **Edge cases** (each boundary case with its decided outcome), **Touches** (a `path:line` map of helpers to reuse, sibling paths, pinned tests and doc lines) and **Conflicts**, and the plan is verified on the ticket's Base before filing, with **Drafted against** the Base commit. The build session runs `drift.mjs` before starting a builder and sends a stale ticket back. Builders run a self-check (old names, docstrings, comments, PR body, edge-case tests) before each review, a review after a fix reads only the fix commits, and a review without a `VERDICT` line, such as a usage-limit reply, reruns on the backup model.
+
 ## 0.4.5
 
 ### Patch Changes

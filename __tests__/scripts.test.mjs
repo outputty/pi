@@ -229,6 +229,13 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.equal(body.classifyPath(false, ""), "gone");
     assert.equal(body.classifyPath(true, " a | 2 +-"), "changed");
     assert.equal(body.classifyPath(true, ""), "unchanged");
+    assert.equal(body.baseOf("- Base: `feature/kernel`\n"), "feature/kernel");
+    assert.equal(body.baseOf(text), "main");
+    assert.deepEqual(body.staleReasons(true, [{ path: "src/a.ts", state: "changed" }]), []);
+    assert.deepEqual(body.staleReasons(false, [{ path: "src/a.ts", state: "gone" }]), [
+      "drafted against a commit that is not on its Base",
+      "src/a.ts is gone",
+    ]);
   });
 });
 

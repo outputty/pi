@@ -175,6 +175,26 @@ describe("the skills name pi's tools, not another harness's", () => {
       );
   });
 
+  test("planning settles what reviews kept finding: a plan verified on Base, its edge cases, a map of the code and its conflicts", () => {
+    const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
+    for (const heading of ["### Edge cases", "### Touches", "### Conflicts"])
+      assert.ok(template.includes(heading), heading);
+    assert.match(template, /Drafted against: the Base commit/);
+    const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
+    assert.match(plan, /Verify on Base, then file/);
+    assert.match(plan, /\*\*Edge cases\*\*: for each input of the Solution/);
+    // A stale plan goes back before any builder starts.
+    assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
+  });
+
+  test("a builder checks its own diff before each review, and a re-review reads only the fix", () => {
+    const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
+    assert.match(ticket, /Self-check before each review/);
+    assert.match(ticket, /re-review <first fix commit>\^\.\.<last fix commit>/);
+    assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
+    assert.match(readFileSync(join(SKILLS, "review/SKILL.md"), "utf8"), /## Re-review/);
+  });
+
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);
