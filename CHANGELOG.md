@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.3.1
+
+### Patch Changes
+
+- Takes `@outputty/piqa` 0.2.1: sibling follow-ups no longer wait for each other, the session drops a replaced question with `drop_question`, answers on the user's word with `answer_question` and closes the window with `close_questions`, and plain-code examples show as code blocks. The plan skill's question guide drops a replaced question and records answers given in the conversation.
+
 ## 0.3.0
 
 ### Minor Changes

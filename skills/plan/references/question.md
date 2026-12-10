@@ -18,5 +18,6 @@ blocking  true only when the next step cannot start without the answer
 - Leave out an Other option: the user answers in their own words in the window's Ask box.
 - Group questions into sections that each unblock one piece of work, so a finished section can start while the user answers the rest.
 - When a final answer arrives, it comes with its follow-ups' answers: check them against the facts and `principles.md`, and go on with them or send one back with `reopen_question` and why.
+- When a new question replaces an earlier one, drop the earlier one with `drop_question` and why, so it holds back no answers in its tree; when the user gives an answer in the conversation, record it with `answer_question`.
 - When a section's last answer arrives, start that section's work, with a spike where one settles a fact; when it is done, rewrite the summary with `write_summary`.
 - When the user steers from the summary page, act on it across the plan: reopen, rewrite with `revise_question` or `revise_section`, or ask anew, then rewrite the summary.
