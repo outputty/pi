@@ -31,4 +31,4 @@ The `(agents)` tab keeps `<repo>-orchestrator` in the left column and stacks `<r
 
 - Prefix every agent name with `<repo>-` for builders and orchestrator (Herdr agent names are workspace-global).
 - Never start a `build` or `build-loop` from a `plan`, `proto` or `research` session (`session.mjs` enforces this).
-- Use `herdr agent prompt <target> "<msg>"` for `READY #<n>`, `GO-AHEAD <branch>` and `STOP <branch>` handoffs. A builder asks the user its questions in its own pane.
+- Use `herdr agent prompt <target> "<msg>"` for `READY #<n>`, `GO-AHEAD <branch>` and `STOP <branch>` handoffs. A builder asks the user its questions with `ask`, in its own questions window.

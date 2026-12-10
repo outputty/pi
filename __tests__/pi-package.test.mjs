@@ -154,6 +154,17 @@ describe("the skills name pi's tools, not another harness's", () => {
       for (const file of files) assert.doesNotMatch(readFileSync(file, "utf8"), OTHER_HARNESS, file);
     });
 
+  test("every question to the user goes through piqa's ask, never a reply's text", () => {
+    assert.match(readFileSync(join(ROOT, "system/rules.md"), "utf8"), /Put every question to the user with `ask`/);
+    assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `ASK USER`, ask the user with `ask`/);
+    for (const name of skillNames)
+      assert.doesNotMatch(
+        readFileSync(join(SKILLS, name, "SKILL.md"), "utf8"),
+        /in your reply as plain text|in its own pane/,
+        name,
+      );
+  });
+
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);

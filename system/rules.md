@@ -22,6 +22,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Questions
 
+- Put every question to the user with `ask` from `@outputty/piqa`, one call per question, never as text in a reply: the user answers in the questions window.
 - List every open topic first, then ask about **one named topic** per round.
 - On switching to a new topic, open with a fenced end-to-end example of that topic with its output, then `Settled:` with one bullet per prior answer.
 - End every question's options with `Other: <write your own answer>`.
