@@ -195,6 +195,20 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(readFileSync(join(SKILLS, "review/SKILL.md"), "utf8"), /## Re-review/);
   });
 
+  test("every session files a ticket with tickets.mjs file, so a settled one is ready without another plan session", () => {
+    for (const path of [
+      "skills/plan/SKILL.md",
+      "skills/build/SKILL.md",
+      "skills/ticket/references/blocked.md",
+      "templates/skills/tracker/SKILL.md",
+    ])
+      assert.match(readFileSync(join(ROOT, path), "utf8"), /tickets\.mjs file/, path);
+    assert.doesNotMatch(
+      readFileSync(join(ROOT, "templates/skills/tracker/SKILL.md"), "utf8"),
+      /- Create: `gh issue create/,
+    );
+  });
+
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);

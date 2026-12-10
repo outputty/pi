@@ -25,3 +25,45 @@ export function planPrompt(ticket, why, what) {
   const sentence = (text) => text.replace(/\s+/g, " ").trim().replace(/\.$/, "");
   return "/skill:plan " + ticket + " Why: " + sentence(why) + ". What: " + sentence(what) + ".";
 }
+
+/** The open questions listed under "## Assumptions": every line but blanks, "None" and the template's placeholder. */
+export function openQuestions(body) {
+  const section = /^## Assumptions\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(body)?.[1] ?? "";
+  return section
+    .split("\n")
+    .map((line) => line.replace(/^\s*[-*]\s*/, "").trim())
+    .filter((line) => line && !/^none\b/i.test(line) && !line.startsWith("<"));
+}
+
+/**
+ * The label a new ticket is filed with: "needs-planning" when it lists open questions, else "ready", which needs its
+ * Implementation criteria and How to validate.
+ *
+ * Raises:
+ *   Error: for a body with no open question and no criteria or no How to validate, which no build and no plan session
+ *     could start from.
+ */
+export function labelFor(body) {
+  if (openQuestions(body).length > 0) return "needs-planning";
+  // A settled ticket with nothing to check against is a stub, the gap a later plan session would have to fill.
+  const sectionLines = (heading) =>
+    (
+      new RegExp("^#{2,3} \\**" + heading + "\\**\\s*\\n([\\s\\S]*?)(?=^#{2,3} |(?![\\s\\S]))", "m").exec(body)?.[1] ??
+      ""
+    )
+      .split("\n")
+      .map((line) => line.trim())
+      // The template's own lines are placeholders in angle brackets, not content.
+      .filter((line) => line && !/<[^>\s][^>]*>/.test(line));
+  // Gating, Complexity, Base and Drafted against sit in the same list but are not cases a build can check.
+  const isMetadata = (line) => /^- (Gating|Complexity|Base|Drafted against):/.test(line);
+  if (!sectionLines("Implementation criteria").some((line) => line.startsWith("- ") && !isMetadata(line)))
+    throw new Error(
+      "a ticket with no open question needs its Implementation criteria; list what is undecided under Assumptions to file it needs-planning",
+    );
+  if (sectionLines("How to validate").length === 0)
+    throw new Error(
+      "a ticket with no open question needs its How to validate; list what is undecided under Assumptions to file it needs-planning",
+    );
+  return "ready";
+}

@@ -37,3 +37,4 @@ You coordinate; builders build, review and fix, and report to you. The `todo` li
 - Answer a user question about a ticket with four headings: **Context**, **Now**, **End state**, **Example**.
 - Run `/goal clear` when the goal is reversed, or when every ticket is sent back or `HALT`ed.
 - Steer a running child with `subagent({ action: "steer", id, message })`.
+- File a follow-up ticket with `tickets.mjs file` in the template's whole shape, from what the build already proved, so it is `ready`; list only what is undecided under its **Assumptions**.
