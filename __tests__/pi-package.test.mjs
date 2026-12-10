@@ -88,16 +88,53 @@ describe("outputty loads as a pi package", () => {
     const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
     assert.match(init, /ln -s <root>\/templates\/rules\/typescript\.md ~\/\.pi\/agent\/rules\/typescript\.md/);
     assert.match(init, /ln -s <root>\/templates\/rules\.json ~\/\.pi\/agent\/rules\.json/);
-    assert.match(readFileSync(join(SKILLS, "init/scripts/check.mjs"), "utf8"), /@tigorhutasuhut\/pi-rules/);
   });
 });
 
-test("subagent_spawn model strings give thinking as model@effort, the shorthand pi-better-subagents parses", () => {
+test("subagent model strings give thinking as provider/id:effort, the suffix pi-subagents parses", () => {
   for (const name of ["build", "plan"]) {
     const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
-    assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+:(low|medium|high)/, name);
-    assert.match(text, /claude-bridge\/claude-[a-z0-9.-]+@(low|medium|high)/, name);
+    assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+@(low|medium|high)/, name);
+    assert.match(text, /claude-bridge\/claude-[a-z0-9.-]+:(low|medium|high)/, name);
   }
+});
+
+describe("the ticket and review agents ship as pi-subagents agent files", () => {
+  const AGENTS = join(ROOT, "agents");
+  const frontmatterOf = (name) =>
+    /^---\n([\s\S]*?)\n---/.exec(readFileSync(join(AGENTS, name + ".md"), "utf8"))?.[1] ?? "";
+  const field = (name, key) => new RegExp("^" + key + ": (.*)$", "m").exec(frontmatterOf(name))?.[1];
+
+  test("package.json publishes agents/ and declares it as pi.subagents.agents", () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    assert.ok(pkg.files.includes("agents"));
+    assert.deepEqual(pkg.pi.subagents.agents, ["./agents"]);
+    assert.ok(!("pi-better-subagents" in pkg.dependencies));
+    assert.ok("pi-subagents" in pkg.dependencies && "pi-intercom" in pkg.dependencies);
+  });
+
+  test("each agent names its file, reads the global rules, and gets its own skills and TypeScript", () => {
+    assert.deepEqual(readdirSync(AGENTS).sort(), ["review.md", "ticket.md"]);
+    for (const name of ["ticket", "review"]) {
+      assert.equal(field(name, "name"), name);
+      assert.equal(field(name, "inheritGlobalContext"), "true", name);
+      const skills = field(name, "skills").split(", ");
+      assert.ok(skills.includes(name) && skills.includes("typescript"), name);
+      for (const skill of skills) assert.ok(skillNames.includes(skill), skill);
+    }
+  });
+
+  test("the ticket agent starts only review agents and never asks the user; the review agent starts none", () => {
+    assert.equal(field("ticket", "allowNestedSubagents"), "true");
+    assert.equal(field("ticket", "allowedAgents"), "review");
+    assert.equal(field("ticket", "excludeTools"), "ask");
+    assert.equal(field("ticket", "model"), "claude-bridge/claude-sonnet-5-5");
+    assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
+    assert.equal(field("review", "thinking"), "medium");
+    assert.doesNotMatch(field("review", "tools"), /subagent/);
+    // Only the ticket agent reports to the build session.
+    assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
+  });
 });
 
 describe("the skills name pi's tools, not another harness's", () => {
@@ -120,14 +157,18 @@ describe("the skills name pi's tools, not another harness's", () => {
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a ticket when its todo starts/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-neon@medium/);
-    assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5@low/);
-    // Builders and reviewers get only the skills they are given, so TypeScript is passed to both.
-    assert.equal(read("build").match(/<skills>\/typescript\/SKILL\.md/g).length, 2);
+    // The user's todo list holds the tickets alone, each showing its ticket agent's latest line.
+    assert.match(read("build"), /one todo per ticket, its subject `#<n> <ticket title>`/);
+    assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
+    assert.match(read("ticket"), /You alone report to the coordinator/);
+    assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
+    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
+    assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
     assert.match(read("review"), /## Master review/);
     assert.match(read("review"), /VERDICT: HALT/);
     assert.match(read("ticket"), /one todo per Implementation criterion/);
-    assert.match(read("ticket"), /BLOCKED: <question>/);
+    assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
+    assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
     assert.match(read("review"), /one todo per axis, and one todo per finding/);
   });
 });

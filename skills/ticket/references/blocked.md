@@ -26,9 +26,9 @@ The ticket agent decides a ticket's scope itself: it chooses between amending, f
 
 ## Principles halt
 
-When a finding on `principles.md` stands, from the coordinator's review or your own reading: stop the ticket, send it back per Send a ticket back with the finding's quoted principle and `file:line` as the Why and the principle the ticket needs agreed as the What, and return `HALT <n>` to the coordinator. Planning returns the ticket `ready` once the principle is settled, and its next build starts from the ticket as planned.
+When a finding on `principles.md` stands, from a review or your own reading: stop the ticket, send it back per Send a ticket back with the finding's quoted principle and `file:line` as the Why and the principle the ticket needs agreed as the What, and return `HALT <n>` to the coordinator. Planning returns the ticket `ready` once the principle is settled, and its next build starts from the ticket as planned.
 
-The planner and the coordinator's review judge each ruling, ticket and change against `principles.md`.
+The planner and the reviews judge each ruling, ticket and change against `principles.md`.
 
 ## Send a ticket back
 
@@ -47,8 +47,9 @@ When the code differs from what the plan assumed, such as a change that did not 
 
 Before any question to the user, read the open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms) and answer it from their bodies. Work a following ticket's Implementation criteria carry stays with that ticket: close this one with the comment `left to #<m>: <the part>`. A gate such as a budget that those criteria state is the gate.
 
-When no following ticket settles it, return `BLOCKED: <question>` to the coordinator, naming the PR, the layers pushed so far, the options and your recommendation, when:
+When no following ticket settles it, ask the coordinator with `contact_supervisor({ reason: "need_decision", message })`, naming the PR, the layers pushed so far, the options and your recommendation, when:
 
 - a fix fails twice after a real diagnosis (give both diagnoses);
+- a review finding comes back after two fixes.
 
-First finish every todo the question does not touch, then return. The coordinator continues this same conversation with `ANSWER: <ruling>`; apply it where it changes a step.
+Its reply is `ANSWER: <ruling>`; apply it where it changes a step. When no reply comes, finish every todo the question does not touch, then return `BLOCKED: <question>`; the coordinator resumes this run with the answer.

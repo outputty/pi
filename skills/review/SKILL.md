@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Reviews one PR against its ticket and principles.md (principles first, then claims, useless changes, and verbosity), or a whole ticket's branch in a master review. Use when asked to review a PR, branch, or diff, and as the build's review subagent."
+description: "Reviews one PR against its ticket and principles.md (principles first, then claims, useless changes, and verbosity), or a whole ticket's branch in a master review. Use when asked to review a PR, branch, or diff, and as the review subagent a ticket agent starts."
 ---
 
 # review
@@ -31,4 +31,4 @@ For `master ticket <n>, first PR <first>, last PR <last>`: once per ticket, afte
 
 - Judge only what the diff adds, moves, or removes; open every cited `file:line` before reporting and drop unproven findings.
 - Run one unified pass per PR; the master review is the one other pass, once per ticket.
-- Change no file, start no subagent, and ask the user nothing: findings go back to the coordinator.
+- Change no file, start no subagent, and ask the user nothing: findings go back to the ticket agent that started you.
