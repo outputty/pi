@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.11.3
+
+### Patch Changes
+
+- Depends on `@outputty/piqa` 0.9.0: a question's and a section's agent read every question of the session, with its answer and discussion.
+
 ## 0.11.2
 
 ### Patch Changes
