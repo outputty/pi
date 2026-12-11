@@ -198,6 +198,15 @@ describe("the skills name pi's tools, not another harness's", () => {
       );
   });
 
+  test("planning asks nothing a principle settles, and shows each question on the user's own program", () => {
+    const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
+    assert.match(
+      plan,
+      /When `principles\.md` settles a choice, decide it yourself, record it under \*\*Settled by principle\*\*/,
+    );
+    assert.match(plan, /A type test, a test file or an internal call is never a question's example/);
+  });
+
   test("planning settles what reviews kept finding: a plan verified on Base, its edge cases, a map of the code and its conflicts", () => {
     const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
     for (const heading of ["### Edge cases", "### Touches", "### Conflicts"])
