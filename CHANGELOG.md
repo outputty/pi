@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.11.4
+
+### Patch Changes
+
+- Depends on `@outputty/piqa` 0.10.0: a section's checks and spikes run in a background subagent the user can see.
+
 ## 0.11.3
 
 ### Patch Changes
