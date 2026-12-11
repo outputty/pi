@@ -69,7 +69,7 @@ const CASES = {
       placement: "agents",
       worktree: "ticket-" + request.ticket,
       model: SONNET,
-      thinking: "medium",
+      thinking: "low",
       prompt: buildPrompt(request, request.ticket),
     };
   },
@@ -81,7 +81,7 @@ const CASES = {
       placement: "agents",
       worktree: "build-loop",
       model: SONNET,
-      thinking: "medium",
+      thinking: "low",
       prompt: buildPrompt(request, ""),
     };
   },
