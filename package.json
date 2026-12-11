@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with builders that review their own PRs, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -33,7 +33,6 @@
     "@juicesharp/rpiv-todo": "^2.16.0",
     "@outputty/piqa": "^0.10.0",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
-    "context-mode": "^2.2.11",
     "pi-antigravity-acp-provider": "^0.1.25",
     "pi-background-tasks": "^2.6.10",
     "pi-claude-bridge": "^0.13.2",
@@ -76,9 +75,7 @@
       "../../pi-background-tasks/dist/extensions/background-tasks.js",
       "node_modules/pi-background-tasks/dist/extensions/background-tasks.js",
       "../../pi-web-access/dist",
-      "node_modules/pi-web-access/dist",
-      "../../context-mode/pi/index.js",
-      "node_modules/context-mode/pi/index.js"
+      "node_modules/pi-web-access/dist"
     ],
     "skills": [
       "./skills/audit",
@@ -93,8 +90,6 @@
       "./skills/review",
       "./skills/ticket",
       "./skills/typescript",
-      "../../context-mode/pi/skills",
-      "node_modules/context-mode/pi/skills",
       "../../pi-subagents/skills",
       "node_modules/pi-subagents/skills",
       "../../pi-intercom/skills",

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.15.0
+
+### Minor Changes
+
+- Drops the bundled `context-mode` extension and its skills. Its `ctx_*` tools and output cuts are gone; pi's `codemode` covers running code that keeps large output out of the context.
+
 ## 0.14.0
 
 ### Minor Changes

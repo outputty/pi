@@ -33,7 +33,6 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | `pi-web-access` | `web_search`, `fetch_content` |
 | `@outputty/piqa` | `ask`, `reopen_question`, per-question agents, the native Glimpse questions window, and the `questions` skill on how to ask |
 | `@tigorhutasuhut/pi-rules` | path rules from `~/.pi/agent/rules/` |
-| `context-mode` | sandboxed code execution and FTS5 search that keep tool output out of the context |
 
 ## Quick Start
 

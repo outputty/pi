@@ -32,6 +32,7 @@ describe("outputty loads as a pi package", () => {
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
     assert.ok("@outputty/piqa" in pkg.dependencies);
+    assert.ok(!("context-mode" in pkg.dependencies), "codemode keeps large output out of the context");
     const entries = [
       ...pkg.pi.extensions.filter((path) => !path.startsWith("./extensions/")),
       ...pkg.pi.skills.filter((path) => !path.startsWith("./skills/")),
@@ -369,7 +370,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     // The report lives on the PR; the coordinator re-reads only what it is given, on every later turn.
     assert.match(report, /gh pr comment <pr> --body-file tmp\/report\.md/);
     assert.match(report, /Return exactly one line and nothing else: `VERDICT: PASS <run> PR <pr> - /);
-    assert.match(build, /never read a builder's output with `subagent_result`, `ctx_search` or `ctx_execute`/);
+    assert.match(build, /never read a builder's output with `subagent_result`;/);
     // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
     assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
     assert.match(
