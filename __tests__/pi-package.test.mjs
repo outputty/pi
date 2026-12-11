@@ -119,9 +119,10 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
   });
 
   test("each agent names its file, reads the global rules, and gets its own skills and TypeScript", () => {
-    assert.deepEqual(readdirSync(AGENTS).sort(), ["builder.md", "review.md"]);
+    assert.deepEqual(readdirSync(AGENTS).sort(), ["builder.md", "planner.md", "review.md"]);
     for (const [name, skill] of [
       ["builder", "ticket"],
+      ["planner", "plan"],
       ["review", "review"],
     ]) {
       assert.equal(field(name, "name"), name);
@@ -142,6 +143,23 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.doesNotMatch(field("review", "tools"), /subagent/);
     // Only the builder reports to the build session.
     assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
+  });
+
+  test("a ticket sent back is planned headless first, and only a run that needs the user becomes a plan tab forked from it", () => {
+    // The planner asks the user nothing and starts only the plan skill's own scouts and oracle.
+    assert.equal(field("planner", "model"), "claude-bridge/claude-opus-5-5");
+    assert.equal(field("planner", "excludeTools"), "ask, contact_supervisor, intercom");
+    assert.equal(field("planner", "allowedAgents"), "scout, oracle");
+    const plan = readFileSync(join(ROOT, "skills/plan/SKILL.md"), "utf8");
+    assert.match(plan, /## Auto mode/);
+    assert.match(plan, /end with one line, `NEEDS USER #<n>: <each question in one clause>`/);
+    assert.match(plan, /end with one line, `PLANNED #<n> - <ticket url>, blocked by <tickets or none>`/);
+    assert.match(plan, /When the first message says `resume`, the session is a fork of an auto run/);
+    const build = readFileSync(join(ROOT, "skills/build/SKILL.md"), "utf8");
+    assert.match(build, /subagent\(\{ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>"/);
+    assert.match(build, /session\.mjs plan --ticket <n> --fork <the run's Session file>/);
+    assert.match(build, /Open no plan session yourself/);
+    assert.doesNotMatch(build, /delete its todo with the reason and start no builder/);
   });
 });
 

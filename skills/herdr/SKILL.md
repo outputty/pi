@@ -20,7 +20,7 @@ Starts interactive pi sessions inside [Herdr](https://herdr.dev) with `scripts/s
 - **Build loop** (agents tab): `build-loop --feature <branch>` (`--go-ahead` optional), which sends `/skill:build Feature branch: <branch>`: every buildable ticket
 - **Orchestrator** (agents tab, primary checkout): `orchestrator [--prompt "<line>"]`
 - **Research** (own tab): `research --slug <slug> --topic "<topic>"`
-- **Plan** (own tab): `plan --ticket <n> --why "<why>" --what "<what>"` or `plan --idea "<idea>" --slug <slug>`
+- **Plan** (own tab): `plan --ticket <n> --why "<why>" --what "<what>"` or `plan --idea "<idea>" --slug <slug>`; `plan --ticket <n> --fork <session file>` continues a headless planner's run and asks the user what it left open
 - **Prototype** (own tab): `proto --ticket <n>` or `proto --slug <slug> --idea "<idea>"`
 
 ### Screen layout

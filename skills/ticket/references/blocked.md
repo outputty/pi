@@ -32,7 +32,7 @@ The planner and the reviews judge each ruling, ticket and change against `princi
 
 ## Send a ticket back
 
-Send a ticket back, cut or halted with `tickets.mjs send-back <n> --why "<the premise, ruling or constraint that stops the build, with the ticket line or `file:line`>" --what "<what the ticket now needs: the work left, the choice planning must make, the tickets it touches>"`, which posts the `needs-planning:` comment, and return `HALT <n>` to the coordinator, which tells the user; the plan session starts when the user picks it. The script takes a send-back or a plan prompt that carries a Why and a What. Return to the coordinator.
+Send a ticket back, cut or halted with `tickets.mjs send-back <n> --why "<the premise, ruling or constraint that stops the build, with the ticket line or `file:line`>" --what "<what the ticket now needs: the work left, the choice planning must make, the tickets it touches>"`, which posts the `needs-planning:` comment, and return `HALT <n>` to the coordinator, which tells the user; the coordinator re-plans it with a headless planner, and opens a plan session for the user only when that planner needs them. The script takes a send-back or a plan prompt that carries a Why and a What. Return to the coordinator.
 
 ## Blocked mid-build
 
