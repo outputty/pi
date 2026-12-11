@@ -31,7 +31,6 @@
   },
   "dependencies": {
     "@juicesharp/rpiv-todo": "^2.16.0",
-    "@narumitw/pi-goal": "^0.55.12",
     "@outputty/piqa": "^0.8.0",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
     "context-mode": "^2.2.11",
@@ -68,8 +67,6 @@
       "node_modules/pi-intercom/index.ts",
       "../../@juicesharp/rpiv-todo/index.ts",
       "node_modules/@juicesharp/rpiv-todo/index.ts",
-      "../../@narumitw/pi-goal/dist/index.ts",
-      "node_modules/@narumitw/pi-goal/dist/index.ts",
       "../../pi-background-tasks/dist/extensions/anthropic-attribution.js",
       "node_modules/pi-background-tasks/dist/extensions/anthropic-attribution.js",
       "../../pi-background-tasks/dist/extensions/background-tasks.js",

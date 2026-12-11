@@ -55,13 +55,11 @@ describe("the herdr session script starts each case by its rules", () => {
     );
   });
 
-  test("a builder takes the lowest free number, in the agents tab, on Sonnet, with its goal as the first message", () => {
+  test("a builder takes the lowest free number, in the agents tab, on Sonnet, with /skill:build as the first message", () => {
     const started = session([
       "build",
       "--ticket",
       "5",
-      "--goal",
-      "/goal ticket #5 is built",
       "--feature",
       "feature/x",
       "--go-ahead",
@@ -79,7 +77,7 @@ describe("the herdr session script starts each case by its rules", () => {
       "--thinking",
       "medium",
     ]);
-    assert.equal(started.prompt, "/goal ticket #5 is built Feature branch: feature/x GO-AHEAD feature/x");
+    assert.equal(started.prompt, "/skill:build 5 Feature branch: feature/x GO-AHEAD feature/x");
   });
 
   test("there is no question case: a builder asks in its own pane", () => {
@@ -112,12 +110,15 @@ describe("the herdr session script starts each case by its rules", () => {
     lib.forbidBuildFrom("plan", "plan-1769");
   });
 
-  test("a session whose agent exists is not started again, and a goal over 4000 characters is refused", () => {
+  test("a session whose agent exists is not started again", () => {
     assert.equal(session(["orchestrator", "--agents", "shop-orchestrator"]).status, "exists");
-    assert.throws(
-      () => session(["build-loop", "--goal", "/goal " + "x".repeat(4000), "--agents", "x"]),
-      /keep it under 4000/,
-    );
+  });
+
+  test("a build loop names no ticket, so the build takes every buildable one, and it needs its feature branch", () => {
+    const started = session(["build-loop", "--feature", "feature/x", "--agents", "x"]);
+    assert.equal(started.worktree, "build-loop");
+    assert.equal(started.prompt, "/skill:build Feature branch: feature/x");
+    assert.throws(() => session(["build-loop", "--agents", "x"]), /needs --feature/);
   });
 });
 
@@ -258,7 +259,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     ...extra,
   });
 
-  test("buildable tickets come first by priority, and the goal lines match references/goal-lines.md", async () => {
+  test("buildable tickets come first by priority", async () => {
     const order = await load(join(TRACKER, "lib/order.mjs"));
     const tickets = [
       ticket(1, { labels: ["ready", "priority:low"] }),
@@ -273,10 +274,6 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     );
     assert.equal(order.statusOf(tickets[3]), "blocked by #9");
     assert.equal(order.statusOf(tickets[2]), "buildable · priority:high");
-    const lines = readFileSync(join(TRACKER, "goal-lines.md"), "utf8");
-    const goal = order.goalLines([3]);
-    assert.ok(lines.includes(goal.loop));
-    assert.ok(lines.includes(goal.one.replace("#3", "#<n>").replace("/build 3", "/build <n>")));
   });
 
   test("a send-back needs both parts, and a plan prompt carries them", async () => {

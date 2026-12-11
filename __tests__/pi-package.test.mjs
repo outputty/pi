@@ -161,6 +161,24 @@ describe("the skills name pi's tools, not another harness's", () => {
       for (const file of files) assert.doesNotMatch(readFileSync(file, "utf8"), OTHER_HARNESS, file);
     });
 
+  test("a build runs without goal mode: no skill or session script names it, and the package does not load pi-goal", () => {
+    const GOAL_MODE = /goal_wait|goal_complete|\/goal\b|--goal|pi-goal/;
+    const texts = [
+      ...skillNames.map((name) => join(SKILLS, name, "SKILL.md")),
+      join(ROOT, "templates/skills/tracker/SKILL.md"),
+      join(ROOT, "templates/skills/tracker/references/lib/order.mjs"),
+      join(SKILLS, "herdr/scripts/session.mjs"),
+      join(SKILLS, "herdr/scripts/lib/plan-session.mjs"),
+      join(ROOT, "package.json"),
+    ];
+    for (const file of texts) assert.doesNotMatch(readFileSync(file, "utf8"), GOAL_MODE, file);
+    // A builder's completion message wakes the coordinator, so the build ends its turn while builders run.
+    assert.match(
+      readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
+      /end the turn with one line naming the running children/,
+    );
+  });
+
   test("the plan skill asks in the shape of piqa's questions skill, which the package loads from piqa", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
     assert.ok(pkg.pi.skills.includes("node_modules/@outputty/piqa/skills"));

@@ -3,7 +3,6 @@
 export const OPUS = "claude-bridge/claude-opus-5-5";
 export const SONNET = "claude-bridge/claude-sonnet-5-5";
 export const HAIKU = "claude-bridge/claude-haiku-5-5";
-const MAX_GOAL_CHARS = 4000;
 
 /** Collapses runs of whitespace and newlines to a single space. */
 export function flatten(text) {
@@ -44,6 +43,12 @@ function runSkill(skill, args) {
   return "/skill:" + skill + " " + args;
 }
 
+/** The first message of a build session: the build skill, the tickets it names (none for every buildable one), the feature branch and the go-ahead. */
+function buildPrompt(request, tickets) {
+  const parts = [tickets, "Feature branch: " + request.feature, request.goAhead ? "GO-AHEAD " + request.feature : ""];
+  return runSkill("build", flatten(parts.join(" ")));
+}
+
 function askForPlanSkill(args) {
   return runSkill("plan", args);
 }
@@ -57,12 +62,7 @@ function planPrompt(request) {
 
 const CASES = {
   build(request, repo, names) {
-    need(request, "ticket", "goal", "feature");
-    const prompt = [
-      request.goal,
-      "Feature branch: " + request.feature,
-      request.goAhead ? "GO-AHEAD " + request.feature : "",
-    ];
+    need(request, "ticket", "feature");
     return {
       name: nextBuilderName(repo, names),
       label: "",
@@ -70,11 +70,11 @@ const CASES = {
       worktree: "ticket-" + request.ticket,
       model: SONNET,
       thinking: "medium",
-      prompt: flatten(prompt.join(" ")),
+      prompt: buildPrompt(request, request.ticket),
     };
   },
   "build-loop"(request, repo, names) {
-    need(request, "goal");
+    need(request, "feature");
     return {
       name: nextBuilderName(repo, names),
       label: "",
@@ -82,7 +82,7 @@ const CASES = {
       worktree: "build-loop",
       model: SONNET,
       thinking: "medium",
-      prompt: flatten(request.goal),
+      prompt: buildPrompt(request, ""),
     };
   },
   orchestrator(request, repo) {
@@ -151,19 +151,16 @@ export function forbidBuildFrom(caseName, ownName) {
     throw new Error("a planning session never starts a build: " + ownName + " files its ticket and stops");
 }
 
-/** Builds the session descriptor for `request`, validating required fields and goal length. */
+/** Builds the session descriptor for `request`, validating its required fields. */
 export function planSession(request, repo, agentNames) {
   const make = CASES[request.case];
   if (!make) throw new Error("unknown case " + request.case + ", expected " + Object.keys(CASES).join("|"));
-  const session = make(request, repo, agentNames);
-  if (session.prompt.startsWith("/goal") && session.prompt.length > MAX_GOAL_CHARS)
-    throw new Error("the goal line is " + session.prompt.length + " characters; keep it under " + MAX_GOAL_CHARS);
-  return session;
+  return make(request, repo, agentNames);
 }
 
 /**
  * Returns CLI arguments passed to `pi` after `--` in `herdr agent start --kind pi`. The first message is sent
- * separately with `herdr agent prompt`, so a `/goal` or `/skill:` line runs as the command it is.
+ * separately with `herdr agent prompt`, so a `/skill:` line runs as the command it is.
  */
 export function piArgs(session) {
   const args = ["--name", session.name];
