@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.9.1
+
+### Patch Changes
+
+- A ticket of one layer names no layer: its builder's label, progress lines, verdict, worktree and commits say `#<n>`; `L<k> of <m>` appears only for a stack's layer.
+
 ## 0.9.0
 
 ### Minor Changes
