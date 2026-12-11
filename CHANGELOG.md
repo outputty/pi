@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.11.2
+
+### Patch Changes
+
+- A plan session files once every question is answered, with no draft approval, applies the oracle review's corrections itself, and ends a turn only while it awaits an answer or a subagent.
+
 ## 0.11.1
 
 ### Patch Changes
