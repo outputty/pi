@@ -14,7 +14,7 @@ claude auth login
 
 Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the entry under [Configuration](#configuration).
 
-- Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md`, `~/.pi/agent/rules.json` and `~/.pi/agent/pi-goal.json` (unlimited automatic turns) into the installed package when they are missing; a file you already have at one of those paths stays.
+- Each time pi starts, outputty links `~/.pi/agent/AGENTS.md`, `~/.pi/agent/rules/typescript.md` and `~/.pi/agent/rules.json` into the installed package when they are missing; a file you already have at one of those paths stays.
 - Before each turn of a top-level session, outputty turns on `subagent` and `subagent_supervisor` when they are off, as in a session resumed from before `pi-subagents` was installed.
 - `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
 
@@ -29,7 +29,6 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | `pi-subagents` | `subagent`, `subagent_supervisor` and `bg_wait`, and the `builder` and `review` agents in `agents/` |
 | `pi-intercom` | `intercom` between pi sessions, which a builder reports its progress to the build session with |
 | `@juicesharp/rpiv-todo` | the `todo` tool |
-| `@narumitw/pi-goal` | `/goal`, `goal_complete`, `goal_wait` |
 | `pi-background-tasks` | background shell tasks |
 | `pi-web-access` | `web_search`, `fetch_content` |
 | `@outputty/piqa` | `ask`, `reopen_question`, per-question agents, the native Glimpse questions window, and the `questions` skill on how to ask |
@@ -46,8 +45,8 @@ In a repo, inside Herdr:
 pi
 /skill:init                                        # once per repo: templates, labels, AGENTS.md, principles.md
 /skill:herdr plan CSV export on the reports page   # a plan tab opens; its interview files ticket #12
-/skill:tracker                                     # #12 buildable, with its /goal line
-/skill:herdr build #12                             # a build session tab opens and runs the /goal line
+/skill:tracker                                     # #12 buildable
+/skill:herdr build #12                             # a build session opens and runs /skill:build 12
 ```
 
 The build session's tab ends with a PR into a feature branch, and the orchestrator tab tells you it is `READY`.
@@ -79,7 +78,7 @@ flowchart LR
 
 ### A build
 
-A build session takes one or more tickets under a `/goal`. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its builder's latest line beside it, a merged one is struck through, and the rest are pending.
+A build session runs `/skill:build` with the tickets it names, or every buildable ticket when it names none; you add tickets by naming them. It starts every ticket that has no open blocker and shares no file with another, ends its turn while builders run, and starts the next wave when a merge unblocks it. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its builder's latest line beside it, a merged one is struck through, and the rest are pending.
 
 1. The session lists the tickets as todos in build order.
 2. When a ticket's turn comes, `drift.mjs` checks that its plan was read on the branch the build starts from and that every path it names still exists; a stale ticket goes back to planning before any builder starts. Then `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests and docs included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
@@ -129,7 +128,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 1. **pi** finds the skills through `package.json`'s `pi.skills`, and also picks up `~/.agents/skills/` and the skills other pi packages ship. `init` sets `disable-model-invocation: true`, so the model is not offered it; you run it as `/skill:init`.
 2. **Claude** runs as Claude Code through `pi-claude-bridge`: pi's whole prompt, skill list included, is appended to Claude Code's, and pi's tools reach it as `mcp__custom-tools__*`. Claude Code's own skills and plugins stay out because of `CLAUDE_CODE_SAFE_MODE` (see [Configuration](#configuration)); without it, the output style of a Claude Code plugin reached the model in testing.
 3. **Gemini Neon** runs through `pi-antigravity-acp-provider` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
-4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent`, `contact_supervisor`, `todo`, `goal_wait`, `ask`.
+4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `subagent`, `contact_supervisor`, `todo`, `ask`.
 
 ## Skills
 
