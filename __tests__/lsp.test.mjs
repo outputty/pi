@@ -101,6 +101,15 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
     assert.equal(await lsp({ action: "symbols", file: "src/memory-store.ts" }), "1  Store\n3  MemoryStore\n  4  read");
   });
 
+  test("a file outside TypeScript and JavaScript is refused, so another language goes to its own server or rg", async () => {
+    await assert.rejects(
+      loaded.tool.execute("call", { action: "refs", file: "scripts/build.py", name: "main" }, undefined, undefined, {
+        cwd: repo,
+      }),
+      /lsp answers TypeScript and JavaScript files only; scripts\/build\.py needs its language's server or rg/,
+    );
+  });
+
   test("a repo without TypeScript 7's tsc is refused with what to install", async () => {
     const bare = mkdtempSync(join(tmpdir(), "lsp-bare-"));
     await assert.rejects(

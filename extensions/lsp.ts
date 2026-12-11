@@ -53,6 +53,7 @@ interface CallHierarchyItem {
 }
 
 const TYPESCRIPT_FILES = ["*.ts", "*.tsx", "*.mts", "*.cts"];
+const SERVED_EXTENSION = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 /** Returns `file:line:column`, 1-based and relative to the repo, for a uri and a range. */
 function placeOf(repo: string, uri: string, range: Range): string {
@@ -103,6 +104,11 @@ class Lookup {
   async run(input: LspInput): Promise<string> {
     if (input.action === "find") return this.find(required(input.name, "name"));
     const file = required(input.file, "file");
+    // tsc --lsp answers TypeScript and JavaScript; another language needs its own server, or rg.
+    if (!SERVED_EXTENSION.test(file))
+      throw new Error(
+        "lsp answers TypeScript and JavaScript files only; " + file + " needs its language's server or rg",
+      );
     if (input.action === "symbols") return this.symbols(file);
     const name = required(input.name, "name");
     if (input.action === "refs") return this.refs(file, name);
@@ -226,7 +232,7 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     name: "lsp",
     label: "LSP",
     description:
-      "Navigates TypeScript code by symbol name through the repo's language server: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. Results are file:line:column, 1-based.",
+      "Navigates TypeScript and JavaScript code by symbol name through the repo's TypeScript 7 server; other languages need their own server or rg: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. Results are file:line:column, 1-based.",
     promptSnippet: "Navigate TypeScript code by symbol name: definitions, references, callers, callees, types",
     promptGuidelines: [
       "Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file's declarations (symbols). Name the symbol and a file it is declared or used in; never pass a line or column.",

@@ -216,6 +216,24 @@ describe("the skills name pi's tools, not another harness's", () => {
       );
   });
 
+  test("every session looks code up through its language's server, and the skills' navigation steps name it", () => {
+    assert.match(
+      readFileSync(join(ROOT, "system/rules.md"), "utf8"),
+      /\*\*Language server first\*\*: before searching code, find the language server for its language: the `lsp` tool covers TypeScript and JavaScript/,
+    );
+    const read = (path) => readFileSync(join(SKILLS, path), "utf8");
+    assert.match(read("review/SKILL.md"), /find the callers of each changed signature through the language server/);
+    assert.doesNotMatch(read("review/SKILL.md"), /grep callers/);
+    assert.match(
+      read("ticket/SKILL.md"),
+      /Before you change what a function takes, returns or does, list its callers through the language server/,
+    );
+    assert.match(
+      read("plan/SKILL.md"),
+      /found through the language server \(`lsp refs`, `callers` and `callees` for TypeScript\)/,
+    );
+  });
+
   test("planning asks nothing a principle settles, and shows each question on the user's own program", () => {
     const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
     assert.match(

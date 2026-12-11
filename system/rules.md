@@ -39,6 +39,10 @@ For replies explaining behaviour, fixes, or design choices:
 - `principles.md` at a repo root is the source of truth for decisions; only the user changes it.
 - Deploy, publish, or merge what deploys only when explicitly approved in this session.
 
+## Looking up code
+
+- **Language server first**: before searching code, find the language server for its language: the `lsp` tool covers TypeScript and JavaScript, and the repo's `AGENTS.md` or `CLAUDE.md` may name one for another language. Look up a symbol's declaration, references, implementations, callers, callees and type through it, and trust what it returns. Use `rg` for text (strings, logs, docs, config), for a language with no server, and for a name the server cannot resolve.
+
 ## Code
 
 - **Minimal scope**: change only what the request requires; no unrelated refactors, new abstractions, or extra options.
