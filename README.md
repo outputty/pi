@@ -58,8 +58,8 @@ flowchart LR
   you([you]) --> plan[plan session<br/>Opus]
   plan -->|ticket| tracker[(the repo's tracker)]
   tracker --> build[build session<br/>Sonnet low · todos]
-  build -->|one per layer| builder[builder<br/>Sonnet low / Opus low]
-  builder -->|PR| review[review, fixes in the same pass<br/>Neon medium / Opus medium]
+  build -->|one per layer| builder[builder, fixes too<br/>Sonnet low]
+  builder -->|PR| review[review, finds only<br/>Opus medium]
   review -->|report| builder
   builder -.->|intercom progress, questions, report| build
   build -->|READY| orch[orchestrator]
@@ -84,13 +84,13 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 1. The session lists the tickets as todos in build order.
 2. When a ticket's turn comes, `drift.mjs` checks that its plan was read on the branch the build starts from and that every path it names still exists; a stale ticket goes back to planning before any builder starts. Then `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests and docs included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
 3. Each build todo starts a builder in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent with the `review` skill, which investigates and fixes in the same pass: it pushes a fix commit per axis to the PR's branch and ends `VERDICT: PASS` or `HALT`. No re-review follows; a finding left unfixed for want of a ruling goes to the build session as a question. The builder sends the build session one line with `intercom` at each step, such as `#12: review fixing 3 findings`, or `#12 L1 of 2: review fixing 3 findings` for a stack's layer; a ticket of one layer names no layer. Only the builder reports to the build session; its review agent reports to it alone.
+4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent on Opus with the `review` skill, which reports each finding with the fix it needs, edits nothing, and ends `VERDICT: PASS` or `HALT`. The builder fixes every finding on Sonnet, one commit per axis, and no re-review follows; a finding that needs a ruling goes to the build session as a question. The builder sends the build session one line with `intercom` at each step, such as `#12: fixing 3 review findings`, or `#12 L1 of 2: fixing 3 review findings` for a stack's layer; a ticket of one layer names no layer. Only the builder reports to the build session; its review agent reports to it alone.
 5. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`.
 
 ### Models
 
-- **Builder**: `claude-sonnet-5-5:low`; a `high` layer `claude-opus-5-5:low`.
-- **Review**: `gemini-4-neon:medium`; `claude-opus-5-5:medium` when Neon fails.
+- **Builder**, which also fixes the review's findings: `claude-sonnet-5-5:low`, for every layer.
+- **Review**: `claude-opus-5-5:medium`; it reports findings and edits nothing.
 - **Blocker review**, **plan review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
 - **Classifier**: `claude-haiku-5-5`.
 

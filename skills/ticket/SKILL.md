@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: "Builds one ticket, or one layer of a stack ticket, to a reviewed PR with its docs layer last: starts one review, which fixes what it finds, and returns the PR and what it delivered. Run by the builder a build coordinator starts."
+description: "Builds one ticket, or one layer of a stack ticket, to a reviewed PR with its docs layer last: starts one review, fixes what it finds, and returns the PR and what it delivered. Run by the builder a build coordinator starts."
 ---
 
 # ticket
@@ -23,15 +23,15 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, po
   - Every unit the diff changes has its docstring rewritten per [references/build-layer.md](references/build-layer.md), and each comment beside a changed line describes the code as it is now.
   - The PR body is rewritten from the code, so it never describes an earlier design.
   - Every **Edge cases** line has its test.
-- [ ] 8. **Review**, once: `subagent({ agent: "review", task: "PR <pr>, ticket <n>", label: "<run> review" })`, then `bg_wait` for it. The review fixes what it finds on the PR's branch in the same pass; no re-review follows. A review child that ends `failed`, or whose output has no `VERDICT:` line (such as a usage-limit reply), runs again with `model: "claude-bridge/claude-opus-5-5:medium"`. Read its last line:
+- [ ] 8. **Review**, once: `subagent({ agent: "review", task: "PR <pr>, ticket <n>", label: "<run> review" })`, then `bg_wait` for it. The review runs on Opus, finds and edits nothing; you fix, and no re-review follows. A review child that ends `failed`, or whose output has no `VERDICT:` line (such as a usage-limit reply), runs again once. Read its last line:
   - `VERDICT: HALT`: send the ticket back per [references/blocked.md](references/blocked.md#principles-halt).
-  - `VERDICT: PASS`: pull its fix commits and rewrite the PR body from the code. Ask the coordinator per Do about each finding it reports `unfixed`, and apply the ruling yourself.
+  - `VERDICT: PASS`: fix every finding it reports, one commit per axis that names the findings it fixes, run the checks and tests of the files you touched, push, and rewrite the PR body from the code. Ask the coordinator per Do about each finding that `needs a ruling`, and apply the ruling yourself.
 - [ ] 9. Report per [references/report.md](references/report.md): post the full report as a PR comment, then return one line and nothing else, `VERDICT: PASS <run> PR <pr> - <what shipped>` or `HALT <n> - <why>`.
 
 ## Do
 
 - Leave merging and `READY` handoffs to the coordinator.
-- You alone report to the coordinator; your review agent reports only to you. Each time one of your todos starts and when the review returns, send one present-tense line: `intercom({ action: "send", to: "<coordinator>", message: "<run>: <what is happening now>" })`, such as `#12: review fixing 3 findings`, or `#12 L1 of 2: review fixing 3 findings` in a stack.
+- You alone report to the coordinator; your review agent reports only to you. Each time one of your todos starts and when the review returns, send one present-tense line: `intercom({ action: "send", to: "<coordinator>", message: "<run>: <what is happening now>" })`, such as `#12: fixing 3 review findings`, or `#12 L1 of 2: fixing 3 review findings` in a stack.
 - When you cannot go on, add a todo for the question and ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` per [references/blocked.md](references/blocked.md#questions); its reply is `ANSWER: <ruling>`.
 - Ship tests and docs in the PR of the code they cover, never as a layer of their own.
 - Start no subagent other than the `review` agent, never ask the user directly, and never start a session of your own.

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.11.0
+
+### Minor Changes
+
+- Building and fixing run on Sonnet 5.5 for every layer, and the code review on Opus 5.5: the review reports each finding with the fix it needs and edits nothing, and the builder fixes them. A high layer no longer switches its builder to Opus, and the review no longer runs on Neon.
+
 ## 0.10.0
 
 ### Minor Changes
