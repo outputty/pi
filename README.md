@@ -133,7 +133,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 
 ## Skills
 
-- **plan**: interviews you and files one ticket with Implementation criteria, its **Edge cases** decided, a **Touches** map of the code it reaches and its **Conflicts** with open tickets, verified on the ticket's Base.
+- **plan**: interviews you and files one ticket with Implementation criteria, its **Edge cases** decided, a **Touches** map of the code it reaches and its **Conflicts** with open tickets, verified on the ticket's Base. It decides what `principles.md` settles without asking, files once every question is answered, and applies the oracle review's corrections itself.
 - **build**: coordinates a build, as above.
 - **ticket**: what a builder follows for one layer: build it, review it, fix the findings.
 - **review**: one PR in one pass, fixing what it finds on the PR's branch.
