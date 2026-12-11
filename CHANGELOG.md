@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.12.0
+
+### Minor Changes
+
+- A ticket the build sends back is planned headless first by a `planner` subagent in the plan skill's auto mode. Only a run that ends `NEEDS USER` opens a plan tab, forked from the run with `session.mjs plan --ticket <n> --fork <session file>`, which asks just the open questions.
+
 ## 0.11.4
 
 ### Patch Changes
