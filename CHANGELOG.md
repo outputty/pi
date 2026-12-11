@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.10.0
+
+### Minor Changes
+
+- An `lsp` tool navigates TypeScript code by symbol name through the repo's TypeScript 7 `tsc --lsp`: find, symbols, def, refs, impls, hover, callers and callees. It reports no diagnostics.
+
 ## 0.9.2
 
 ### Patch Changes
