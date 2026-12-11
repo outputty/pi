@@ -26,7 +26,7 @@ A domain skill lists a domain's traps as prescriptions: a bare `# <name>` title,
 
 ## The procedure shape
 
-A procedure skill is one a session runs step by step: the Input/Output line, then Steps, then a mode section when it has one (`## Under a /goal`, `## Upgrading`), Do and the Glossary.
+A procedure skill is one a session runs step by step: the Input/Output line, then Steps, then a mode section when it has one (`## Upgrading`), Do and the Glossary.
 
 ```markdown
 # <name>

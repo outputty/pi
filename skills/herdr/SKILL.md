@@ -10,14 +10,14 @@ Starts interactive pi sessions inside [Herdr](https://herdr.dev) with `scripts/s
 ## Steps
 
 - [ ] 1. Outside Herdr (`test "${HERDR_ENV:-}" = 1` fails), print the `pi` command `scripts/session.mjs` outputs and stop.
-- [ ] 2. Run `node scripts/session.mjs <case> <flags>` (from this skill's folder). For worktree cases it creates or reuses `.worktrees/<name>` from `origin/main`, opens the Herdr tab or split pane with `--cwd <worktree>`, starts `herdr agent start <name> --kind pi --pane <id> -- <pi args>`, then sends the first message (`/skill:<name> …` or a `/goal` line) with `herdr agent prompt`.
+- [ ] 2. Run `node scripts/session.mjs <case> <flags>` (from this skill's folder). For worktree cases it creates or reuses `.worktrees/<name>` from `origin/main`, opens the Herdr tab or split pane with `--cwd <worktree>`, starts `herdr agent start <name> --kind pi --pane <id> -- <pi args>`, then sends the first message (`/skill:<name> …`) with `herdr agent prompt`.
 - [ ] 3. Verify the session appears in `herdr agent list`; on an empty pane, retry once and report.
 - [ ] 4. Message sibling sessions with `herdr agent prompt <target> "<message>"` (pass `--wait` when waiting for an idle/done state).
 
 ### Cases
 
-- **Build** (agents tab): `build --ticket <n> --goal "<goal>" --feature <branch>` (`--go-ahead` optional)
-- **Build loop** (agents tab): `build-loop --goal "<loop goal>"`
+- **Build** (agents tab): `build --ticket <n> --feature <branch>` (`--go-ahead` optional), which sends `/skill:build <n> Feature branch: <branch>`
+- **Build loop** (agents tab): `build-loop --feature <branch>` (`--go-ahead` optional), which sends `/skill:build Feature branch: <branch>`: every buildable ticket
 - **Orchestrator** (agents tab, primary checkout): `orchestrator [--prompt "<line>"]`
 - **Research** (own tab): `research --slug <slug> --topic "<topic>"`
 - **Plan** (own tab): `plan --ticket <n> --why "<why>" --what "<what>"` or `plan --idea "<idea>" --slug <slug>`

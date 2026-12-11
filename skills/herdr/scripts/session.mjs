@@ -4,7 +4,7 @@
  * It makes the worktree under `.worktrees/` from `origin/main`, starts `pi` in a pane, then sends the first message.
  *
  * Usage: node session.mjs <case> [--ticket n] [--idea text] [--slug s] [--topic t] [--why text] [--what text]
- *                         [--goal line] [--feature branch] [--go-ahead] [--prompt text]
+ *                         [--feature branch] [--go-ahead] [--prompt text]
  *                         [--dry-run] [--repo name] [--agents a,b]
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -22,7 +22,6 @@ const { positionals, values } = parseArgs({
     topic: { type: "string" },
     why: { type: "string" },
     what: { type: "string" },
-    goal: { type: "string" },
     feature: { type: "string" },
     "go-ahead": { type: "boolean" },
     prompt: { type: "string" },

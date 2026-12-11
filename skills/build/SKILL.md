@@ -1,6 +1,6 @@
 ---
 name: build
-description: "Coordinates a build of one or more tickets: lists them as todos, unwraps each when reached, starts a builder per layer that builds, reviews and fixes it, merges and reconciles. Use as /build, to build or finish ticket #n, or under a /goal."
+description: "Coordinates a build of one or more tickets: lists them as todos, unwraps each when reached, starts a builder per layer that builds, reviews and fixes it, merges and reconciles. Use as /build, with ticket numbers or none for every buildable ticket, or to finish ticket #n."
 ---
 
 # build
@@ -15,7 +15,7 @@ You coordinate: you unblock builders quickly and show the user the progress thro
 
 ## Steps
 
-- [ ] 1. **Populate the todo list first** (before any fix, merge, or build work): list any existing open PRs/fixes named by the goal, then run `tickets.mjs list` (or take the goal's tickets) and `pick.mjs --feature <branch> <tickets in order>`. Create one `todo` per ticket in execution order (a `take`, or the ticket an open PR named by the goal belongs to), each `blockedBy` the one before when ordered. For `outdated`: run `tickets.mjs send-back <n> --why "<why>" --what "<what>"` and create no todo.
+- [ ] 1. **Populate the todo list first** (before any fix, merge, or build work): the feature branch and `GO-AHEAD` come from the first message. List the open PRs into the feature branch (`gh pr list --base <branch>`), then take the tickets the first message names, or every buildable ticket from `tickets.mjs list` when it names none, and run `pick.mjs --feature <branch> <tickets in order>`. Create one `todo` per ticket in execution order (a `take`, or the ticket an open PR belongs to), each `blockedBy` the one before when ordered. For `outdated`: run `tickets.mjs send-back <n> --why "<why>" --what "<what>"` and create no todo.
 - [ ] 2. **Unwrap a ticket when its todo starts**, never before:
   - Run `drift.mjs <n> --base <the branch this build starts from>`. On `stale: true`, send the ticket back with `tickets.mjs send-back <n> --why "<its reasons>" --what "plan it again on <base>"`, delete its todo with the reason and start no builder: a plan read on another branch costs more in review than in planning.
   - Run `classify.mjs --ticket <n>` for `stack` and each layer's `complexity`.
@@ -23,7 +23,7 @@ You coordinate: you unblock builders quickly and show the user the progress thro
 - [ ] 3. **Build each layer**: never edit source files, resolve merge conflicts, or run test suites inline in the coordinator. Create a worktree off the repo's main checkout (`git worktree add <repo-root>/.worktrees/ticket-<n>-L<k> origin/<start>`, never nested inside another worktree, where `<start>` is `<base>` for layer 1 and the branch of layer `<k-1>` for a later layer), then `subagent({ agent: "builder", task: "ticket <n>, base <base>, feature <branch>, coordinator <id>[, layer <k> of <m>][, below <branch of layer k-1>]", cwd: "<that worktree>", label: "#<n> L<k>" })`, where `<id>` is this session's ID from `intercom({ action: "status" })`, adding `model` for a `high` layer. Start each layer with its own `subagent` call, never one workflow for several, so each run keeps its own id and its status row its ticket id. The child runs in the background and shares the repo's git directory, so `feed.mjs` and `ledger.mjs` see its work. Its one review fixes what it finds, and it sends you a line with `intercom` at each step; its completion message wakes you with its one verdict line; its full report is a comment on its PR. Each line sets its ticket todo's `activeForm`, such as `L2 of 3: review fixing 3 findings`; it needs no reply.
 - [ ] 4. **Read the verdict line**: `VERDICT: PASS #<n> L<k> PR <pr> - <what shipped>` or `HALT <n> - <why>`. Act on that line alone: never read a builder's output with `subagent_result`, `ctx_search` or `ctx_execute`; when you need more, such as to answer the user, read the report on its PR with `gh pr view <pr> --comments`. On `HALT <n>` the builder has sent the ticket back: delete the ticket's todo with the reason. A child that ends `failed` runs again with `subagent({ action: "resume", id, message: "go on" })`. A layer's `PASS` leaves its PR open: a stack's layers merge together in step 5, after the last layer passes.
 - [ ] 5. **Merge and READY**: `layer.mjs merge <pr>`, or `layer.mjs merge <top PR> --stack` for a stack, which merges every layer in one `gh stack merge`; never `gh pr merge`. Merge **only** under `GO-AHEAD <branch>` or the user's say (never into `main` until the user says so; on `STOP <branch>`, leave PRs open). Send `herdr agent prompt <orchestrator> "READY #<n> PR <pr> into <branch>: <what shipped>"`, taking `<what shipped>` from the verdict line. Run `ledger.mjs add <n> "<what shipped>" --feature <branch>`, then `reconcile.mjs --feature <branch> --tickets <n>,<m>,… --fix` and do what it prints. Mark the ticket's todo `completed`.
-- [ ] 6. Take the next unblocked ticket and go to step 2. When nothing is left to start, call `goal_wait({ goal_id, reason })` alone, naming the running children and open questions: a child's completion message, its `intercom` line or the user's answer wakes you. Call `goal_complete` only when no todo is pending or in progress.
+- [ ] 6. Run `pick.mjs` again on the pending tickets and go to step 2 for every `take`, so each wave starts every ticket it unblocked. When nothing is left to start, end the turn with one line naming the running children and open questions: a child's completion message, its `intercom` line or the user's answer wakes you. When no todo is pending or in progress, end with one line: what merged and what went back to planning.
 
 ## Blocked
 
@@ -33,10 +33,10 @@ You coordinate: you unblock builders quickly and show the user the progress thro
 
 ## Do
 
-- Never end a turn with only a status sentence while todos remain: call the next tool (or `goal_wait` when waiting on background children/user input) in the same turn.
+- Never end a turn with only a status sentence while a todo can start: call the next tool in the same turn. End the turn only while children run or a question waits for the user.
+- When the user names more tickets, add their todos and pick them as in step 1.
 - Every turn re-reads the whole context, so keep what enters it small: update a todo in the same turn as the tool call of the step it records, and show progress through the todo list alone: write text to the user only to answer a question they asked, with no Recap unless they ask for one.
 - Answer a builder's `contact_supervisor` question before any other step: a waiting builder holds up its ticket.
 - Answer a user question about a ticket from the report on its PR, with four headings: **Context**, **Now**, **End state**, **Example**.
-- Run `/goal clear` when the goal is reversed, or when every ticket is sent back or `HALT`ed.
 - Steer a running child with `subagent({ action: "steer", id, message })`.
 - File a follow-up ticket with `tickets.mjs file` in the template's whole shape, from what the build already proved, so it is `ready`; list only what is undecided under its **Assumptions**.

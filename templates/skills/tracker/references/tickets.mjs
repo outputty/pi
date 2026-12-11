@@ -3,7 +3,7 @@
  * Lists, reads, claims and sends back tickets.
  *
  * Usage:
- *   node tickets.mjs list                       open, unparked tickets in build order, with the goal lines
+ *   node tickets.mjs list                       open, unparked tickets in build order
  *   node tickets.mjs list --parked              the parked tickets alone
  *   node tickets.mjs park <n>                   label it parked, so no list, pick or build shows it
  *   node tickets.mjs unpark <n>                 remove the parked label, keeping the others
@@ -19,7 +19,7 @@
  * session with no reason in it. Every command is safe to run again.
  */
 import { parseArgs } from "node:util";
-import { goalLines, isBuildable, orderTickets, renderList } from "./lib/order.mjs";
+import { isBuildable, orderTickets, renderList } from "./lib/order.mjs";
 import { readFileSync } from "node:fs";
 import { baseOf, hasHowToValidate, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
 import { print, run } from "./lib/shell.mjs";
@@ -67,7 +67,7 @@ function list(onlyParked) {
   const ordered = orderTickets(tickets);
   const buildable = ordered.filter(isBuildable).map((ticket) => ticket.number);
   const parked = parkedCount + " parked: ask for them with `tickets.mjs list --parked`";
-  return { list: renderList(ordered), buildable, goal: goalLines(buildable), ...(onlyParked ? {} : { parked }) };
+  return { list: renderList(ordered), buildable, ...(onlyParked ? {} : { parked }) };
 }
 
 function park(number) {
