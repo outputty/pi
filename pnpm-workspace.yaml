@@ -9,4 +9,3 @@ minimumReleaseAgeExclude:
   - pi-better-server@0.16.0
   - pi-subagents@0.90.0
   - pi-intercom@0.19.0
-  - context-mode@2.2.11

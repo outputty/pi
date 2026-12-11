@@ -33,7 +33,6 @@
     "@juicesharp/rpiv-todo": "^2.16.0",
     "@outputty/piqa": "^0.10.0",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
-    "context-mode": "^2.2.11",
     "pi-antigravity-acp-provider": "^0.1.25",
     "pi-background-tasks": "^2.6.10",
     "pi-claude-bridge": "^0.13.2",
@@ -76,9 +75,7 @@
       "../../pi-background-tasks/dist/extensions/background-tasks.js",
       "node_modules/pi-background-tasks/dist/extensions/background-tasks.js",
       "../../pi-web-access/dist",
-      "node_modules/pi-web-access/dist",
-      "../../context-mode/pi/index.js",
-      "node_modules/context-mode/pi/index.js"
+      "node_modules/pi-web-access/dist"
     ],
     "skills": [
       "./skills/audit",
@@ -93,8 +90,6 @@
       "./skills/review",
       "./skills/ticket",
       "./skills/typescript",
-      "../../context-mode/pi/skills",
-      "node_modules/context-mode/pi/skills",
       "../../pi-subagents/skills",
       "node_modules/pi-subagents/skills",
       "../../pi-intercom/skills",
