@@ -49,6 +49,13 @@ Every claim a reply rests on is a fact in the fact table: the scratch file's blo
 - A performance objection rests on a perf fact: a spike on a benchmark the user accepted under **Constraints**, measured before and after.
 - When the classifier's prompt or model changes, run `node scripts/objection-agreement.mjs 10` and keep the change only when every case in `scripts/objection-cases.json` matches its label in 10 of 10 runs.
 
+## Auto mode
+
+- When the task or the first message says `auto`, run the Steps without the user: `ask` nothing, and settle each decision from `principles.md`, the facts and spikes, or the ticket's earlier plan record and comments, recording each under **Settled** with its source.
+- Stop at the first decision that changes what the user sees or ships and that none of those settles: list every such open question in the scratch file under **Open**, file nothing, and end with one line, `NEEDS USER #<n>: <each question in one clause>`.
+- When every decision is settled, run steps 6 to 8 as written and end with one line, `PLANNED #<n> - <ticket url>, blocked by <tickets or none>`.
+- When the first message says `resume`, the session is a fork of an auto run: read the scratch file, ask the user only its **Open** questions with `ask`, then run steps 6 to 8.
+
 ## Do
 
 - Never end a turn with only a status while a step can run: call the next tool in the same turn. End the turn only while an answer or a running subagent is awaited; its arrival wakes you.

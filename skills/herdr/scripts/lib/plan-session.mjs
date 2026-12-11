@@ -112,6 +112,8 @@ const CASES = {
   plan(request) {
     const id = request.ticket || request.slug;
     need({ ...request, id }, "id");
+    // A fork of a headless planner's run asks the user only what it left open.
+    if (request.fork) need(request, "ticket");
     return {
       name: "plan-" + id,
       label: "(plan) " + id,
@@ -119,7 +121,8 @@ const CASES = {
       worktree: "plan-" + id,
       model: OPUS,
       thinking: "",
-      prompt: planPrompt(request),
+      fork: request.fork ?? "",
+      prompt: request.fork ? runSkill("plan", request.ticket + " resume") : planPrompt(request),
     };
   },
   proto(request) {
@@ -166,5 +169,6 @@ export function piArgs(session) {
   const args = ["--name", session.name];
   if (session.model) args.push("--model", session.model);
   if (session.thinking) args.push("--thinking", session.thinking);
+  if (session.fork) args.push("--fork", session.fork);
   return args;
 }

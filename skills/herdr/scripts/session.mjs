@@ -4,7 +4,7 @@
  * It makes the worktree under `.worktrees/` from `origin/main`, starts `pi` in a pane, then sends the first message.
  *
  * Usage: node session.mjs <case> [--ticket n] [--idea text] [--slug s] [--topic t] [--why text] [--what text]
- *                         [--feature branch] [--go-ahead] [--prompt text]
+ *                         [--feature branch] [--fork session-file] [--go-ahead] [--prompt text]
  *                         [--dry-run] [--repo name] [--agents a,b]
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -29,6 +29,7 @@ const { positionals, values } = parseArgs({
     repo: { type: "string" },
     agents: { type: "string" },
     "ticket-file": { type: "string" },
+    fork: { type: "string" },
   },
 });
 
@@ -40,7 +41,8 @@ const agents = listed ? listed.map((agent) => agent.name).filter(Boolean) : valu
 const own = listed?.find((agent) => agent.pane_id === process.env.HERDR_PANE_ID)?.name;
 forbidBuildFrom(request.case, own);
 
-if (request.case === "plan" && request.ticket && !(request.why && request.what)) {
+// A fork continues a planner's run, which already holds the Why and What.
+if (request.case === "plan" && request.ticket && !request.fork && !(request.why && request.what)) {
   const ticket = values["ticket-file"]
     ? JSON.parse(readFileSync(values["ticket-file"], "utf8"))
     : JSON.parse(shell("gh", ["issue", "view", request.ticket, "--json", "title,body,comments"]));

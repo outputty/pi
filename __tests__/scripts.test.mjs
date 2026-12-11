@@ -80,6 +80,21 @@ describe("the herdr session script starts each case by its rules", () => {
     assert.equal(started.prompt, "/skill:build 5 Feature branch: feature/x GO-AHEAD feature/x");
   });
 
+  test("a plan tab forked from a headless planner's run starts pi with --fork and asks only what the run left open", () => {
+    const started = session(["plan", "--ticket", "2145", "--fork", "/runs/planner/session.jsonl", "--agents", "x"]);
+    assert.equal(started.name, "plan-2145");
+    assert.equal(started.placement, "tab");
+    assert.deepEqual(started.args, [
+      "--name",
+      "plan-2145",
+      "--model",
+      "claude-bridge/claude-opus-5-5",
+      "--fork",
+      "/runs/planner/session.jsonl",
+    ]);
+    assert.equal(started.prompt, "/skill:plan 2145 resume");
+  });
+
   test("there is no question case: a builder asks in its own pane", () => {
     assert.throws(() => session(["question", "--agents", "x"]), /unknown case question/);
   });
