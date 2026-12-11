@@ -57,7 +57,7 @@ The build session's tab ends with a PR into a feature branch, and the orchestrat
 flowchart LR
   you([you]) --> plan[plan session<br/>Opus]
   plan -->|ticket| tracker[(the repo's tracker)]
-  tracker --> build[build session<br/>Sonnet · todos]
+  tracker --> build[build session<br/>Sonnet low · todos]
   build -->|one per layer| builder[builder<br/>Sonnet low / Opus low]
   builder -->|PR| review[review, fixes in the same pass<br/>Neon medium / Opus medium]
   review -->|report| builder
