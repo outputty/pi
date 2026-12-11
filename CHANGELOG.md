@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.11.1
+
+### Patch Changes
+
+- `drift.mjs` calls a ticket stale only for a path that existed at its draft commit and is gone, not for a spike branch, an API name or a bare file name. The plan skill decides a choice `principles.md` settles without asking, and shows each question on the user's own program.
+
 ## 0.11.0
 
 ### Minor Changes

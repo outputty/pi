@@ -230,6 +230,36 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.deepEqual(JSON.parse(node(join(BUILD, "cleanup.mjs"), ["7"], { cwd: dir })).removed, []);
   });
 
+  test("drift calls a ticket stale only for a path that existed at its draft and is gone, not for a branch, an API name or a bare file name", () => {
+    const origin = mkdtempSync(join(tmpdir(), "drift-origin-"));
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    const { dir, git } = tempRepo();
+    mkdirSync(join(dir, "src/plugins"), { recursive: true });
+    for (const path of ["src/a.ts", "src/b.ts", "src/plugins/codecs.ts"])
+      writeFileSync(join(dir, path), "export {};\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "draft");
+    const drafted = git("rev-parse", "HEAD").trim();
+    git("rm", "-q", "src/b.ts");
+    git("commit", "-q", "-m", "drop b");
+    git("remote", "add", "origin", origin);
+    git("push", "-q", "origin", "HEAD:feature/x");
+    const body = [
+      "Reads `src/a.ts` and `src/b.ts`; the spike `spike/x-gap` proved `layer.query` fills by VALUES in `codecs.ts`.",
+      "- Base: `feature/x`.",
+      "- Drafted against: `" + drafted + "`.",
+    ].join("\n");
+    writeFileSync(join(dir, "ticket.md"), body);
+    const report = JSON.parse(
+      node(join(BUILD, "drift.mjs"), ["1", "--body-file", join(dir, "ticket.md")], { cwd: dir }),
+    );
+    assert.deepEqual(report.paths, [
+      { path: "src/a.ts", state: "unchanged" },
+      { path: "src/b.ts", state: "gone" },
+    ]);
+    assert.deepEqual(report.reasons, ["src/b.ts is gone"]);
+  });
+
   test("drift reads the draft commit and the paths a ticket names, and classifies each", async () => {
     const body = await load(join(BUILD, "lib/ticket-body.mjs"));
     const text = "- Drafted against: `abc1234`\nSee `src/a.ts:12`, `src/a.ts`, `README.md` and `--flag`.";
