@@ -1,0 +1,255 @@
+/**
+ * Gives every session an `lsp` tool that navigates TypeScript code by symbol name: where a symbol is declared,
+ * every reference, implementations, callers and callees, its type, and a file's declarations.
+ *
+ * Agents left with `rg` and `sed` read code as text; the language server answers what calls what. The tool takes a
+ * symbol's name, never a line and column, and asks the repo's own TypeScript 7 server (`tsc --lsp`), started on the
+ * first call and kept for the session. It reports no diagnostics: the repo's own type check does that.
+ *
+ * @example
+ * lsp({ action: "refs", file: "src/engine.ts", name: "stateFor" })
+ * // src/claims.ts:2:23
+ * // src/layer.ts:2:22
+ */
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Type } from "typebox";
+import { TypeScriptServer } from "./typescript-server.ts";
+
+const ACTIONS = ["find", "symbols", "def", "refs", "impls", "hover", "callers", "callees"] as const;
+type Action = (typeof ACTIONS)[number];
+
+interface LspInput {
+  action: Action;
+  file?: string;
+  name?: string;
+}
+
+interface Position {
+  line: number;
+  character: number;
+}
+interface Range {
+  start: Position;
+}
+interface Location {
+  uri?: string;
+  targetUri?: string;
+  range?: Range;
+  targetSelectionRange?: Range;
+}
+interface DocumentSymbol {
+  name: string;
+  selectionRange: Range;
+  children?: DocumentSymbol[];
+}
+interface CallHierarchyItem {
+  name: string;
+  uri: string;
+  selectionRange: Range;
+}
+
+const TYPESCRIPT_FILES = ["*.ts", "*.tsx", "*.mts", "*.cts"];
+
+/** Returns `file:line:column`, 1-based and relative to the repo, for a uri and a range. */
+function placeOf(repo: string, uri: string, range: Range): string {
+  return relative(repo, fileURLToPath(uri)) + ":" + (range.start.line + 1) + ":" + (range.start.character + 1);
+}
+
+/** Returns one place per location, sorted, or `(none)`. */
+function listPlaces(repo: string, locations: Location[]): string {
+  const places = locations.map((location) =>
+    placeOf(repo, (location.uri ?? location.targetUri)!, (location.range ?? location.targetSelectionRange)!),
+  );
+  return places.length ? [...new Set(places)].sort().join("\n") : "(none)";
+}
+
+/** Returns every symbol of a document tree, depth first. */
+function flattenSymbols(symbols: DocumentSymbol[]): DocumentSymbol[] {
+  return symbols.flatMap((symbol) => [symbol, ...flattenSymbols(symbol.children ?? [])]);
+}
+
+/** Returns the repo's TypeScript files that mention `name` as a whole word, so the server sees them. */
+function filesMentioning(repo: string, name: string): string[] {
+  const search = spawnSync("git", ["grep", "-l", "-w", "-F", "-e", name, "--", ...TYPESCRIPT_FILES], {
+    cwd: repo,
+    encoding: "utf8",
+  });
+  return search.stdout.split("\n").filter(Boolean);
+}
+
+/** Returns one TypeScript file of the project, preferring src/, so a workspace search has a project loaded. */
+function anchorFile(repo: string): string {
+  const files = spawnSync("git", ["ls-files", "--", ...TYPESCRIPT_FILES], { cwd: repo, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter(Boolean);
+  const anchor = files.find((file) => file.startsWith("src/")) ?? files[0];
+  // A repo with no tracked TypeScript file has no project for the server to load.
+  if (!anchor) throw new Error("lsp found no tracked TypeScript file in " + repo);
+  return anchor;
+}
+
+/** Answers one lookup against a running server. */
+class Lookup {
+  private readonly server: TypeScriptServer;
+
+  constructor(server: TypeScriptServer) {
+    this.server = server;
+  }
+
+  async run(input: LspInput): Promise<string> {
+    if (input.action === "find") return this.find(required(input.name, "name"));
+    const file = required(input.file, "file");
+    if (input.action === "symbols") return this.symbols(file);
+    const name = required(input.name, "name");
+    if (input.action === "refs") return this.refs(file, name);
+    if (input.action === "def") return this.locations("textDocument/definition", file, name, true);
+    if (input.action === "impls") return this.locations("textDocument/implementation", file, name, false);
+    if (input.action === "hover") return this.hover(file, name);
+    return this.calls(input.action, file, name);
+  }
+
+  private async find(query: string): Promise<string> {
+    this.server.open(anchorFile(this.server.repo));
+    const hits = ((await this.server.request("workspace/symbol", { query })) ?? []) as {
+      name: string;
+      location: Location;
+    }[];
+    const lines = hits.map((hit) => listPlaces(this.server.repo, [hit.location]) + "  " + hit.name);
+    return lines.length ? lines.sort().join("\n") : "(none)";
+  }
+
+  private async symbols(file: string): Promise<string> {
+    const uri = this.server.open(file);
+    const tree = ((await this.server.request("textDocument/documentSymbol", { textDocument: { uri } })) ??
+      []) as DocumentSymbol[];
+    const lines: string[] = [];
+    const walk = (symbols: DocumentSymbol[], depth: number) =>
+      symbols.forEach((symbol) => {
+        lines.push("  ".repeat(depth) + (symbol.selectionRange.start.line + 1) + "  " + symbol.name);
+        walk(symbol.children ?? [], depth + 1);
+      });
+    walk(tree, 0);
+    return lines.join("\n") || "(none)";
+  }
+
+  private async refs(file: string, name: string): Promise<string> {
+    // The server reports references only in files it has open, tests included, so open every file naming it.
+    for (const mention of filesMentioning(this.server.repo, name)) this.server.open(mention);
+    const params = { ...(await this.at(file, name, false)), context: { includeDeclaration: false } };
+    return listPlaces(
+      this.server.repo,
+      ((await this.server.request("textDocument/references", params)) ?? []) as Location[],
+    );
+  }
+
+  private async locations(method: string, file: string, name: string, firstUse: boolean): Promise<string> {
+    const result = (await this.server.request(method, await this.at(file, name, firstUse))) ?? [];
+    return listPlaces(this.server.repo, [result].flat() as Location[]);
+  }
+
+  private async hover(file: string, name: string): Promise<string> {
+    const result = (await this.server.request("textDocument/hover", await this.at(file, name, false))) as {
+      contents?: { value: string } | string;
+    } | null;
+    const contents = result?.contents;
+    if (!contents) return "(none)";
+    return typeof contents === "string" ? contents : contents.value;
+  }
+
+  private async calls(action: "callers" | "callees", file: string, name: string): Promise<string> {
+    // Callers live in other files, which the server reads only once they are open.
+    if (action === "callers") for (const mention of filesMentioning(this.server.repo, name)) this.server.open(mention);
+    const items = ((await this.server.request("textDocument/prepareCallHierarchy", await this.at(file, name, false))) ??
+      []) as CallHierarchyItem[];
+    const method = action === "callers" ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls";
+    const lines: string[] = [];
+    for (const item of items) {
+      const calls = ((await this.server.request(method, { item })) ?? []) as {
+        from?: CallHierarchyItem;
+        to?: CallHierarchyItem;
+      }[];
+      for (const call of calls) {
+        const other = (call.from ?? call.to)!;
+        lines.push(placeOf(this.server.repo, other.uri, other.selectionRange) + "  " + other.name);
+      }
+    }
+    return lines.length ? [...new Set(lines)].sort().join("\n") : "(none)";
+  }
+
+  /** Returns the request position of `name` in `file`: its first declaration, else (or for a definition) its first use. */
+  private async at(file: string, name: string, firstUse: boolean) {
+    const uri = this.server.open(file);
+    const textDocument = { uri };
+    const tree = ((await this.server.request("textDocument/documentSymbol", { textDocument })) ??
+      []) as DocumentSymbol[];
+    const declared = flattenSymbols(tree).find((symbol) => symbol.name === name);
+    if (declared && !firstUse) return { textDocument, position: declared.selectionRange.start };
+    return { textDocument, position: firstUseOf(join(this.server.repo, file), name) };
+  }
+}
+
+/** Returns the position of the first code line in `path` that names `name`. */
+function firstUseOf(path: string, name: string): Position {
+  const word = new RegExp("\\b" + name.replace(/[$]/g, "\\$&") + "\\b");
+  const lines = readFileSync(path, "utf8").split("\n");
+  const line = lines.findIndex((text) => !/^\s*(\/\/|\/\*|\*)/.test(text) && word.test(text));
+  // The name must appear in the file the caller pointed at; anything else is a wrong file or a typo.
+  if (line < 0) throw new Error("no '" + name + "' in " + relative(process.cwd(), path));
+  return { line, character: lines[line].search(word) };
+}
+
+/** Returns a required input, or raises naming it. */
+function required(value: string | undefined, field: string): string {
+  // Every action but find takes a file, and every action but symbols takes a name.
+  if (!value) throw new Error("lsp needs " + field + " for this action");
+  return value;
+}
+
+/** Registers the `lsp` tool and stops each session's servers when it ends. */
+export default function orchestrateLsp(pi: ExtensionAPI): void {
+  const servers = new Map<string, Promise<TypeScriptServer>>();
+  const serverFor = (repo: string) => {
+    if (servers.has(repo)) return servers.get(repo)!;
+    // A start that fails is forgotten, so the next call starts again once the repo has its tsc.
+    const started = TypeScriptServer.start(repo).catch((error: Error) => {
+      servers.delete(repo);
+      throw error;
+    });
+    servers.set(repo, started);
+    return started;
+  };
+  pi.registerTool({
+    name: "lsp",
+    label: "LSP",
+    description:
+      "Navigates TypeScript code by symbol name through the repo's language server: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. Results are file:line:column, 1-based.",
+    promptSnippet: "Navigate TypeScript code by symbol name: definitions, references, callers, callees, types",
+    promptGuidelines: [
+      "Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file's declarations (symbols). Name the symbol and a file it is declared or used in; never pass a line or column.",
+      "Trust what lsp returns: read only the lines it points to rather than searching again. Use rg for strings, logs, docs and config, and for files outside the TypeScript project.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union(
+        ACTIONS.map((action) => Type.Literal(action)),
+        {
+          description:
+            "find: declarations whose name matches name, across the repo. symbols: file's declarations. def, refs, impls, hover, callers, callees: of the symbol name in file",
+        },
+      ),
+      file: Type.Optional(Type.String({ description: "Repo-relative file that declares or uses the symbol" })),
+      name: Type.Optional(Type.String({ description: "The symbol's name, such as stateFor; the query for find" })),
+    }),
+    execute: async (_id, input: LspInput, _signal, _onUpdate, ctx) => {
+      const text = await new Lookup(await serverFor(ctx.cwd)).run(input);
+      return { content: [{ type: "text", text }], details: {} };
+    },
+  });
+  pi.on("session_shutdown", async () => {
+    for (const server of servers.values()) (await server).stop();
+    servers.clear();
+  });
+}
