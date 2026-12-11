@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Builds one ticket, or one layer of a stack ticket, to a reviewed PR, posts its report on the PR, and returns one verdict line. Started only by a build coordinator, with the task "ticket <n>, base <branch>, feature <branch>, coordinator <id>[, layer <k> of <m>][, below <branch>]".
+description: Builds one ticket, or one layer of a stack ticket, to a reviewed PR, posts its report on the PR, and returns one verdict line. Started only by a build coordinator, with the task "ticket <n>, base <branch>, feature <branch>, coordinator <id>[, layer <k> of <m>][, below <branch>]", the layer part only for a stack.
 model: claude-bridge/claude-sonnet-5-5
 thinking: low
 systemPromptMode: append
