@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.13.0
+
+### Minor Changes
+
+- Every session looks a symbol up through its language's server (`lsp` for TypeScript and JavaScript) and keeps `rg` for text; the review, ticket and plan skills name it at the steps that navigate code. `lsp` refuses other languages' files.
+
 ## 0.12.0
 
 ### Minor Changes
