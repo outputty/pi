@@ -137,7 +137,7 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.equal(field("builder", "allowedAgents"), "review");
     assert.equal(field("builder", "excludeTools"), "ask");
     assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
-    assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
+    assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
     assert.equal(field("review", "thinking"), "medium");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
     // Only the builder reports to the build session.
@@ -210,15 +210,16 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
   });
 
-  test("a builder checks its own diff, then one review investigates and fixes in the same pass, with no re-review", () => {
+  test("a builder checks its own diff, then one review finds and the builder fixes, with no re-review", () => {
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     const review = readFileSync(join(SKILLS, "review/SKILL.md"), "utf8");
     assert.match(ticket, /Self-check before the review/);
     assert.match(ticket, /\*\*Review\*\*, once/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
-    assert.match(review, /\*\*Fix\*\*: fix every finding on the PR's branch/);
-    // The review edits the PR's branch itself, so it carries the edit tools.
-    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, edit, write, todo$/m);
+    assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
+    assert.match(ticket, /fix every finding it reports, one commit per axis/);
+    // The review only reads, so it carries no edit tools.
+    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, todo, lsp$/m);
     for (const [name, text] of [
       ["ticket", ticket],
       ["review", review],
@@ -254,7 +255,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("build"), /never one workflow for several/);
     assert.match(read("ticket"), /label: "<run> review"/);
     assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
+    assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
     assert.match(read("review"), /VERDICT: HALT/);
     assert.match(read("ticket"), /one todo per Implementation criterion/);
@@ -271,12 +272,28 @@ describe("the skills name pi's tools, not another harness's", () => {
       read("build/SKILL.md"),
       /`#<n>` for a ticket of one layer, and `#<n> L<k> of <m>` only for layer `k` of a stack/,
     );
-    assert.match(read("ticket/SKILL.md"), /such as `#12: review fixing 3 findings`/);
+    assert.match(read("ticket/SKILL.md"), /such as `#12: fixing 3 review findings`/);
     assert.match(read("build/SKILL.md"), /\.worktrees\/ticket-<n> origin\/<start>/);
     assert.match(read("ticket/references/build-layer.md"), /`<type>\(<scope>\): <title> \(#<n>\)`/);
     // Every line a run shows or returns goes through <run>, so none writes a layer for a ticket of one layer.
     for (const path of ["build/SKILL.md", "ticket/SKILL.md", "ticket/references/report.md"])
       assert.doesNotMatch(read(path), /#<n> L<k> (PR|review)|label: "#<n> L<k>/, path);
+  });
+
+  test("building and fixing run on Sonnet 5.5 and the code review on Opus 5.5", () => {
+    const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
+    const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
+    assert.match(
+      build,
+      /`claude-bridge\/claude-sonnet-5-5:low`, for every layer, a `high` one included; pass no `model` to a builder/,
+    );
+    assert.match(
+      build,
+      /`claude-bridge\/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet/,
+    );
+    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: claude-bridge\/claude-sonnet-5-5$/m);
+    // The ticket skill, which the Sonnet builder follows, names no other model: a review that fails runs again as it was.
+    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)|gemini/);
   });
 
   test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {

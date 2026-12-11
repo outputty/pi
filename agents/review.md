@@ -1,14 +1,14 @@
 ---
 name: review
-description: Reviews one PR against its ticket and principles.md in one pass, fixes what it finds on the PR's branch, and ends with a VERDICT line. Started by a builder with "PR <pr>, ticket <n>".
-model: antigravity-acp/gemini-4-neon
+description: Reviews one PR against its ticket and principles.md in one pass, reports each finding with the fix it needs for the builder to make, and ends with a VERDICT line. Started by a builder with "PR <pr>, ticket <n>".
+model: claude-bridge/claude-opus-5-5
 thinking: medium
 systemPromptMode: append
 inheritProjectContext: true
 inheritGlobalContext: true
 inheritSkills: false
 skills: review, typescript
-tools: read, bash, edit, write, todo
+tools: read, bash, todo, lsp
 # Only the builder reports to the build session; the review's report goes back to it alone.
 excludeTools: contact_supervisor, intercom
 timeoutMs: 5400000
