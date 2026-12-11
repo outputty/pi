@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.9.0
+
+### Minor Changes
+
+- A build session runs `/skill:build` without goal mode: it takes the tickets it names, or every buildable one, ends its turn while builders run, and starts each wave as merges unblock it. `@narumitw/pi-goal`, the `--goal` flag of the herdr build cases and the tracker's goal lines are removed.
+
 ## 0.8.1
 
 ### Patch Changes
