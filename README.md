@@ -133,7 +133,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 
 ## Skills
 
-- **plan**: interviews you and files one ticket with Implementation criteria, its **Edge cases** decided, a **Touches** map of the code it reaches and its **Conflicts** with open tickets, verified on the ticket's Base. It decides what `principles.md` settles without asking, files once every question is answered, and applies the oracle review's corrections itself.
+- **plan**: interviews you and files one ticket with Implementation criteria, its **Edge cases** decided, a **Touches** map of the code it reaches and its **Conflicts** with open tickets, verified on the ticket's Base. It decides what `principles.md` settles without asking, files once every question is answered, and reviews its draft by having Sonnet scouts re-prove its facts on a fresh Base, which an Opus judge then takes as given. It applies the judge's corrections itself.
 - **Re-planning**: a ticket the build sends back is planned headless first by the `planner` agent in the plan skill's auto mode; only when it needs you does a plan tab open, forked from that run, asking just its open questions.
 - **build**: coordinates a build, as above.
 - **ticket**: what a builder follows for one layer: build it, review it, fix the findings.

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.14.0
+
+### Minor Changes
+
+- The plan skill's draft review points `tmp/base-check` at the current Base, re-proves the draft's facts with Sonnet-low scouts in parallel (one per question), and gives them to one Opus judge as given. The judge reads code only for a fact it doubts or a question no fact answers.
+
 ## 0.13.0
 
 ### Minor Changes

@@ -243,6 +243,13 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(plan, /A type test, a test file or an internal call is never a question's example/);
   });
 
+  test("the draft review gathers facts on Sonnet against a fresh Base and an Opus judge takes them as given", () => {
+    const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
+    assert.match(plan, /point `tmp\/base-check` at `origin\/<base>`/);
+    assert.match(plan, /one read-only `subagent\(\{ agent: "scout", model: "claude-bridge\/claude-sonnet-5-5:low", task \}\)` per question below/);
+    assert.match(plan, /a gathered fact is given, so the judge reads code or runs a command only to check a fact it doubts or a question no fact answers/);
+  });
+
   test("planning keeps going: it files without a draft approval and ends a turn only while it awaits something", () => {
     const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
     assert.match(plan, /without asking the user to approve the draft \(their answers are the approval\)/);
