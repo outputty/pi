@@ -249,9 +249,9 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
     assert.match(read("ticket"), /You alone report to the coordinator/);
     // A run's status row names its ticket.
-    assert.match(read("build"), /label: "#<n> L<k>"/);
+    assert.match(read("build"), /label: "<run>"/);
     assert.match(read("build"), /never one workflow for several/);
-    assert.match(read("ticket"), /label: "#<n> L<k> review"/);
+    assert.match(read("ticket"), /label: "<run> review"/);
     assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
@@ -262,12 +262,28 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("review"), /one todo per axis, and one todo per finding/);
   });
 
+  test("a ticket of one layer names no layer: its runs, lines, verdict, worktree and commits say #<n> alone", () => {
+    const read = (path) => readFileSync(join(SKILLS, path), "utf8");
+    const named = /`<run>` is `#<n>` without it and `#<n> L<k> of <m>` with it/;
+    assert.match(read("ticket/SKILL.md"), named);
+    assert.match(
+      read("build/SKILL.md"),
+      /`#<n>` for a ticket of one layer, and `#<n> L<k> of <m>` only for layer `k` of a stack/,
+    );
+    assert.match(read("ticket/SKILL.md"), /such as `#12: review fixing 3 findings`/);
+    assert.match(read("build/SKILL.md"), /\.worktrees\/ticket-<n> origin\/<start>/);
+    assert.match(read("ticket/references/build-layer.md"), /`<type>\(<scope>\): <title> \(#<n>\)`/);
+    // Every line a run shows or returns goes through <run>, so none writes a layer for a ticket of one layer.
+    for (const path of ["build/SKILL.md", "ticket/SKILL.md", "ticket/references/report.md"])
+      assert.doesNotMatch(read(path), /#<n> L<k> (PR|review)|label: "#<n> L<k>/, path);
+  });
+
   test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const report = readFileSync(join(SKILLS, "ticket/references/report.md"), "utf8");
     // The report lives on the PR; the coordinator re-reads only what it is given, on every later turn.
     assert.match(report, /gh pr comment <pr> --body-file tmp\/report\.md/);
-    assert.match(report, /Return exactly one line and nothing else: `VERDICT: PASS #<n> L<k> PR <pr> - /);
+    assert.match(report, /Return exactly one line and nothing else: `VERDICT: PASS <run> PR <pr> - /);
     assert.match(build, /never read a builder's output with `subagent_result`, `ctx_search` or `ctx_execute`/);
     // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
     assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
