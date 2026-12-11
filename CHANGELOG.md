@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.9.2
+
+### Patch Changes
+
+- A build session started with the herdr `build` or `build-loop` case runs on Sonnet 5.5 at low thinking, not medium.
+
 ## 0.9.1
 
 ### Patch Changes
