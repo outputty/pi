@@ -212,6 +212,8 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(plan, /without asking the user to approve the draft \(their answers are the approval\)/);
     assert.doesNotMatch(plan, /after the user approves the draft/);
     assert.match(plan, /Never end a turn with only a status while a step can run/);
+    // The oracle's corrections go in without the owner: only a finding that changes a decision goes back to them.
+    assert.match(plan, /Apply every finding that corrects the draft yourself and go straight on to step 8/);
   });
 
   test("planning settles what reviews kept finding: a plan verified on Base, its edge cases, a map of the code and its conflicts", () => {
