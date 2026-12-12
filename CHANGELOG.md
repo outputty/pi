@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.19.1
+
+### Patch Changes
+
+- Each layer's review reads the earlier layers' review findings and rulings first (`earlier <pr>,<pr>`), reports none of them again, and holds its layer to each ruling.
+
 ## 0.19.0
 
 ### Minor Changes
