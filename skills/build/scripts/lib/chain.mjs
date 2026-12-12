@@ -24,11 +24,18 @@ export function requireLayerOnChain(chain, layer) {
   );
 }
 
-/** The branch the walk down from `topBranch` ends on: the base of the lowest PR that has a PR under it. */
-export function bottomBase(prs, topBranch) {
+/**
+ * The branch the walk down from `topBranch` ends on: the base of the lowest PR that has a PR under it, or `into` when the
+ * walk reaches it first.
+ *
+ * Examples:
+ *   bottomBase(prs, "t-l2", "feature/x") -> "feature/x", even when feature/x has its own open PR into main.
+ */
+export function bottomBase(prs, topBranch, into) {
   const byHead = new Map(prs.map((pr) => [pr.headRefName, pr]));
   let branch = topBranch;
-  while (byHead.has(branch)) branch = byHead.get(branch).baseRefName;
+  // A feature branch has its own PR into main, so the walk stops at the branch the build merges into.
+  while (branch !== into && byHead.has(branch)) branch = byHead.get(branch).baseRefName;
   return branch;
 }
 
