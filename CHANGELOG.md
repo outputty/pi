@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.16.1
+
+### Patch Changes
+
+- Builders keep tests quick: after each edit they run only the tests it reaches (`pnpm check:changed` or `vitest related`), skip the full gate in the baseline, and run it once before the review.
+
 ## 0.16.0
 
 ### Minor Changes

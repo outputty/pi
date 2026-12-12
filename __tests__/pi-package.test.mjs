@@ -322,6 +322,11 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /Self-check before the review/);
     assert.match(ticket, /are your whole bar: add no check, gate or scope above them/);
     assert.match(ticket, /keep its failing output as the baseline/);
+    // Builders ran the whole suite about 300 times in one build: each edit runs only the tests it reaches.
+    assert.match(ticket, /except the full gate \(`pnpm check` or the repo's own\), which the plan already ran on Base/);
+    assert.match(ticket, /after each edit, run only the tests it reaches, in seconds/);
+    assert.match(ticket, /Run the whole suite or the full gate only in step 6/);
+    assert.match(ticket, /This is the one run of the full gate/);
     // A finding needs a run or a quote; style is left out.
     assert.match(review, /A finding survives only when a run or a quote proves it/);
     assert.match(review, /the exact command, the output it printed and the output the ticket requires/);
