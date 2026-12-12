@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.15.1
+
+### Patch Changes
+
+- The rules name the tool for each job: `edit` for every change to a file (never python or `sed -i` through `bash`), `read` for reading one, the edits planned and then applied in one `codemode` script, independent calls in one reply, and `codemode` for a chain of steps.
+
 ## 0.15.0
 
 ### Minor Changes
