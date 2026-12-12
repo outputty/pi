@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.21.0
+
+### Minor Changes
+
+- `edit` takes `replaceAll: true` to change every occurrence of `oldText`, and `from`/`to` to replace a block without quoting it; both expand into the exact edits pi's built-in `edit` applies, so its diff and checks stay.
+- A `bash` command that writes a file outside `tmp/`, `/tmp`, `$TMPDIR` or `/dev` (a redirect, `tee`, `sed -i`, `perl -i`, or a `python`/`node`/`ruby`/`perl` script that opens a file to write) is refused, with the `edit` call to use instead. Builders made 89% of their file writes through bash in 131 runs.
+
 ## 0.20.2
 
 ### Patch Changes
