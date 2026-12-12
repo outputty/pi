@@ -60,12 +60,16 @@ test("a bash command that writes a file outside tmp/ is refused with the edit ca
   assert.match(refused.reason, /writes src\/kernel\/engine\.ts through bash/);
   assert.match(refused.reason, /replaceAll: true/);
   assert.equal(fileWriteIn("cat >> src/kernel/exact-json.ts <<'EOF'\nx\nEOF"), "src/kernel/exact-json.ts");
-  assert.equal(fileWriteIn("sed -i '' 's/a/b/' src/a.ts"), "a file, in place");
+  assert.equal(fileWriteIn("sed -i '' 's/a/b/' src/a.ts"), "src/a.ts");
+  assert.equal(fileWriteIn("sed -i 's/a/b/' tmp/pr.md src/a.ts"), "src/a.ts");
+  assert.equal(fileWriteIn("perl -pi -e 's/a/b/' src/a.ts"), "src/a.ts");
   assert.equal(fileWriteIn("node -e \"require('fs').writeFileSync('src/a.ts','x')\""), "src/a.ts");
   assert.equal(fileWriteIn("echo x | tee -a src/a.ts"), "src/a.ts");
   // Logs, PR bodies and reads run as sent.
   assert.equal(await run("pnpm vitest run --project laygo > tmp/vitest.log 2>&1; rg FAIL tmp/vitest.log"), undefined);
   assert.equal(await run("cat > tmp/pr.md <<'EOF'\nsrc/a.ts > b\nEOF"), undefined);
+  // The #2250 L2 builder's PR body fix, refused before.
+  assert.equal(await run("sed -i 's/(15 and 16 tests pass)/(15 and 15 tests pass)/' tmp/pr.md"), undefined);
   assert.equal(
     await run("python3 - <<'EOF'\ns=open('tmp/pr.md').read()\nopen('tmp/pr.md','w').write(s)\nEOF"),
     undefined,
