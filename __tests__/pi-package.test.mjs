@@ -28,6 +28,7 @@ describe("outputty loads as a pi package", () => {
       "./extensions/subagents.ts",
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
+      "./extensions/file-changes.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");

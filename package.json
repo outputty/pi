@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "description": "outputty for pi: the plan, build, ticket, review and herdr skills that run tickets to PRs with builders that review their own PRs, and the rules every session reads from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -56,6 +56,7 @@
       "./extensions/subagents.ts",
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
+      "./extensions/file-changes.ts",
       "../../@outputty/piqa/extensions/index.ts",
       "node_modules/@outputty/piqa/extensions/index.ts",
       "../../@tigorhutasuhut/pi-rules/dist/index.js",
