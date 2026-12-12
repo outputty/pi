@@ -356,6 +356,13 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     // A review per layer stays: 6 of the 9 HALTs in one build came from reviews of intermediate stack layers.
     assert.match(ticket, /\*\*Review\*\*, once: /);
+    // A simple layer below the top skips its review: none of the 9 HALTs of one build fell on a simple layer.
+    assert.match(ticket, /When your task rates the layer `complexity simple` and it is not the top layer/);
+    assert.match(
+      readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
+      /coordinator <id>, complexity <rating>\[, layer <k> of <m>\]/,
+    );
+    assert.match(review, /when the task names `from <branch>`, `git diff origin\/<branch>\.\.\.HEAD`/);
     // No step-by-step todo plan and no line per step.
     assert.doesNotMatch(ticket, /Your todo list is your plan|one per remaining step/);
     assert.match(ticket, /At each milestone \(started, layer pushed, review started, review returned, fixes pushed\)/);
