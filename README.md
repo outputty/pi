@@ -68,7 +68,7 @@ flowchart LR
 
 ### The pieces
 
-- **pi** is the agent in every Herdr pane and every subagent; `pi-subagents` starts the subagents, and loads the `builder` and `review` agents from `agents/`. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, which name the tool for each job: `edit` to change a file, `read` to read one, parallel calls, and `codemode` for a chain of steps. Built-in agents such as `scout` and `oracle` read them with `"subagents": { "defaultInheritGlobalContext": true }` in `~/.pi/agent/settings.json`. Each agent loads its skills from `skills/`. `pi update` updates both.
+- **pi** is the agent in every Herdr pane and every subagent; `pi-subagents` starts the subagents, and loads the `builder` and `review` agents from `agents/`. Each one reads outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, which carry four working habits (goal first, settle by running, prove it works, encode repeated corrections) and name the tool for each job: `edit` to change a file, `read` to read one, parallel calls, and `codemode` for a chain of steps. Built-in agents such as `scout` and `oracle` read them with `"subagents": { "defaultInheritGlobalContext": true }` in `~/.pi/agent/settings.json`. Each agent loads its skills from `skills/`. `pi update` updates both.
 - **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/`. `templates/rules/typescript.md` is linked there: the first time pi reads or edits a `.ts` file or a `tsconfig`, it loads the whole `typescript` skill, and it pauses an edit until the skill is in context. `templates/rules.json` keeps Claude Code's `~/.claude/rules/` out of pi.
 - **The `lsp` tool** navigates TypeScript by symbol name: `lsp({ action: "refs", file: "src/engine.ts", name: "stateFor" })` lists every call site as `file:line:column`, tests included; `find`, `symbols`, `def`, `impls`, `hover`, `callers` and `callees` work the same way. It asks the repo's own TypeScript 7 server, `node_modules/.bin/tsc --lsp`, started on the first call and kept for the session, and reports no diagnostics: the repo's type check does. Every session's rules send symbol lookups to the language server for the code's language, `lsp` for TypeScript and JavaScript, and keep `rg` for text and for languages with no server.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the build sessions. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
@@ -90,7 +90,7 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 
 - **Builder**, which also fixes the review's findings: `claude-sonnet-5-5:low`, for every layer.
 - **Review**: `claude-opus-5-5:medium`; it reports findings and edits nothing.
-- **Blocker review**, **plan review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
+- **Blocker review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
 - **Classifier**: `claude-haiku-5-5`.
 
 ### Questions
@@ -132,11 +132,14 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 
 ## Skills
 
-- **plan**: interviews you and files one ticket with Implementation criteria, its **Edge cases** decided, a **Touches** map of the code it reaches and its **Conflicts** with open tickets, verified on the ticket's Base. It decides what `principles.md` settles without asking, files once every question is answered, and reviews its draft by having Sonnet scouts re-prove its facts on a fresh Base, which an Opus judge then takes as given. It applies the judge's corrections itself.
+- **plan**: interviews you and files one ticket: its goal, your program once it ships, its **Done when** checks, the **Decisions** the code does not settle, and the files it lands in. It settles by a spike what a run can settle and asks you only product calls, runs every check on the ticket's Base before filing, and skips the interview for a one- or two-file change with nothing to decide.
 - **Re-planning**: a ticket the build sends back is planned headless first by the `planner` agent in the plan skill's auto mode; only when it needs you does a plan tab open, forked from that run, asking just its open questions.
 - **build**: coordinates a build, as above.
-- **ticket**: what a builder follows for one layer: build it, review it, fix the findings.
-- **review**: one PR in one pass, fixing what it finds on the PR's branch.
+- **ticket**: what a builder follows for one layer: build it to its **Done when** checks and nothing above them, review it, fix the findings.
+- **review**: one PR in one pass; it reports only findings a run or a quote proves, and leaves style to lint rules.
+
+The planning and review habits follow Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack) in a lighter form: plan through runs, keep a ticket to its goal and checks, and keep only findings a run proves.
+
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
 - **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets. `tickets.mjs file` files a settled ticket `ready` and one with open questions under **Assumptions** `needs-planning`, so a ticket a plan or build session settles needs no second plan session.
 - **typescript**: the TypeScript rules; the ticket and review agents get it with their own skill.
