@@ -22,11 +22,11 @@ The builder decides a ticket's scope itself: it chooses between amending, foldin
 - **Amend** a part that serves the ticket's own goal: edit this ticket's criteria and Solution in place with `gh issue edit`, comment what changed, and record `Amended: <what> - <why>` in the PR's Assumptions and in your return. Prefer it when the part ships in this PR at a small cost.
 - **Defer** liberally: an edge case, hardening, a lock, a second capability, an error mode, a defect that was there before, a part that waits on an undecided ruling, a finding beyond the Spec, and a part whose removal unblocks other tickets. Remove its criteria and tasks from this ticket, file them with `tickets.mjs file` per the `tracker` skill (a body in the template's shape, with its **Done when** checks, **Drafted against** and `--blocked-by` this ticket when it needs it), and finish this ticket on the happy path. Record `Deferred: <part> - #<m>` the same way.
 - File every ticket with `tickets.mjs file` in the template's whole shape: a part whose outcome is decided is `ready`; a part with an undecided outcome lists its open questions under **Assumptions**, which files it `needs-planning`.
-- Only a finding on `principles.md` sends a ticket to planning for a principle, per Principles halt.
+- A finding on `principles.md` is ruled and fixed in the build, per Principles halt; it goes to planning only on `ASK USER` or `REACHES`.
 
 ## Principles halt
 
-When a finding on `principles.md` stands, from a review or your own reading: stop the ticket, send it back per Send a ticket back with the finding's quoted principle and `file:line` as the Why and the principle the ticket needs agreed as the What, and return `HALT <n>` to the coordinator. Planning returns the ticket `ready` once the principle is settled, and its next build starts from the ticket as planned.
+When a finding on `principles.md` stands, from a review or your own reading, get a ruling and keep building: ask the coordinator with `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the quoted principle> at <file:line>; options: <each fix>; recommend: <one>" })`. On `ANSWER: <ruling>`, apply it on the same branch, run the Done when checks again, and record it on the ticket: add `<ruling> - <source>` under **Decisions** with `gh issue edit`, and `Amended: <ruling> - <source>` in the PR's Assumptions and your return. Send the ticket back per Send a ticket back, and return `HALT <n>`, only on `ASK USER` or `REACHES <tickets>`: a ruling the user must make, or a fix that changes merged code or another open ticket.
 
 The planner and the reviews judge each ruling, ticket and change against `principles.md`.
 
