@@ -10,7 +10,7 @@
  * shape below before it prints: `{"stack":bool,"lines":n,"layers":[{"title","complexity"}],"reason","source"}`.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -66,6 +66,30 @@ export function applySize(answer, labels) {
   return { ...answer, layers: mergeLayers(answer.layers, most) };
 }
 
+/**
+ * Appends one classification to `<git common dir>/outputty-feed/classify.jsonl`, so the ratings outlive the session that
+ * printed them and a later build can count review verdicts by rating.
+ *
+ * Args:
+ *   commonDir: the repo's git common directory, shared by every worktree.
+ *   ticket: the ticket number.
+ *   result: the classification that printed.
+ *   at: when it ran, as an ISO timestamp.
+ */
+export function recordClassification(commonDir, ticket, result, at) {
+  const dir = join(commonDir, "outputty-feed");
+  mkdirSync(dir, { recursive: true });
+  const line = {
+    at,
+    ticket: Number(ticket),
+    stack: result.stack,
+    lines: result.lines,
+    layers: result.layers.map((layer) => layer.complexity),
+    source: result.source,
+  };
+  appendFileSync(join(dir, "classify.jsonl"), JSON.stringify(line) + "\n");
+}
+
 /** The user's labels over the classifier's answer: `stack` and `no-stack` set the stack, `high` rates every layer high. */
 export function applyLabels(answer, labels) {
   const names = labels.map((label) => label.name);
@@ -93,5 +117,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const answer = askModel("haiku", prompt);
   assertClassification(answer);
-  console.log(JSON.stringify(applyLabels(applySize(answer, issue.labels), issue.labels), null, 2));
+  const result = applyLabels(applySize(answer, issue.labels), issue.labels);
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+  }).trim();
+  recordClassification(common, values.ticket, result, new Date().toISOString());
+  console.log(JSON.stringify(result, null, 2));
 }

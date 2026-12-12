@@ -476,6 +476,40 @@ describe("every script a skill names exists", () => {
 });
 
 describe("the build classifies a ticket", () => {
+  test("each classification is kept in the git directory, so a later build can count review verdicts by rating", async () => {
+    const { recordClassification } = await load(join(BUILD, "classify.mjs"));
+    const dir = mkdtempSync(join(tmpdir(), "classify-log-"));
+    const result = {
+      stack: true,
+      lines: 1800,
+      layers: [
+        { title: "a", complexity: "high" },
+        { title: "b", complexity: "simple" },
+      ],
+      source: "classifier",
+    };
+    recordClassification(dir, "2192", result, "2026-12-12T10:00:00Z");
+    recordClassification(
+      dir,
+      "2156",
+      { ...result, stack: false, layers: [{ title: "c", complexity: "standard" }] },
+      "2026-12-12T11:00:00Z",
+    );
+    const lines = readFileSync(join(dir, "outputty-feed", "classify.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(lines[0], {
+      at: "2026-12-12T10:00:00Z",
+      ticket: 2192,
+      stack: true,
+      lines: 1800,
+      layers: ["high", "simple"],
+      source: "classifier",
+    });
+    assert.deepEqual(lines[1].layers, ["standard"]);
+  });
+
   test("labels win over the classifier, and a ticket that is not stacked has one layer", async () => {
     const classify = await load(join(BUILD, "classify.mjs"));
     const answer = {

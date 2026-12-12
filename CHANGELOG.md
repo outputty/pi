@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.19.0
+
+### Minor Changes
+
+- A layer the classifier rates `simple`, below the top of a stack, skips its review; the next layer's review reads every layer since the last review (`review from <branch>`). The top layer, and a ticket of one layer, is always reviewed. In the last build none of the 9 HALTs fell on a `simple` layer. `classify.mjs` appends each rating to `outputty-feed/classify.jsonl` so the next builds can count review verdicts by rating.
+
 ## 0.18.1
 
 ### Patch Changes
