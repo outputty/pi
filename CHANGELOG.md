@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.17.0
+
+### Minor Changes
+
+- Verification after pstack: `layer.mjs merge` runs the repo's whole gate at the PR's head and refuses a new failure (`gate.mjs` runs it in its own worktree, tells new failures from the Base's, and records a pass per commit, which the builder's one gate run in step 6 supplies). The review names the one fact a change is safe because of and proves it with a run, looking where a reference search stops. A ticket's first Done when check runs its Solution's program. A builder holds only for a failure new at its head.
+
 ## 0.16.1
 
 ### Patch Changes
