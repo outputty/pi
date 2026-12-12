@@ -113,7 +113,9 @@ export function fileWriteIn(command: string): string | undefined {
     // tee into scratch space keeps the repo as it was.
     if (!isScratch(path)) return path;
   }
-  for (const match of text.matchAll(/(?:\bsed\s+(?:-[a-zA-Z]*\s+)*(?:-i|--in-place)\b|\bperl\s+-[a-zA-Z]*i)([^;|&\n<>]*)/g)) {
+  for (const match of text.matchAll(
+    /(?:\bsed\s+(?:-[a-zA-Z]*\s+)*(?:-i|--in-place)\b|\bperl\s+-[a-zA-Z]*i)([^;|&\n<>]*)/g,
+  )) {
     const files = inPlaceFiles(match[1]);
     // An in-place edit of scratch files only keeps the repo as it was.
     if (files.length > 0 && files.every(isScratch)) continue;
