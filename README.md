@@ -135,7 +135,7 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 - **plan**: interviews you and files one ticket: its goal, your program once it ships, its **Done when** checks, the first of which runs your program, the **Decisions** the code does not settle, and the files it lands in. It settles by a spike what a run can settle and asks you only product calls, runs every check on the ticket's Base before filing, and skips the interview for a one- or two-file change with nothing to decide.
 - **Re-planning**: a ticket the build sends back is planned headless first by the `planner` agent in the plan skill's auto mode; only when it needs you does a plan tab open, forked from that run, asking just its open questions.
 - **build**: coordinates a build, as above.
-- **ticket**: what a builder follows for one layer: build it to its **Done when** checks and nothing above them, run after each edit only the tests it reaches and the full gate once at the end, review it, fix the findings.
+- **ticket**: what a builder follows for one layer: build it to its **Done when** checks and nothing above them, run after each edit only the tests it reaches and the full gate once at the end, update the docs as output that no check reads, review it, fix the findings.
 - **review**: one PR in one pass; it proves the one fact the change is safe because of, looks where a reference search stops, reports only findings a run or a quote proves, and leaves style to lint rules.
 
 The planning and review habits follow Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack) in a lighter form: plan through runs, keep a ticket to its goal and checks, and keep only findings a run proves.
