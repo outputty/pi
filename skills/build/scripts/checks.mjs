@@ -4,7 +4,7 @@
  *
  * Usage: node checks.mjs --base <ref> --cmd "<command>" [--cmd "<command>" ...]
  *
- * Each command runs at the head, its output going to tmp/checks-<i>.log. A failing command runs again on <ref> in the
+ * Each command runs at the head, its output going to tmp/checks-<i>.log. A failing command runs again on the commit HEAD forked from <ref> at, in the
  * worktree tmp/checks-base, kept between runs with its own installed dependencies: an error is pre-existing only when that run prints it too. Exits 1 when any command shows a new error.
  *
  * Why it exists: 2,000 hand-run checks in one build, each judged by eye for whether the error was already there.
@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { newFailures } from "./lib/errors.mjs";
-import { runAt, runCommand } from "./lib/gate.mjs";
+import { forkPoint, runAt, runCommand } from "./lib/gate.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const MAX_SHOWN = 20;
@@ -23,7 +23,7 @@ function checkOne(command, index, base, root) {
   const log = join("tmp", "checks-" + index + ".log");
   writeFileSync(join(root, log), head.output);
   if (head.code === 0) return { command, status: "pass", log, newErrors: [] };
-  const fresh = newFailures(head, runAt(root, base, command, "checks-base"));
+  const fresh = newFailures(head, runAt(root, forkPoint(root, "HEAD", base), command, "checks-base"));
   return {
     command,
     status: fresh.length ? "fail" : "pre-existing only",
