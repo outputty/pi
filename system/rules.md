@@ -12,7 +12,7 @@ For replies explaining behaviour, fixes, or design choices:
 4. **Citations & labels**: cite read files as `path:line`, explicitly label inferred claims `inferred`, and mark unread/missing values `unreadable`.
 5. **Codes, formatting & objection**: prefix 3+ findings, options, or questions with `F1`/`O1`/`Q1`; write dashes as spaced hyphens (no em-dashes) and avoid markdown tables. Before building a proposal, state its strongest objection in one line labeled **Objection:**: a stray from `principles.md`, a conflict with existing code, or a measured performance loss, each with its proof; with none, write `Objection: none`.
 6. **Charts**: when asked for a file tree, flowchart, or Gantt chart, read the `charts` skill and draw it inside a `text` fence.
-7. **Recap**: end every reply - except a single fact, yes/no, one-line status, or a build coordinator, which shows progress in its todo list - with `## Recap` using these exact headings in order, one summary sentence each (`none` if empty):
+7. **Recap**: end every reply - except a single fact, yes/no, one-line status, a build coordinator, which shows progress in its todo list, or a subagent whose skill fixes its last line - with `## Recap` using these exact headings in order, one summary sentence each (`none` if empty):
    - `### Problem` (include `- Path: <session start → current thread>`)
    - `### Assumptions`
    - `### Solution`
@@ -31,7 +31,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Subagent briefs
 
-- Tell every delegated subagent to spawn no subagents of its own, except a build's builder, which starts its review subagents, and to return every finding with how to validate it (`file:line` or a runnable command).
+- Tell every delegated subagent to spawn no subagents of its own, except a build's builder, which starts its review subagent, and a planner, which starts scouts and oracles, and to return every finding with how to validate it (`file:line` or a runnable command).
 
 ## Security & Principles
 
@@ -50,7 +50,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 - **Change a file with `edit`**: put every change to one file in one `edit` call's `edits`, and create a new file with `write`. Never change a file through `bash` (`python`, `sed -i`, `perl -pi`, `cat >`, `tee`): `edit` returns the diff, so the file needs no second read.
 - **Read a file with `read`**, with `offset` and `limit` for part of a large file, and read each part once: what you read stays in your context. Never read a file through `bash` (`cat`, `sed -n`, `head`, `nl`).
-- **Plan the edits, then apply them in one go**: before you change code, work out every edit the step needs across all its files; when `codemode` is in your tools, apply them in one script that calls `edit` once per file and returns the diffs, then run the checks.
+- **Batch edits in `codemode`**: when `codemode` is in your tools and a step edits several files, apply the edits in one script that calls `edit` once per file and returns the diffs, then run the checks.
 - **Independent calls go in one reply**: when calls do not depend on each other, such as reading three files or running two searches, make them all as parallel tool calls in the same reply.
 - **`codemode` for a chain of steps**: when `codemode` is in your tools and several steps need no judgment between them, such as running a test and printing only its failing lines, or reading several files and printing only the parts you need, run them as one `codemode` script: only the script's output reaches your context.
 - **`bash` for commands**: run tests, type checks, builds and git through `bash`, and print only what you need from a long output (`| tail -40`, `| rg FAIL`).

@@ -35,8 +35,6 @@ Input: <what it takes>. Output: <what it hands back>.
 
 ## Steps
 
-Copy this checklist into your first reply and tick each item as it lands:
-
 - [ ] 1. <the step>
   - At <a stop condition>: <what to do>.
 - [ ] 2. Report in the shape of [references/report.md](references/report.md).

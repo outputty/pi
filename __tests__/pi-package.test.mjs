@@ -84,7 +84,7 @@ describe("outputty loads as a pi package", () => {
     assert.match(rules, /Never change a file through `bash`/);
     assert.match(rules, /\*\*Read a file with `read`\*\*/);
     assert.match(rules, /make them all as parallel tool calls in the same reply/);
-    assert.match(rules, /\*\*Plan the edits, then apply them in one go\*\*/);
+    assert.match(rules, /\*\*Batch edits in `codemode`\*\*/);
     assert.match(rules, /run them as one `codemode` script: only the script's output reaches your context/);
   });
 
@@ -354,7 +354,11 @@ describe("the skills name pi's tools, not another harness's", () => {
       review,
       /A comment or docstring that says the code does what a run shows it does not is a Claims finding/,
     );
-    assert.match(ticket, /\*\*Review\*\*, once/);
+    // A review per layer stays: 6 of the 9 HALTs in one build came from reviews of intermediate stack layers.
+    assert.match(ticket, /\*\*Review\*\*, once: /);
+    // No step-by-step todo plan and no line per step.
+    assert.doesNotMatch(ticket, /Your todo list is your plan|one per remaining step/);
+    assert.match(ticket, /At each milestone \(started, layer pushed, review started, review returned, fixes pushed\)/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
     assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
@@ -401,7 +405,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("ticket"), /one todo per Done when check/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
-    assert.match(read("review"), /one todo per axis, and one todo per finding/);
+    assert.doesNotMatch(read("review"), /todo/);
   });
 
   test("a ticket of one layer names no layer: its runs, lines, verdict, worktree and commits say #<n> alone", () => {
@@ -452,7 +456,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(build, /Answer a builder's `contact_supervisor` question before any other step/);
     assert.match(
       readFileSync(join(ROOT, "system/rules.md"), "utf8"),
-      /or a build coordinator, which shows progress in its todo list - with `## Recap`/,
+      /a build coordinator, which shows progress in its todo list, or a subagent whose skill fixes its last line - with `## Recap`/,
     );
   });
 });

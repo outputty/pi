@@ -21,7 +21,7 @@
 import { parseArgs } from "node:util";
 import { isBuildable, orderTickets, renderList } from "./lib/order.mjs";
 import { readFileSync } from "node:fs";
-import { baseOf, hasHowToValidate, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
+import { baseOf, hasDoneWhen, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -90,7 +90,7 @@ function read(number) {
     assignees: issue.assignees.map((person) => person.login),
     openBlockers: openBlockers(number),
     base: baseOf(issue.body),
-    hasHowToValidate: hasHowToValidate(issue.body),
+    hasDoneWhen: hasDoneWhen(issue.body),
     stack: issue.labels.some((label) => label.name === "stack"),
     body: issue.body,
     comments: issue.comments.map((comment) => comment.body),

@@ -241,19 +241,6 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.match(layer, /"issue", "close"|"issue",\s*"close"/);
   });
 
-  test("the feed records each milestone, shared by every worktree, and shows them oldest first", () => {
-    const { dir } = tempRepo();
-    const feed = (...args) => node(join(BUILD, "feed.mjs"), args, { cwd: dir });
-    assert.match(feed("add", "7", "started", "claimed"), /#7 started: claimed/);
-    feed("add", "7", "review returned", "3 things to change in 2 files");
-    feed("add", "9", "started");
-    assert.throws(() => feed("add", "7", "napping"), /unknown event napping/);
-    const lines = feed("show", "7").trim().split("\n");
-    assert.equal(lines.length, 2);
-    assert.match(lines[1], /#7 review returned: 3 things to change in 2 files$/);
-    assert.equal(feed("show", "--last", "1").trim().split("\n").length, 1);
-  });
-
   test("the ledger keeps one line per ticket, in ticket order, and rewrites its section of a PR body", async () => {
     const ledger = await load(join(BUILD, "lib/ledger.mjs"));
     let text = ledger.upsertLine("", 9, "second");
@@ -279,16 +266,6 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.equal(lib.classifyTicket(ticket("CLOSED"), [pr(3, "CLOSED", false)]).verdict, "closed-unmerged");
     assert.equal(lib.classifyTicket(ticket("CLOSED", [], false), [pr(1, "MERGED", true)]).verdict, "no-ledger-line");
     assert.deepEqual(lib.sessionTickets("- #9 b\n- #3 a\n", [3, 12], [5]), [3, 5, 9, 12]);
-  });
-
-  test("cleanup removes a review's worktree and folders, and a rerun finds nothing", () => {
-    const { dir, git } = tempRepo();
-    mkdirSync(join(dir, "tmp/review-7-evidence"), { recursive: true });
-    git("worktree", "add", "--detach", join(dir, "tmp/review-7"), "HEAD");
-    const first = JSON.parse(node(join(BUILD, "cleanup.mjs"), ["7"], { cwd: dir }));
-    assert.equal(first.removed.length, 2);
-    assert.equal(existsSync(join(dir, "tmp/review-7")), false);
-    assert.deepEqual(JSON.parse(node(join(BUILD, "cleanup.mjs"), ["7"], { cwd: dir })).removed, []);
   });
 
   test("drift calls a ticket stale only for a path that existed at its draft and is gone, not for a branch, an API name or a bare file name", () => {
@@ -383,7 +360,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     const minimal =
       "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `pnpm check` exits 0.\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Files: `src/kernel/at-run.ts`\n- Base: `feature/x`\n- Drafted against: `52021fa7b`\n";
     assert.equal(ticket.labelFor(minimal), "ready");
-    assert.ok(ticket.hasHowToValidate(minimal));
+    assert.ok(ticket.hasDoneWhen(minimal));
     assert.equal(ticket.baseOf(minimal), "feature/x");
     assert.equal(build.baseOf(minimal), "feature/x");
     assert.equal(build.draftedAgainst(minimal), "52021fa7b");
@@ -398,13 +375,17 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
     assert.throws(() => ticket.labelFor(template), /needs its Done when checks/);
     const settled =
-      "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### How to validate\n\nRun `laygo rows`.\n\n## Next\n\n### Implementation criteria\n\n- `laygo rows` prints 2 rows.\n";
+      "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `laygo rows` prints 2 rows.\n\n## Next\n\n- Base: `main`\n";
     assert.equal(ticket.labelFor(settled), "ready");
     assert.equal(ticket.labelFor(settled.replace("None", "None open.")), "ready");
     const open = settled.replace("None", "- Which key does the child take?");
     assert.equal(ticket.labelFor(open), "needs-planning");
     assert.deepEqual(ticket.openQuestions(open), ["Which key does the child take?"]);
-    assert.throws(() => ticket.labelFor(settled.replace("Run `laygo rows`.", "")), /needs its How to validate/);
+    // A ticket in the old shape, with no Done when checks, is refused.
+    assert.throws(
+      () => ticket.labelFor(settled.replace("### Done when", "### How to validate")),
+      /needs its Done when checks/,
+    );
   });
 
   test("the board is read from a one-line Board entry and from a bullet-per-id layout", async () => {

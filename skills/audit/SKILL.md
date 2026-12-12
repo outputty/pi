@@ -10,20 +10,18 @@ Input: the folders or files the user names. Output: one report in the reply with
 
 ## Steps
 
-Copy this checklist into your first reply and tick each item as it lands:
-
 - [ ] 1. Read the **Code** section of `../../system/rules.md` (from this skill's folder) whole. Its bold labels are the audit's rule groups: **Minimal scope**, **Orchestrators and steps**, **Guard clauses**, **Names**, **Docstrings**, **Tests**. A label found there and missing from this list is a rule group all the same.
 - [ ] 2. Read the skill of each language in scope, such as `../typescript/SKILL.md`; each of its bold labels is a rule group too.
 - [ ] 3. A language with no rule file is held to the general rules alone, and the report says so.
 - [ ] 4. Read the project's `AGENTS.md` (or `CLAUDE.md`) and the rule files it names; each of their headings is a rule group. Its **Language** section is the first source of names.
 - [ ] 5. Where the file disagrees with a rule, it wins and the report names the line.
-- [ ] 6. Take the standing lines the session started with. List each line that rules how a session behaves as not checked, with **Exploring**. Check each line that rules what is written in the code's comments and docstrings.
+- [ ] 6. Take the standing lines the session started with. List each line that rules how a session behaves as not checked, with **Looking up code**. Check each line that rules what is written in the code's comments and docstrings.
 - [ ] 7. Write every rule into the reply as one line: its group and its opening words. That list is the checklist the report answers, rule by rule.
 - [ ] 8. Set the scope: what the user named. With nothing named, ask which folders with one blocking `ask`, offering the places the project's `AGENTS.md` gives for source and tests.
 - [ ] 9. List the files in scope by language, leaving out generated, vendored and built files, and name what was left out.
 - [ ] 10. A scope too large to read in one session is split by folder, one read-only `subagent({ agent: "scout", model: "claude-bridge/claude-sonnet-5-5", task })` each. Its brief gives the paths of the rule files, its files, the facts from step 11 and the shape of a finding and of a question; it edits nothing, assumes nothing and returns its questions.
 - [ ] 11. List the facts a tool can state, each with the command that produced it, and write them to a scratch file in the scratch folder the project's `AGENTS.md` names: each class's and module's public surface from the compiler's emitted declarations or the language server; the names declared for each type and concept, tallied; what the repo's linter and compiler already report.
-- [ ] 12. Read every file. Judge **Structure**, **Docstrings and comments** and **Tests** by reading, with references from the language server; **Names** from the tally, against the **Language** section first.
+- [ ] 12. Read every file. Judge **Orchestrators and steps**, **Guard clauses**, **Docstrings** and **Tests** by reading, with references from the language server; **Names** from the tally, against the **Language** section first.
 - [ ] 13. Record each discrepancy as a finding under the group of the rule it quotes, and each unclear case as a question, per the Do lines.
 - [ ] 14. Put every question to the user with `ask`, one call per question, each naming its `file:line` and offering its readings as the options, with what each reading would make of the code.
 - [ ] 15. An answer turns the question into a finding or drops it. A question left open stays open in the report, and the plan holds only what no open question touches.
@@ -34,7 +32,7 @@ Copy this checklist into your first reply and tick each item as it lands:
 
 - Record a case the rules do not settle, code whose purpose is unclear, and anything broken met on the way as a question, and carry on the scan.
 - Read the rules from their files at the start and quote each one in its finding as the whole sentence.
-- Look code up per **Exploring**, as the audit itself reads it.
+- Look code up per **Looking up code**, as the audit itself reads it.
 - List a rule that cannot be checked in files as not checked, with the reason.
 - Take what a tool can list or count from the tool, and probe it on a known case before its count stands for a rule.
 - Record a finding as its `file:line`, the rule's own words, and what the code does instead, in one line.
