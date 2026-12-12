@@ -13,7 +13,7 @@ The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared un
 
 - **Build session** - a session on its own worktree that lists its tickets as todos, unwraps each when reached, and starts a builder per layer; it writes no code.
 - **Coordinator** - the build session in its role of starting builders, answering their questions, merging, keeping the ledger and asking the user.
-- **Builder** - the `builder` agent in `agents/`: builds one layer with the `ticket` skill, on Sonnet at low effort for every layer; starts its one review and fixes what it finds, reports its progress to the coordinator with `intercom` and asks it with `contact_supervisor`. Not the Herdr pane `<repo>-builder-<k>`, which is a build session.
+- **Builder** - the `builder` agent in `agents/`: builds one layer with the `ticket` skill, on Sonnet at low effort for every layer; starts its one review and fixes what it finds, and asks the coordinator with `contact_supervisor`. Not the Herdr pane `<repo>-builder-<k>`, which is a build session.
 - **Planner** - the `planner` agent in `agents/`: plans a ticket sent back to planning without the user, in the `plan` skill's auto mode, on Opus; the coordinator starts it, and forks a plan tab from its run only when it ends `NEEDS USER`.
 - **Layer review** - the `review` agent a builder starts on its layer's PR: Opus at medium; it reports findings and edits nothing.
 - **Blocker review** - the `oracle` subagent the coordinator starts to rule on a builder's question, on Opus at high effort, Fable at high effort when any layer is `high`; what it cannot settle goes to the user in the build pane.

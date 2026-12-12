@@ -154,7 +154,8 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
   test("the builder starts only review agents and never asks the user; the review agent starts none", () => {
     assert.equal(field("builder", "allowNestedSubagents"), "true");
     assert.equal(field("builder", "allowedAgents"), "review");
-    assert.equal(field("builder", "excludeTools"), "ask");
+    // A builder reports through its verdict line alone: 65 milestone lines in 131 runs showed nothing the todo list lacked.
+    assert.equal(field("builder", "excludeTools"), "ask, intercom");
     assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
     assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
     assert.equal(field("review", "thinking"), "medium");
@@ -186,7 +187,10 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.match(plan, /update the ticket in place with `gh issue edit` in place of filing a new one/);
     // A principles HALT is ruled and fixed in the build; only ASK USER or REACHES goes back to planning.
     const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
-    assert.match(blocked, /get a ruling and keep building: ask the coordinator with `contact_supervisor/);
+    assert.match(
+      blocked,
+      /get a ruling before you change code and keep building: ask the coordinator with `contact_supervisor/,
+    );
     assert.match(blocked, /only on `ASK USER` or `REACHES <tickets>`/);
     assert.match(build, /answer REACHES <tickets> when the fix changes merged code or another open ticket/);
   });
@@ -332,12 +336,10 @@ describe("the skills name pi's tools, not another harness's", () => {
     const review = readFileSync(join(SKILLS, "review/SKILL.md"), "utf8");
     assert.match(ticket, /Self-check before the review/);
     assert.match(ticket, /are your whole bar: add no check, gate or scope above them/);
-    assert.match(ticket, /keep its failing output as the baseline/);
     // Builders ran the whole suite about 300 times in one build: each edit runs only the tests it reaches.
-    assert.match(ticket, /except the full gate \(`pnpm check` or the repo's own\), which the plan already ran on Base/);
-    assert.match(ticket, /after each edit, run only the tests it reaches, in seconds/);
-    assert.match(ticket, /Run the whole suite or the full gate only in step 6/);
-    assert.match(ticket, /the one run of the full gate, which tells a new failure from one the Base already prints/);
+    assert.match(ticket, /after each edit, run only the tests it reaches: the test file you changed/);
+    assert.match(ticket, /Run no typecheck, format, lint, whole suite or gate while editing/);
+    assert.match(ticket, /the one run of the full gate, which records a pass the merge reuses/);
     // PR #2258 merged with its head failing a doc example: the merge gates the head itself.
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /runs the repo's whole gate at the PR's head/);
     assert.match(ticket, /Hold for a failing run only when it is new at your head/);
@@ -377,12 +379,12 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /\[, earlier <pr>,<pr>\]/);
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
-      /coordinator <id>, complexity <rating>\[, layer <k> of <m>\]/,
+      /feature <branch>, complexity <rating>\[, layer <k> of <m>: <title>\]/,
     );
     assert.match(review, /when the task names `from <branch>`, `git diff origin\/<branch>\.\.\.HEAD`/);
     // No step-by-step todo plan and no line per step.
     assert.doesNotMatch(ticket, /Your todo list is your plan|one per remaining step/);
-    assert.match(ticket, /At each milestone \(started, layer pushed, review started, review returned, fixes pushed\)/);
+    assert.doesNotMatch(ticket, /intercom|milestone/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
     assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
@@ -428,11 +430,21 @@ describe("the skills name pi's tools, not another harness's", () => {
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
       /layer\.mjs merge <top PR> --stack --into <branch>/,
     );
-    assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
+    // Typecheck, format and lint run once before the review, which runs none of them again.
+    assert.match(read("ticket"), /Run no typecheck, format, lint, whole suite or gate while editing/);
+    assert.match(read("ticket"), /--cmd "<its typecheck>"/);
+    assert.match(read("review"), /run none of them again/);
+    assert.doesNotMatch(readFileSync(join(SKILLS, "ticket/references/build-layer.md"), "utf8"), /typecheck/);
+    // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
+    assert.match(read("ticket"), /`VERDICT: HALT`: your next call is `contact_supervisor/);
+    assert.match(read("review"), /still run the other axes/);
     assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
     assert.match(read("review"), /VERDICT: HALT/);
-    assert.match(read("ticket"), /one todo per Done when check/);
+    // 9 todo calls in 131 builder runs: the line was never followed.
+    assert.doesNotMatch(read("ticket"), /todo/);
+    // The ticket is claimed once, by the coordinator; 29 of 131 builders claimed it.
+    assert.match(read("build"), /Claim it with `tickets\.mjs claim <n>`/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
     assert.doesNotMatch(read("review"), /todo/);
@@ -446,7 +458,6 @@ describe("the skills name pi's tools, not another harness's", () => {
       read("build/SKILL.md"),
       /`#<n>` for a ticket of one layer, and `#<n> L<k> of <m>` only for layer `k` of a stack/,
     );
-    assert.match(read("ticket/SKILL.md"), /such as `#12: fixing 3 review findings`/);
     assert.match(read("build/SKILL.md"), /\.worktrees\/ticket-<n> origin\/<start>/);
     assert.match(read("ticket/references/build-layer.md"), /`<type>\(<scope>\): <title> \(#<n>\)`/);
     // Every line a run shows or returns goes through <run>, so none writes a layer for a ticket of one layer.
