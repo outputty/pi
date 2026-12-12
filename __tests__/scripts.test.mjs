@@ -221,6 +221,15 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, true);
     assert.equal(gateAt({ root: dir, sha: head, base, command }).verdict, "fail");
     assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /gateAt\(\{ root, sha: headRefOid/);
+    // #2277's stack merge refused layers a bare `gh pr create` opened: the merge links the chain first.
+    assert.match(
+      readFileSync(join(BUILD, "layer.mjs"), "utf8"),
+      /if \(flags\.stack\) linkStack\(chainFrom\(prs, top\.headRefName, target\), target\);/,
+    );
+    assert.doesNotMatch(
+      readFileSync(join(BUILD, "../../ticket/references/branches-and-prs.md"), "utf8"),
+      /gh pr create/,
+    );
   });
 
   test("an error is told from the fork point, so a fix the base gained later makes no error new", async () => {

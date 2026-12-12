@@ -7,6 +7,6 @@ For each layer in order:
 - Edit per the code rules, with their tests.
 - Delete the docstring of each unit an edit changes before making the edit, and write a new one after it, from the unit's code and from where the unit is used outside the tests: the old text is not a draft. Search the code outside the tests for each caller and term the new docstring names, and cut what the search does not find.
 - Commit each chunk with its test once the run is green: `<type>(<scope>): <title> (#<n>)`, or `<title>, L<k> (#<n>)` in a stack, Conventional Commits. Keep each commit to one action and, tests, documentation and snapshots aside, use ~400 lines as a soft guideline (honor user consolidation steers); a cleanup is its own commit. Say why the change was made in one sentence under the title.
-- Publish with `layer.mjs publish --base <base> --title "<title>" --body-file tmp/pr.md`, adding `--stack --layer <k>` on every layer and `--below <the prompt's below branch>` from layer 2: it pushes, opens the PR once (a layer's PR on the layer below) and links the stack on GitHub in the same call. It refuses a layer that does not sit on the layer below.
+- Publish per [branches-and-prs.md](branches-and-prs.md).
 - For a UI ticket, start the dev server with `--host 0.0.0.0` before the first edit, print its LAN URL, and show a screenshot or mock before changing a page's look.
 - When blocked, or a fix fails twice, follow [blocked.md](blocked.md).

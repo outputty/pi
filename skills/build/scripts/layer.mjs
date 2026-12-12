@@ -52,13 +52,18 @@ function publish(flags) {
   if (flags.stack) {
     const chain = chainFrom(openPrs(), branch, flags.base);
     if (flags.layer) requireLayerOnChain(chain, Number(flags.layer));
-    // A first layer alone is not a stack yet, so there is nothing to link.
-    if (chain.length > 1) {
-      linked.push(...chain.map((pr) => pr.number));
-      gh("stack", "link", "--base", flags.base, ...linked.map(String));
-    }
+    linked.push(...linkStack(chain, flags.base));
   }
   return { branch, pr: number, created, linked };
+}
+
+/** Links a chain of layer PRs as one stack on GitHub, which creates the stack or updates it, and returns the PRs linked. */
+function linkStack(chain, base) {
+  // A first layer alone is not a stack yet, so there is nothing to link.
+  if (chain.length < 2) return [];
+  const numbers = chain.map((pr) => pr.number);
+  gh("stack", "link", "--base", base, ...numbers.map(String));
+  return numbers;
 }
 
 function restack(flags) {
@@ -117,6 +122,8 @@ function merge(number, flags) {
         gate.newErrors.join(" | "),
     );
   }
+  // Layers opened with a bare `gh pr create` were never linked, and #2277's stack merge refused them.
+  if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
   if (flags.stack) gh("stack", "merge", String(number), "--yes");
   else gh("pr", "merge", String(number), "--merge");
   return { merged: Number(number), into: target, gate: gate.status, closed: closeTicket(ticket, number, target) };
