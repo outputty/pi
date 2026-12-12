@@ -178,6 +178,17 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.match(build, /session\.mjs plan --ticket <n> --fork <the run's Session file>/);
     assert.match(build, /Open no plan session yourself/);
     assert.doesNotMatch(build, /delete its todo with the reason and start no builder/);
+    // Re-planned tickets waited 60-109 min where a ruling fixed in the build took 3-40: auto re-aligns in four steps.
+    assert.match(
+      plan,
+      /re-align the ticket without the user: run steps 2, 6, 7 and 8 only, `ask` nothing, and start no subagent/,
+    );
+    assert.match(plan, /update the ticket in place with `gh issue edit` in place of filing a new one/);
+    // A principles HALT is ruled and fixed in the build; only ASK USER or REACHES goes back to planning.
+    const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
+    assert.match(blocked, /get a ruling and keep building: ask the coordinator with `contact_supervisor/);
+    assert.match(blocked, /only on `ASK USER` or `REACHES <tickets>`/);
+    assert.match(build, /answer REACHES <tickets> when the fix changes merged code or another open ticket/);
   });
 });
 

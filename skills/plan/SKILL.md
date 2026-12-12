@@ -53,9 +53,9 @@ Every claim a reply rests on is a fact in the fact table: the scratch file's blo
 
 ## Auto mode
 
-- When the task or the first message says `auto`, run the Steps without the user: `ask` nothing, and settle each decision from `principles.md`, the facts and spikes, or the ticket's earlier plan record and comments, recording each under **Settled** with its source.
+- When the task or the first message says `auto`, re-align the ticket without the user: run steps 2, 6, 7 and 8 only, `ask` nothing, and start no subagent. Settle each decision from `principles.md`, the facts, or the ticket's earlier plan record and comments, recording each under **Settled** with its source; spike only when a Done when check cannot run on Base. Rewrite only the lines the Why breaks (**Files**, the Done when outputs, **Decisions**, **Drafted against**) and update the ticket in place with `gh issue edit` in place of filing a new one.
 - Stop at the first decision that changes what the user sees or ships and that none of those settles: list every such open question in the scratch file under **Open**, file nothing, and end with one line, `NEEDS USER #<n>: <each question in one clause>`.
-- When every decision is settled, run steps 6 to 8 as written and end with one line, `PLANNED #<n> - <ticket url>, blocked by <tickets or none>`.
+- When every decision is settled, end with one line, `PLANNED #<n> - <ticket url>, blocked by <tickets or none>`.
 - When the first message says `resume`, the session is a fork of an auto run: read the scratch file, ask the user only its **Open** questions with `ask`, then run steps 6 to 8.
 
 ## Do

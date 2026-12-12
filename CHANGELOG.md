@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.19.2
+
+### Patch Changes
+
+- A principles HALT is ruled by the blocker review and fixed in the build, the ruling recorded under the ticket's **Decisions**; the ticket goes back to planning only on `ASK USER` or `REACHES <tickets>`. Auto mode re-aligns a ticket in four steps (load context, rewrite the lines that broke, prove on Base, update the ticket in place) and starts no subagent.
+
 ## 0.19.1
 
 ### Patch Changes
