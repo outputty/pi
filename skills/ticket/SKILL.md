@@ -16,7 +16,7 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, po
 - [ ] 5. **Quick tests**: after each edit, run only the tests it reaches, in seconds: the test file you changed, or the repo's related-tests command (`pnpm check:changed` where `package.json` has it, else `pnpm vitest related <files> --run`). Run the whole suite or the full gate only in step 6. On a `stack` ticket, run format/lint per layer and defer `typecheck` and type-level tests until **after the last layer**, unless the ticket is about aligning typechecks.
 - [ ] 6. **Final/top PR only** (skip on intermediate stack layers):
   - Write the docs layer last (`documentation` skill), updating changed user docs, re-running changed snippets, and recording any rule departure in `CLAUDE.md`/`AGENTS.md`.
-  - Run every **Done when** check (an older ticket's Implementation criteria and **How to validate**) and paste real outputs into the PR's **Solution**. This is the one run of the full gate.
+  - Run every **Done when** check (an older ticket's Implementation criteria and **How to validate**) and paste real outputs into the PR's **Solution**. Push, then run `node ../build/scripts/gate.mjs --base origin/<base>`: the one run of the full gate, which tells a new failure from one the Base already prints and records a pass the merge reuses while your head stays the same.
   - Run the merge classifier on Haiku: `gh pr diff <pr> > tmp/pr-<pr>.diff && pi -p --no-session --model claude-bridge/claude-haiku-5-5 @tmp/pr-<pr>.diff "Report exactly three lines on this diff: Public API change, Possibly breaking functionality, Major refactor."`
 - [ ] 7. **Self-check before the review**: for each name the diff renames or removes, `git grep -n "<old name>"` prints nothing outside the CHANGELOG, and the PR body is rewritten from the code, so it never describes an earlier design.
 - [ ] 8. **Review**, once: `subagent({ agent: "review", task: "PR <pr>, ticket <n>", label: "<run> review" })`, then `bg_wait` for it. The review runs on Opus, finds and edits nothing; you fix, and no re-review follows. A review child that ends `failed`, or whose output has no `VERDICT:` line (such as a usage-limit reply), runs again once. Read its last line:
@@ -27,6 +27,7 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, po
 ## Do
 
 - Leave merging and `READY` handoffs to the coordinator.
+- Hold for a failing run only when it is new at your head: `checks.mjs` and `gate.mjs` tell it from one the Base already prints. Report a failure the Base already has in one line of your report, and leave it to its own ticket.
 - You alone report to the coordinator; your review agent reports only to you. Each time one of your todos starts and when the review returns, send one present-tense line: `intercom({ action: "send", to: "<coordinator>", message: "<run>: <what is happening now>" })`, such as `#12: fixing 3 review findings`, or `#12 L1 of 2: fixing 3 review findings` in a stack.
 - When you cannot go on, add a todo for the question and ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` per [references/blocked.md](references/blocked.md#questions); its reply is `ANSWER: <ruling>`.
 - Ship tests and docs in the PR of the code they cover, never as a layer of their own.

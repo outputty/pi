@@ -5,14 +5,17 @@
  * Usage:
  *   node layer.mjs publish --base <base> [--below <branch>] [--stack --layer <k>] --title <title> --body-file <file>
  *   node layer.mjs restack --base <base> --top <branch> --changed <branch>
- *   node layer.mjs merge <pr> [--stack]     merges, then closes the ticket the PR's body closes
+ *   node layer.mjs merge <pr> [--stack] [--gate "<command>"]   gates the PR's head, merges, then closes the ticket its body closes
  *
  * Why it exists: a 29-layer stack was one hand-typed branch, push, PR and link per layer, and one stack was never linked.
  * Every command reads the state first and does only what is missing, so running it again is safe.
  */
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
 import { ticketClosedBy } from "./lib/closing.mjs";
+import { gateAt, gateCommand } from "./lib/gate.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -95,10 +98,19 @@ function merge(number, flags) {
   const main = JSON.parse(gh("repo", "view", "--json", "defaultBranchRef")).defaultBranchRef.name;
   // Only the user, or the orchestrator on the user's word, merges into the default branch.
   if (target === main) throw new Error("refusing to merge into " + main + ": merge into a feature branch");
-  const ticket = ticketClosedBy(JSON.parse(gh("pr", "view", String(number), "--json", "body")).body);
+  const { body, headRefOid } = JSON.parse(gh("pr", "view", String(number), "--json", "body,headRefOid"));
+  const ticket = ticketClosedBy(body);
+  const root = git("rev-parse", "--show-toplevel");
+  git("fetch", "-q", "origin", target, top.headRefName);
+  mkdirSync(join(root, "tmp"), { recursive: true });
+  const gate = gateAt({ root, sha: headRefOid, base: "origin/" + target, command: gateCommand(root, flags.gate) });
+  // A head the gate never passed stays open: review fixes land after the review, and a feature branch may run no CI.
+  if (gate.verdict === "fail") {
+    throw new Error("gate failed at " + headRefOid + " (log " + gate.log + "): " + gate.newErrors.join(" | "));
+  }
   if (flags.stack) gh("stack", "merge", String(number), "--yes");
   else gh("pr", "merge", String(number), "--merge");
-  return { merged: Number(number), into: target, closed: closeTicket(ticket, number, target) };
+  return { merged: Number(number), into: target, gate: gate.status, closed: closeTicket(ticket, number, target) };
 }
 
 const { positionals, values } = parseArgs({
@@ -112,6 +124,7 @@ const { positionals, values } = parseArgs({
     "body-file": { type: "string" },
     stack: { type: "boolean" },
     layer: { type: "string" },
+    gate: { type: "string" },
   },
 });
 const [command, argument] = positionals;

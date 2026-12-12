@@ -2,6 +2,7 @@
 
 const ANSI = /\x1b\[[0-9;]*m/g;
 const ERROR_LINE = /error|✖|✗|warn|fail|not ok/i;
+const SUMMARY_LINE = /^\W*(Test Files|Tests|Type Errors|Failed Tests)\b.*\d/;
 
 /** One output line with colours, line and column numbers removed, so the same error at a moved line matches. */
 export function normalizeLine(line) {
@@ -14,10 +15,13 @@ export function normalizeLine(line) {
 
 /** The lines of a check's output that report a problem, as printed. */
 export function errorLines(output) {
-  return output
-    .split("\n")
-    .map((line) => line.replace(ANSI, "").trimEnd())
-    .filter((line) => ERROR_LINE.test(line));
+  return (
+    output
+      .split("\n")
+      .map((line) => line.replace(ANSI, "").trimEnd())
+      // A summary line counts tests, so the head's count differs from the base's whenever a test is added.
+      .filter((line) => ERROR_LINE.test(line) && !SUMMARY_LINE.test(line))
+  );
 }
 
 /** The problem lines of the run at the head that the run at the base did not print. */
