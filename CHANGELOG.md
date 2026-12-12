@@ -1,5 +1,13 @@
 # @outputty/pi
 
+## 0.18.0
+
+### Minor Changes
+
+- Fixes from `/claude-api prompt-audit` and `harness-audit`: builders keep one todo per Done when check instead of a todo per step, send an intercom line per milestone instead of per todo, and batch edits in codemode without pre-planning every edit; a subagent whose skill fixes its last line ends with no Recap; the planner may start scouts and oracles; stale step numbers and rule labels are fixed.
+- Removed: the old ticket shape (Implementation criteria, How to validate, Touches, Edge cases) from every skill and the tracker, which files and reads Done when alone (`hasDoneWhen`); `feed.mjs`, which builders wrote 239 times in one build and nothing read; `cleanup.mjs`; the review's todo list; "copy this checklist into your first reply".
+- Measured on the #2154 L3 replay: 17 and 17 of 21 held-out tests at 1.02M weighted each, against 18 and 16 at 1.04M and 1.03M on 0.17.2. Builders stay at effort `low`: `medium` scored 17 and 17 at 1.40M and 1.26M.
+
 ## 0.17.3
 
 ### Patch Changes
