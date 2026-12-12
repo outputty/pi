@@ -1,6 +1,6 @@
 ---
 name: review
-description: Reviews one PR against its ticket and principles.md in one pass, reports each finding with the fix it needs for the builder to make, and ends with a VERDICT line. Started by a builder with "PR <pr>, ticket <n>".
+description: Reviews one PR against its ticket and principles.md in one pass, reports only findings a run or a quote proves, each with the fix it needs for the builder to make, and ends with a VERDICT line. Started by a builder with "PR <pr>, ticket <n>".
 model: claude-bridge/claude-opus-5-5
 thinking: medium
 systemPromptMode: append

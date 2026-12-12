@@ -72,6 +72,12 @@ describe("outputty loads as a pi package", () => {
     assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
   });
 
+  test("the rules carry the working habits: goal first, settle by running, prove it works, encode repeated corrections", () => {
+    const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
+    for (const habit of ["Goal first", "Settle by running", "Prove it works", "Encode repeated corrections"])
+      assert.match(rules, new RegExp("\\*\\*" + habit + "\\*\\*"), habit);
+  });
+
   test("the rules name the tool for each job: edit to change a file, read to read one, parallel calls, codemode for a chain", () => {
     const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
     assert.match(rules, /\*\*Change a file with `edit`\*\*: put every change to one file in one `edit` call's `edits`/);
@@ -108,7 +114,8 @@ describe("outputty loads as a pi package", () => {
 });
 
 test("subagent model strings give thinking as provider/id:effort, the suffix pi-subagents parses", () => {
-  for (const name of ["build", "plan"]) {
+  // The plan names no subagent model since its draft review went: a check that ran is the review.
+  for (const name of ["build"]) {
     const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+@(low|medium|high)/, name);
     assert.match(text, /claude-bridge\/claude-[a-z0-9.-]+:(low|medium|high)/, name);
@@ -254,16 +261,20 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(plan, /A type test, a test file or an internal call is never a question's example/);
   });
 
-  test("the draft review gathers facts on Sonnet against a fresh Base and an Opus judge takes them as given", () => {
+  test("the plan proves its draft on Base by running every Done when check, and no reviewer reads the draft", () => {
     const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
     assert.match(plan, /point `tmp\/base-check` at `origin\/<base>`/);
     assert.match(
       plan,
-      /one read-only `subagent\(\{ agent: "scout", model: "claude-bridge\/claude-sonnet-5-5:low", task \}\)` per question below/,
+      /run every \*\*Done when\*\* check there\. Each must fail, or print today's output, as the ticket says/,
     );
+    assert.match(plan, /No reviewer reads the draft: a check that ran is its review/);
+    assert.doesNotMatch(plan, /agent: "oracle"|agent: "scout"/);
+    // A fork a run can settle is a spike, and the user gets only what no run settles.
+    assert.match(plan, /Ask only what no run can settle, a product or preference call/);
     assert.match(
       plan,
-      /a gathered fact is given, so the judge reads code or runs a command only to check a fact it doubts or a question no fact answers/,
+      /When the change touches one or two files, the approach is obvious and nothing is left to decide, skip steps 3 to 5/,
     );
   });
 
@@ -272,18 +283,35 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(plan, /without asking the user to approve the draft \(their answers are the approval\)/);
     assert.doesNotMatch(plan, /after the user approves the draft/);
     assert.match(plan, /Never end a turn with only a status while a step can run/);
-    // The oracle's corrections go in without the owner: only a finding that changes a decision goes back to them.
-    assert.match(plan, /Apply every finding that corrects the draft yourself and go straight on to step 8/);
   });
 
-  test("planning settles what reviews kept finding: a plan verified on Base, its edge cases, a map of the code and its conflicts", () => {
+  test("a ticket carries only the meat: a goal, the user's program, Done when checks, Decisions and the files", () => {
     const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
-    for (const heading of ["### Edge cases", "### Touches", "### Conflicts"])
+    for (const heading of [
+      "## Problem",
+      "## Assumptions",
+      "## Solution",
+      "### Done when",
+      "### Decisions",
+      "## Attempted",
+      "## Next",
+    ])
       assert.ok(template.includes(heading), heading);
-    assert.match(template, /Drafted against: the Base commit/);
+    for (const heading of [
+      "### Touches",
+      "### Conflicts",
+      "### Edge cases",
+      "### How to validate",
+      "### Implementation criteria",
+    ])
+      assert.ok(!template.includes(heading), heading);
+    assert.match(template, /This list is the builder's whole bar/);
+    assert.match(template, /Drafted against: the Base commit the plan ran its checks on/);
     const plan = readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8");
-    assert.match(plan, /Verify on Base, then file/);
-    assert.match(plan, /\*\*Edge cases\*\*: for each input of the Solution/);
+    assert.match(
+      plan,
+      /Leave out a narrative of today, a repo overview, `path:line` maps, quoted code and implementation steps/,
+    );
     // A stale plan goes back before any builder starts.
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
   });
@@ -292,6 +320,12 @@ describe("the skills name pi's tools, not another harness's", () => {
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     const review = readFileSync(join(SKILLS, "review/SKILL.md"), "utf8");
     assert.match(ticket, /Self-check before the review/);
+    assert.match(ticket, /are your whole bar: add no check, gate or scope above them/);
+    assert.match(ticket, /keep its failing output as the baseline/);
+    // A finding needs a run or a quote; style is left out.
+    assert.match(review, /A finding survives only when a run or a quote proves it/);
+    assert.match(review, /the exact command, the output it printed and the output the ticket requires/);
+    assert.match(review, /Leave out what you did not run or quote: style, naming, comments, verbosity/);
     assert.match(ticket, /\*\*Review\*\*, once/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
     assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
@@ -336,7 +370,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
     assert.match(read("review"), /VERDICT: HALT/);
-    assert.match(read("ticket"), /one todo per Implementation criterion/);
+    assert.match(read("ticket"), /one todo per Done when check/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
     assert.match(read("review"), /one todo per axis, and one todo per finding/);
