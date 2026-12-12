@@ -5,7 +5,7 @@
  * Usage:
  *   node layer.mjs publish --base <base> [--below <branch>] [--stack --layer <k>] --title <title> --body-file <file>
  *   node layer.mjs restack --base <base> --top <branch> --changed <branch>
- *   node layer.mjs merge <pr> [--stack] [--gate "<command>"]   gates the PR's head, merges, then closes the ticket its body closes
+ *   node layer.mjs merge <pr> [--stack --into <feature branch>] [--gate "<command>"]   gates the PR's head, merges, then closes the ticket its body closes
  *
  * Why it exists: a 29-layer stack was one hand-typed branch, push, PR and link per layer, and one stack was never linked.
  * Every command reads the state first and does only what is missing, so running it again is safe.
@@ -94,7 +94,7 @@ function merge(number, flags) {
   const prs = openPrs();
   const top = prs.find((pr) => pr.number === Number(number));
   if (!top) throw new Error("PR " + number + " is not open");
-  const target = flags.stack ? bottomBase(prs, top.headRefName) : top.baseRefName;
+  const target = flags.stack ? bottomBase(prs, top.headRefName, flags.into) : top.baseRefName;
   const main = JSON.parse(gh("repo", "view", "--json", "defaultBranchRef")).defaultBranchRef.name;
   // Only the user, or the orchestrator on the user's word, merges into the default branch.
   if (target === main) throw new Error("refusing to merge into " + main + ": merge into a feature branch");
@@ -134,6 +134,7 @@ const { positionals, values } = parseArgs({
     stack: { type: "boolean" },
     layer: { type: "string" },
     gate: { type: "string" },
+    into: { type: "string" },
   },
 });
 const [command, argument] = positionals;

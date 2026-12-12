@@ -8,7 +8,7 @@ inheritProjectContext: true
 inheritGlobalContext: true
 inheritSkills: false
 skills: review, typescript
-tools: read, bash, todo, lsp
+tools: read, bash, lsp
 # Only the builder reports to the build session; the review's report goes back to it alone.
 excludeTools: contact_supervisor, intercom
 timeoutMs: 5400000

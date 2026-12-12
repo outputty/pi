@@ -387,7 +387,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
     // The review only reads, so it carries no edit tools.
-    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, todo, lsp$/m);
+    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, lsp$/m);
     for (const [name, text] of [
       ["ticket", ticket],
       ["review", review],
@@ -421,7 +421,13 @@ describe("the skills name pi's tools, not another harness's", () => {
     // A run's status row names its ticket.
     assert.match(read("build"), /label: "<run>"/);
     assert.match(read("build"), /never one workflow for several/);
-    assert.match(read("ticket"), /label: "<run> review"/);
+    assert.match(read("ticket"), /label: "<run> review", async: true \}\)/);
+    // A foreground review child loads no extension tools, so 47 of 74 first launches failed on todo or lsp.
+    assert.doesNotMatch(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /\btodo\b/);
+    assert.match(
+      readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
+      /layer\.mjs merge <top PR> --stack --into <branch>/,
+    );
     assert.match(read("ticket"), /intercom\(\{ action: "send", to: "<coordinator>"/);
     assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);

@@ -151,6 +151,10 @@ describe("the build scripts read state and do only what is missing", () => {
       [1, 2, 3],
     );
     assert.equal(chain.bottomBase(prs, "l3"), "feature/x");
+    // The feature branch has its own open PR into main (#2041), so a stack merge walked onto main and refused (#2259).
+    const withFeaturePr = [...prs, { number: 9, headRefName: "feature/x", baseRefName: "main" }];
+    assert.equal(chain.bottomBase(withFeaturePr, "l3"), "main");
+    assert.equal(chain.bottomBase(withFeaturePr, "l3", "feature/x"), "feature/x");
     assert.deepEqual(chain.restackPlan(chain.chainFrom(prs, "l3", "feature/x"), "l1"), [
       { branch: "l2", onto: "l1" },
       { branch: "l3", onto: "l2" },
