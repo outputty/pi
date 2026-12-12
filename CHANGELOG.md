@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.17.1
+
+### Patch Changes
+
+- Docs are output: a plan's checks run code and read a doc only when the doc is what the ticket delivers, the docs layer re-runs no snippets, and the review reads no doc as the spec and reports none as a finding.
+
 ## 0.17.0
 
 ### Minor Changes
