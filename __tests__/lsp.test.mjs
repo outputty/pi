@@ -119,6 +119,81 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
   });
 });
 
+describe("an edit or write ends with where TypeScript stands on the file and the files that import it", () => {
+  const repo = makeRepo();
+  const loaded = loadTool();
+  after(() => loaded.session_shutdown());
+  // pi runs tool_call before the tool and tool_result after it; the write between them stands in for the edit.
+  async function change(file, text, toolName = "edit") {
+    const event = { toolName, toolCallId: "call-" + Math.random(), input: { path: file } };
+    await loaded.tool_call(event, { cwd: repo });
+    writeFileSync(join(repo, file), text);
+    const done = { ...event, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false };
+    return loaded.tool_result(done, { cwd: repo });
+  }
+  const reportOf = (result) => result.content.at(-1).text;
+
+  test(
+    "a changed signature reports the callers it broke, then what remains, then that none are left",
+    { timeout: 60_000 },
+    async () => {
+      const changed = await change(
+        "src/engine.ts",
+        'export function stateFor(id: number): string {\n  return "state-" + id;\n}\n\nexport interface Store {\n  read(): string;\n}\n',
+      );
+      assert.equal(changed.content[0].text, "Successfully replaced 1 block(s).");
+      assert.match(
+        reportOf(changed),
+        /^TypeScript after this change, in src\/engine\.ts and the 4 files that import it: 3 new errors\./,
+      );
+      assert.match(reportOf(changed), /src\/layer\.ts:4 TS2345/);
+      assert.match(reportOf(changed), /src\/claims\.ts:3 TS2345/);
+      const fixed = await change(
+        "src/layer.ts",
+        'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): string {\n  return stateFor(1);\n}\n',
+      );
+      assert.match(
+        reportOf(fixed),
+        /^TypeScript after this change, in src\/layer\.ts and the 0 files that import it: no errors\.$/,
+      );
+      const claims = await change(
+        "src/claims.ts",
+        'import { stateFor } from "./engine.ts";\n\nexport const claims = stateFor(2);\n',
+      );
+      assert.match(reportOf(claims), /no errors\.$/);
+    },
+  );
+
+  test(
+    "an edit that breaks its own file gets the new error, and the same error moved down a line is not new",
+    { timeout: 60_000 },
+    async () => {
+      const broken =
+        'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): number {\n  return stateFor(1);\n}\n';
+      assert.match(
+        reportOf(await change("src/layer.ts", broken)),
+        /1 new error\.\nsrc\/layer\.ts:4 TS2322 Type 'string' is not assignable to type 'number'\./,
+      );
+      assert.match(
+        reportOf(await change("src/layer.ts", "// layer\n" + broken)),
+        /no new errors; 1 remain\.\nsrc\/layer\.ts:5 TS2322/,
+      );
+    },
+  );
+
+  test(
+    "a new file is checked, and a file outside TypeScript leaves the result as written",
+    { timeout: 60_000 },
+    async () => {
+      assert.match(
+        reportOf(await change("src/fresh.ts", "export const fresh: number = 'x';\n", "write")),
+        /src\/fresh\.ts:1 TS2322/,
+      );
+      assert.equal(await change("notes.md", "# notes\n", "write"), undefined);
+    },
+  );
+});
+
 describe("a session reaches for lsp to navigate code", () => {
   test("asked for a function's callers, it calls lsp", { timeout: 180_000 }, () => {
     const repo = makeRepo();

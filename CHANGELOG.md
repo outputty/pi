@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.22.0
+
+### Minor Changes
+
+- After an `edit` or `write` to a TypeScript file, the session's TypeScript 7 server checks that file and the files that import it, and the result ends with the errors the change added, else the ones left, else "no errors". Builders ran the whole typecheck 524 times in 131 runs to learn this; the server answers in milliseconds.
+- The language server is sent a file again when it changed on disk, so `lsp` lookups after an edit see the new text.
+
 ## 0.21.0
 
 ### Minor Changes

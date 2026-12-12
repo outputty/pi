@@ -8,12 +8,21 @@
  * const server = await TypeScriptServer.start("/repo");
  * const uri = server.open("src/engine.ts");
  * await server.request("textDocument/documentSymbol", { textDocument: { uri } });
+ * await server.diagnostics("src/engine.ts"); // [{ range, code: 2322, message: "Type 'string' is not assignable…" }]
  * server.stop();
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+/** One error or warning the server reports for a file. */
+export interface Diagnostic {
+  range: { start: { line: number; character: number } };
+  code?: number | string;
+  severity?: number;
+  message: string;
+}
 
 interface Pending {
   resolve: (result: unknown) => void;
@@ -24,7 +33,7 @@ export class TypeScriptServer {
   private buffer = Buffer.alloc(0);
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
-  private readonly opened = new Set<string>();
+  private readonly sent = new Map<string, { version: number; text: string }>();
 
   readonly repo: string;
   private readonly process: ChildProcessWithoutNullStreams;
@@ -46,7 +55,7 @@ export class TypeScriptServer {
       processId: globalThis.process.pid,
       rootUri: pathToFileURL(repo).href,
       capabilities: {
-        textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true } },
+        textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true }, diagnostic: {} },
       },
     });
     server.notify("initialized", {});
@@ -62,14 +71,27 @@ export class TypeScriptServer {
     });
   }
 
-  /** Opens a repo-relative file so the server answers for it, and returns its uri. */
+  /** Opens a repo-relative file, or sends its text again when it changed on disk, so the server answers for it as it is now; returns its uri. */
   open(file: string): string {
     const uri = pathToFileURL(join(this.repo, file)).href;
-    if (this.opened.has(file)) return uri;
-    this.opened.add(file);
     const text = readFileSync(join(this.repo, file), "utf8");
-    this.notify("textDocument/didOpen", { textDocument: { uri, languageId: "typescript", version: 1, text } });
+    const last = this.sent.get(file);
+    // A file the server has as it is on disk needs nothing sent.
+    if (last?.text === text) return uri;
+    const version = (last?.version ?? 0) + 1;
+    this.sent.set(file, { version, text });
+    if (!last) this.notify("textDocument/didOpen", { textDocument: { uri, languageId: "typescript", version, text } });
+    else this.notify("textDocument/didChange", { textDocument: { uri, version }, contentChanges: [{ text }] });
     return uri;
+  }
+
+  /** Returns the errors and warnings the server reports for a repo-relative file as it is on disk now. */
+  async diagnostics(file: string): Promise<Diagnostic[]> {
+    const uri = this.open(file);
+    const report = (await this.request("textDocument/diagnostic", { textDocument: { uri } })) as {
+      items?: Diagnostic[];
+    } | null;
+    return report?.items ?? [];
   }
 
   /** Stops the server process. */

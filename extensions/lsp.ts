@@ -4,7 +4,11 @@
  *
  * Agents left with `rg` and `sed` read code as text; the language server answers what calls what. The tool takes a
  * symbol's name, never a line and column, and asks the repo's own TypeScript 7 server (`tsc --lsp`), started on the
- * first call and kept for the session. It reports no diagnostics: the repo's own type check does that.
+ * first call and kept for the session.
+ *
+ * The same server checks each TypeScript file an `edit` or `write` changes, and the files that import it, and the tool's
+ * result ends with the errors the change added, else the ones left, else that there are none. In 131 build runs builders called `lsp` once and ran the whole typecheck 524 times to learn
+ * what an edit broke; the server answers for one file in milliseconds.
  *
  * @example
  * lsp({ action: "refs", file: "src/engine.ts", name: "stateFor" })
@@ -13,11 +17,11 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { TypeScriptServer } from "./typescript-server.ts";
+import { type Diagnostic, TypeScriptServer } from "./typescript-server.ts";
 
 const ACTIONS = ["find", "symbols", "def", "refs", "impls", "hover", "callers", "callees"] as const;
 type Action = (typeof ACTIONS)[number];
@@ -208,6 +212,102 @@ function firstUseOf(path: string, name: string): Position {
   return { line, character: lines[line].search(word) };
 }
 
+const CHECKED_FILE = /\.(ts|tsx|mts|cts)$/;
+const MAX_REPORTED = 20;
+
+/**
+ * Returns the diagnostics in `after` that `before` does not hold, matched by code and message so moved lines match.
+ *
+ * Examples:
+ *   newDiagnostics([], [{ code: 2322, message: "Type 'string'…", range }]) -> [that diagnostic]
+ */
+export function newDiagnostics(before: Diagnostic[], after: Diagnostic[]): Diagnostic[] {
+  const left = new Map<string, number>();
+  const keyOf = (diagnostic: Diagnostic) => diagnostic.code + " " + diagnostic.message;
+  for (const diagnostic of before) left.set(keyOf(diagnostic), (left.get(keyOf(diagnostic)) ?? 0) + 1);
+  return after.filter((diagnostic) => {
+    const count = left.get(keyOf(diagnostic)) ?? 0;
+    // A diagnostic the file already had before the change is not the change's.
+    if (count === 0) return true;
+    left.set(keyOf(diagnostic), count - 1);
+    return false;
+  });
+}
+
+/** Returns the errors among a file's diagnostics, leaving out warnings and hints. */
+export function errorsOf(diagnostics: Diagnostic[]): Diagnostic[] {
+  return diagnostics.filter((diagnostic) => diagnostic.severity === undefined || diagnostic.severity === 1);
+}
+
+/**
+ * Returns the line a changed file's result ends with: where TypeScript stands on the file and the files that import
+ * it, the new errors first, else the ones that remain.
+ *
+ * Examples:
+ *   diagnosticReport("src/engine.ts", 4, [{ file: "src/layer.ts", diagnostic }], [...]) ->
+ *     "TypeScript after this change, in src/engine.ts and the 4 files that import it: 1 new error.\nsrc/layer.ts:4 TS2345 …"
+ */
+export function diagnosticReport(file: string, importers: number, fresh: Located[], remaining: Located[]): string {
+  const where =
+    "TypeScript after this change, in " +
+    file +
+    " and the " +
+    importers +
+    " file" +
+    (importers === 1 ? " that imports" : "s that import") +
+    " it: ";
+  const lineOf = (each: Located) =>
+    each.file +
+    ":" +
+    (each.diagnostic.range.start.line + 1) +
+    " TS" +
+    each.diagnostic.code +
+    " " +
+    each.diagnostic.message.split("\n")[0];
+  const listed = (items: Located[]) => [
+    ...items.slice(0, MAX_REPORTED).map(lineOf),
+    ...(items.length > MAX_REPORTED ? ["(" + (items.length - MAX_REPORTED) + " more)"] : []),
+  ];
+  // New errors are what this change broke, so they come first and alone.
+  if (fresh.length > 0)
+    return [where + fresh.length + " new error" + (fresh.length === 1 ? "." : "s."), ...listed(fresh)].join("\n");
+  // With nothing new, the errors still open are the work left.
+  if (remaining.length > 0)
+    return [where + "no new errors; " + remaining.length + " remain.", ...listed(remaining)].join("\n");
+  return where + "no errors.";
+}
+
+/** A diagnostic and the repo-relative file it is in. */
+export interface Located {
+  file: string;
+  diagnostic: Diagnostic;
+}
+
+/** Returns the repo's TypeScript files that import `file`, at most 50, so a changed signature shows where it breaks. */
+function importersOf(repo: string, file: string): string[] {
+  const module = file.replace(/^.*\//, "").replace(/\.(ts|tsx|mts|cts)$/, "");
+  const pattern = "from ['\"][^'\"]*/" + module.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + "(\\.[cm]?[jt]sx?)?['\"]";
+  const search = spawnSync("git", ["grep", "-l", "-E", "-e", pattern, "--", ...TYPESCRIPT_FILES], {
+    cwd: repo,
+    encoding: "utf8",
+  });
+  return search.stdout
+    .split("\n")
+    .filter((each) => each && each !== file)
+    .slice(0, 50);
+}
+
+/** Returns the repo-relative TypeScript file an edit or write changes, or undefined for any other call. */
+function checkedFile(repo: string, toolName: string, input: { path?: unknown }): string | undefined {
+  // Only edit and write change files; every other tool leaves them as they were.
+  if (toolName !== "edit" && toolName !== "write") return undefined;
+  const path = String(input.path ?? "");
+  const file = isAbsolute(path) ? relative(repo, path) : path;
+  // The server checks TypeScript files inside the repo; scratch files under tmp/ are no part of the project.
+  if (!CHECKED_FILE.test(file) || file.startsWith("..") || file.startsWith("tmp/")) return undefined;
+  return file;
+}
+
 /** Returns a required input, or raises naming it. */
 function required(value: string | undefined, field: string): string {
   // Every action but find takes a file, and every action but symbols takes a name.
@@ -253,6 +353,36 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
       const text = await new Lookup(await serverFor(ctx.cwd)).run(input);
       return { content: [{ type: "text", text }], details: {} };
     },
+  });
+  const before = new Map<string, { files: string[]; errors: Map<string, Diagnostic[]> }>();
+  // Before the change runs, the errors in the file and its importers are what the change is measured against.
+  pi.on("tool_call", async (event, ctx) => {
+    const file = checkedFile(ctx.cwd, event.toolName, event.input as { path?: unknown });
+    if (!file) return;
+    const server = await serverFor(ctx.cwd).catch(() => undefined);
+    // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
+    if (!server) return;
+    const files = [file, ...importersOf(ctx.cwd, file)];
+    const errors = new Map<string, Diagnostic[]>();
+    for (const each of files)
+      errors.set(each, existsSync(join(ctx.cwd, each)) ? errorsOf(await server.diagnostics(each)) : []);
+    before.set(event.toolCallId, { files, errors });
+  });
+  pi.on("tool_result", async (event, ctx) => {
+    const was = before.get(event.toolCallId);
+    before.delete(event.toolCallId);
+    // A call measured before it ran, that changed its file, is the one to report on.
+    if (!was || event.isError) return;
+    const server = await serverFor(ctx.cwd);
+    const fresh: Located[] = [];
+    const remaining: Located[] = [];
+    for (const each of was.files) {
+      const now = existsSync(join(ctx.cwd, each)) ? errorsOf(await server.diagnostics(each)) : [];
+      for (const diagnostic of newDiagnostics(was.errors.get(each) ?? [], now)) fresh.push({ file: each, diagnostic });
+      for (const diagnostic of now) remaining.push({ file: each, diagnostic });
+    }
+    const report = diagnosticReport(was.files[0], was.files.length - 1, fresh, remaining);
+    return { content: [...event.content, { type: "text", text: report }] };
   });
   pi.on("session_shutdown", async () => {
     for (const server of servers.values()) (await server).stop();
