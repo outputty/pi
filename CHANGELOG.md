@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.20.2
+
+### Patch Changes
+
+- `layer.mjs merge --stack` links the layer chain as a GitHub stack before it merges, so layers opened without `layer.mjs publish` merge too.
+- A builder opens every PR with `layer.mjs publish`, with `--stack --layer <k>` whenever its task names a layer; `branches-and-prs.md` no longer names `gh pr create`.
+
 ## 0.20.1
 
 ### Patch Changes
