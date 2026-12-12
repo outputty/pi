@@ -202,6 +202,11 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.equal(failed.verdict, "fail");
     assert.deepEqual(failed.newErrors, ["error: bad file"]);
     assert.match(readFileSync(failed.log, "utf8"), /error: bad file/);
+    // A head that exits non-zero with no error line, where the base exits 0, is new: a crash must not read as a pass.
+    const silent = gateAt({ root: dir, sha: head, base, command: "test -e bad && exit 3; exit 0" });
+    assert.equal(silent.verdict, "fail");
+    assert.equal(silent.newErrorCount, 1);
+    assert.match(silent.newErrors[0], /exit 3 where the base exits 0/);
     // A failure the base prints too is reported, not a reason to hold.
     assert.equal(
       gateAt({ root: dir, sha: head, base, command: "echo 'error: old'; exit 1" }).status,
