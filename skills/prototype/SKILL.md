@@ -42,7 +42,7 @@ Copy this checklist into your first reply and tick each item as it lands:
 - Use the seams, types, abstractions and dependencies the repo already has; a concept it lacks is a stub.
 - Change only what the tests need, leaving the rest of the code as it is.
 - End at the pushed `prototype/<name>` branch; the ticket's **Base** line is the only ticket edit.
-- Run the tests alone: lint, typecheck, review, docs and the build-story artifact belong to the build.
+- Run the tests alone: lint, typecheck, review and the build-story artifact belong to the build.
 
 ## Glossary
 

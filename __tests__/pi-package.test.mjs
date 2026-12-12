@@ -336,11 +336,10 @@ describe("the skills name pi's tools, not another harness's", () => {
     // Docs are user-facing output: 52 of 150 laygo tickets checked them and builders read them in 70 of 136 sessions.
     assert.doesNotMatch(review, /doc example|doc line/);
     assert.match(review, /Docs are output: read none as the spec and report none as a finding/);
-    assert.match(ticket, /Docs are output: no check, gate or review runs against them/);
-    assert.match(
-      readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),
-      /reads a doc only when the doc is what the ticket delivers/,
-    );
+    assert.match(ticket, /Leave the user docs \(`README.md`, `docs\/`\) as they are: no ticket covers them/);
+    assert.doesNotMatch(ticket, /docs layer/);
+    assert.doesNotMatch(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /documentation/);
+    assert.match(readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"), /no ticket covers the user docs/);
     // A ticket's first check runs its own program, not a count of code.
     assert.match(
       readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),

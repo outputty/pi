@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.17.2
+
+### Patch Changes
+
+- No plan or builder works on the user docs: the builder has no docs layer and no documentation skill and leaves `README.md` and `docs/` as they are, and the plan reads `principles.md` only and files no doc work.
+
 ## 0.17.1
 
 ### Patch Changes

@@ -7,7 +7,7 @@ systemPromptMode: append
 inheritProjectContext: true
 inheritGlobalContext: true
 inheritSkills: false
-skills: ticket, documentation, typescript
+skills: ticket, typescript
 allowNestedSubagents: true
 allowedAgents: review
 # Children load every ambient extension; only the coordinator asks the user.
