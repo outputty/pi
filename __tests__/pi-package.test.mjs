@@ -358,6 +358,12 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /\*\*Review\*\*, once: /);
     // A simple layer below the top skips its review: none of the 9 HALTs of one build fell on a simple layer.
     assert.match(ticket, /When your task rates the layer `complexity simple` and it is not the top layer/);
+    // Each review builds on the earlier layers' reviews instead of starting from scratch.
+    assert.match(
+      review,
+      /When the task names `earlier <pr>,<pr>`, read the \*\*Review\*\* section of each one's report first/,
+    );
+    assert.match(ticket, /\[, earlier <pr>,<pr>\]/);
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
       /coordinator <id>, complexity <rating>\[, layer <k> of <m>\]/,
