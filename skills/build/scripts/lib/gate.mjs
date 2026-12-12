@@ -67,6 +67,23 @@ export function runAt(root, commit, command, name) {
   return runCommand(command, worktree);
 }
 
+/**
+ * The commit `head` forked from `base` at, which new errors are told from.
+ *
+ * Why it exists: a base that moved on with a fix its open branches lack, such as a typecheck that no longer needs a
+ * build, made every error the fix removed read as new on those branches.
+ *
+ * Args:
+ *   root: a checkout of the repo.
+ *   head: the commit under check.
+ *   base: the branch it builds on, such as `origin/<feature branch>`.
+ *
+ * Returns: the merge base's sha.
+ */
+export function forkPoint(root, head, base) {
+  return run("git", ["merge-base", head, base], { cwd: root }).trim();
+}
+
 /** Where a pass is recorded: shared by every worktree of the repo, keyed by the command and the commit, and by the base when the pass needed it. */
 function recordFile(root, command, sha, baseSha) {
   const common = run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: root }).trim();
@@ -77,7 +94,7 @@ function recordFile(root, command, sha, baseSha) {
 }
 
 /**
- * The gate's verdict at one commit: `pass` when the command exits 0 or prints only errors `base` prints too.
+ * The gate's verdict at one commit: `pass` when the command exits 0 or prints only errors its fork point from `base` prints too.
  *
  * Args:
  *   root: a checkout of the repo.
@@ -92,7 +109,7 @@ function recordFile(root, command, sha, baseSha) {
  */
 export function gateAt({ root, sha, base, command }) {
   const commit = run("git", ["rev-parse", sha + "^{commit}"], { cwd: root }).trim();
-  const baseSha = run("git", ["rev-parse", base + "^{commit}"], { cwd: root }).trim();
+  const baseSha = forkPoint(root, commit, base);
   for (const file of [recordFile(root, command, commit), recordFile(root, command, commit, baseSha)]) {
     // A pass is a fact about the commit, so the same commit is not gated again.
     if (existsSync(file)) return { ...JSON.parse(readFileSync(file, "utf8")), reused: true };

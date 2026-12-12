@@ -223,6 +223,33 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /gateAt\(\{ root, sha: headRefOid/);
   });
 
+  test("an error is told from the fork point, so a fix the base gained later makes no error new", async () => {
+    const { gateAt } = await load(join(BUILD, "lib/gate.mjs"));
+    const { dir, git } = tempRepo();
+    writeFileSync(join(dir, "old"), "");
+    git("add", "-A");
+    git("commit", "-q", "-m", "fork");
+    const fork = git("rev-parse", "HEAD").trim();
+    // The base moves on with a fix; the branch, forked before it, still prints the old error.
+    git("rm", "-q", "old");
+    git("commit", "-q", "-m", "fix on the base");
+    const base = git("rev-parse", "HEAD").trim();
+    git("switch", "-q", "-c", "branch", fork);
+    writeFileSync(join(dir, "work"), "");
+    git("add", "-A");
+    git("commit", "-q", "-m", "branch work");
+    const command = "test -e old && echo 'error: old file' && exit 1; exit 0";
+    // #2260 L1 read 114 typecheck errors as new after its base gained a fix the branch lacked.
+    assert.equal(gateAt({ root: dir, sha: "HEAD", base, command }).status, "pre-existing only");
+    const checks = JSON.parse(
+      execFileSync("node", [join(BUILD, "checks.mjs"), "--base", base, "--cmd", command], {
+        cwd: dir,
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(checks.results[0].status, "pre-existing only");
+  });
+
   test("a test summary whose counts moved is no new error", async () => {
     const { newErrors } = await load(join(BUILD, "lib/errors.mjs"));
     assert.deepEqual(
