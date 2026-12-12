@@ -6,9 +6,9 @@ export function baseOf(body) {
   return match ? match[1] : "main";
 }
 
-/** True when the body has a **How to validate** section with something under it. */
+/** True when the body has its checks: a **Done when** list, or an older ticket's **How to validate** section. */
 export function hasHowToValidate(body) {
-  const match = /How to validate\**\s*:?\s*\n+([^\n#][^\n]*)/i.exec(body);
+  const match = /(Done when|How to validate)\**\s*:?\s*\n+([^\n#][^\n]*)/i.exec(body);
   return Boolean(match);
 }
 
@@ -37,11 +37,10 @@ export function openQuestions(body) {
 
 /**
  * The label a new ticket is filed with: "needs-planning" when it lists open questions, else "ready", which needs its
- * Implementation criteria and How to validate.
+ * Done when checks, or an older ticket's Implementation criteria and How to validate.
  *
  * Raises:
- *   Error: for a body with no open question and no criteria or no How to validate, which no build and no plan session
- *     could start from.
+ *   Error: for a body with no open question and no checks, which no build and no plan session could start from.
  */
 export function labelFor(body) {
   if (openQuestions(body).length > 0) return "needs-planning";
@@ -55,11 +54,13 @@ export function labelFor(body) {
       .map((line) => line.trim())
       // The template's own lines are placeholders in angle brackets, not content.
       .filter((line) => line && !/<[^>\s][^>]*>/.test(line));
+  // A ticket in the current template carries its whole bar as Done when checks.
+  if (sectionLines("Done when").some((line) => line.startsWith("- "))) return "ready";
   // Gating, Complexity, Base and Drafted against sit in the same list but are not cases a build can check.
   const isMetadata = (line) => /^- (Gating|Complexity|Base|Drafted against):/.test(line);
   if (!sectionLines("Implementation criteria").some((line) => line.startsWith("- ") && !isMetadata(line)))
     throw new Error(
-      "a ticket with no open question needs its Implementation criteria; list what is undecided under Assumptions to file it needs-planning",
+      "a ticket with no open question needs its Done when checks; list what is undecided under Assumptions to file it needs-planning",
     );
   if (sectionLines("How to validate").length === 0)
     throw new Error(

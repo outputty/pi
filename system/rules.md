@@ -39,6 +39,13 @@ For replies explaining behaviour, fixes, or design choices:
 - `principles.md` at a repo root is the source of truth for decisions; only the user changes it.
 - Deploy, publish, or merge what deploys only when explicitly approved in this session.
 
+## Working
+
+- **Goal first**: open your first reply on a task with its goal in your own words and the smallest change that meets it.
+- **Settle by running**: when a probe, a spike or a test run can settle a question, run it instead of asking or arguing.
+- **Prove it works**: before you call work done, run the real thing (the user's program, the test, the command) and show its output; a compile, a cached result or your own summary is not proof.
+- **Encode repeated corrections**: when the same correction comes up a second time, make it a lint rule, a test or a script instead of another instruction line.
+
 ## Tools
 
 - **Change a file with `edit`**: put every change to one file in one `edit` call's `edits`, and create a new file with `write`. Never change a file through `bash` (`python`, `sed -i`, `perl -pi`, `cat >`, `tee`): `edit` returns the diff, so the file needs no second read.

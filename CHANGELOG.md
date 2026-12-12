@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.16.0
+
+### Minor Changes
+
+- Planning and review follow Lauren Tan's pstack in a lighter form. A ticket carries its goal, the user's program, **Done when** checks (the builder's whole bar), **Decisions** and its files. The plan spikes what a run can settle, runs every check on a fresh Base in place of the draft review, and skips the interview for a one- or two-file change. The builder runs the checks first as its baseline. The review keeps only findings a run or a quote proves. The rules add four habits: goal first, settle by running, prove it works, encode repeated corrections. Older tickets still build and file.
+
 ## 0.15.1
 
 ### Patch Changes

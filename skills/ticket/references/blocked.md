@@ -4,7 +4,7 @@
 
 A ruling the ticket leaves open is settled from a source, in this order:
 
-1. The open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms): their Implementation criteria and Solution.
+1. The open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms): their Done when checks and Solution.
 2. Past work: merged PRs, the ledger, and the sibling code at `file:line`.
 3. A `Recommend:` the ticket or its plan record carries.
 4. The kept plan file, found with `rg -l "^Tickets:.*#<n>\b" "$(git rev-parse --path-format=absolute --git-common-dir)/../plans/filed"`: the interview and the branches dropped. The ticket wins over it.
@@ -20,7 +20,7 @@ When no source and no trial settles it, take the simpler shape and defer the res
 The builder decides a ticket's scope itself: it chooses between amending, folding in and filing a new ticket on its own judgement.
 
 - **Amend** a part that serves the ticket's own goal: edit this ticket's criteria and Solution in place with `gh issue edit`, comment what changed, and record `Amended: <what> - <why>` in the PR's Assumptions and in your return. Prefer it when the part ships in this PR at a small cost.
-- **Defer** liberally: an edge case, hardening, a lock, a second capability, an error mode, a defect that was there before, a part that waits on an undecided ruling, a finding beyond the Spec, and a part whose removal unblocks other tickets. Remove its criteria and tasks from this ticket, file them with `tickets.mjs file` per the `tracker` skill (a body in the template's whole shape, with Complexity, How to validate, **Drafted against** and `--blocked-by` this ticket when it needs it), and finish this ticket on the happy path. Record `Deferred: <part> - #<m>` the same way.
+- **Defer** liberally: an edge case, hardening, a lock, a second capability, an error mode, a defect that was there before, a part that waits on an undecided ruling, a finding beyond the Spec, and a part whose removal unblocks other tickets. Remove its criteria and tasks from this ticket, file them with `tickets.mjs file` per the `tracker` skill (a body in the template's shape, with its **Done when** checks, **Drafted against** and `--blocked-by` this ticket when it needs it), and finish this ticket on the happy path. Record `Deferred: <part> - #<m>` the same way.
 - File every ticket with `tickets.mjs file` in the template's whole shape: a part whose outcome is decided is `ready`; a part with an undecided outcome lists its open questions under **Assumptions**, which files it `needs-planning`.
 - Only a finding on `principles.md` sends a ticket to planning for a principle, per Principles halt.
 
@@ -36,7 +36,7 @@ Send a ticket back, cut or halted with `tickets.mjs send-back <n> --why "<the pr
 
 ## Blocked mid-build
 
-When the code differs from what the plan assumed, such as a change that did not exist at plan time, read the kept plan file (Settle a ruling, 4) for why the plan assumed it, compare the difference with the ticket's Implementation criteria and decide between going on and pushing back.
+When the code differs from what the plan assumed, such as a change that did not exist at plan time, read the kept plan file (Settle a ruling, 4) for why the plan assumed it, compare the difference with the ticket's Done when checks and decide between going on and pushing back.
 
 - When the criteria still hold, build on.
 - When a part can ship: build that part, defer the rest per Amend or defer, and wrap the ticket up.
@@ -45,7 +45,7 @@ When the code differs from what the plan assumed, such as a change that did not 
 
 ## Questions
 
-Before any question to the user, read the open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms) and answer it from their bodies. Work a following ticket's Implementation criteria carry stays with that ticket: close this one with the comment `left to #<m>: <the part>`. A gate such as a budget that those criteria state is the gate.
+Before any question to the user, read the open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms) and answer it from their bodies. Work a following ticket's Done when checks carry stays with that ticket: close this one with the comment `left to #<m>: <the part>`. A gate such as a budget that those checks state is the gate.
 
 When no following ticket settles it, ask the coordinator with `contact_supervisor({ reason: "need_decision", message })`, naming the PR, the layers pushed so far, the options and your recommendation, when:
 

@@ -331,10 +331,26 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     assert.equal(body.baseOf("no base"), "main");
   });
 
+  test("a minimal ticket files ready on its Done when checks, and the build reads its Base, draft commit and files", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.mjs"));
+    const build = await load(join(ROOT, "skills/build/scripts/lib/ticket-body.mjs"));
+    const minimal =
+      "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `pnpm check` exits 0.\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Files: `src/kernel/at-run.ts`\n- Base: `feature/x`\n- Drafted against: `52021fa7b`\n";
+    assert.equal(ticket.labelFor(minimal), "ready");
+    assert.ok(ticket.hasHowToValidate(minimal));
+    assert.equal(ticket.baseOf(minimal), "feature/x");
+    assert.equal(build.baseOf(minimal), "feature/x");
+    assert.equal(build.draftedAgainst(minimal), "52021fa7b");
+    // drift.mjs keeps only the paths that existed at the draft commit, so the branch name drops out there.
+    assert.ok(build.pathsIn(minimal).includes("src/kernel/at-run.ts"));
+    // A Done when list with no check is the template's own placeholder, not a bar.
+    assert.throws(() => ticket.labelFor(minimal.replace("- `pnpm check` exits 0.", "")), /needs its Done when checks/);
+  });
+
   test("a ticket files ready when settled, needs-planning when it lists open questions, and a stub or the bare template is refused", async () => {
     const ticket = await load(join(TRACKER, "lib/ticket.mjs"));
     const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
-    assert.throws(() => ticket.labelFor(template), /needs its Implementation criteria/);
+    assert.throws(() => ticket.labelFor(template), /needs its Done when checks/);
     const settled =
       "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### How to validate\n\nRun `laygo rows`.\n\n## Next\n\n### Implementation criteria\n\n- `laygo rows` prints 2 rows.\n";
     assert.equal(ticket.labelFor(settled), "ready");
