@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { newErrors } from "./errors.mjs";
+import { newFailures } from "./errors.mjs";
 import { run } from "./shell.mjs";
 
 /**
@@ -61,7 +61,9 @@ export function runAt(root, commit, command, name) {
   const setup = setupCommand(worktree);
   const installed = setup ? runCommand(setup, worktree) : { code: 0 };
   if (installed.code !== 0)
-    throw new Error("setup failed at " + commit + ": " + setup + "\n" + installed.output.slice(-2000));
+    throw new Error(
+      "setup failed at " + commit + ": " + setup + "\n(last 2000 characters)\n" + installed.output.slice(-2000),
+    );
   return runCommand(command, worktree);
 }
 
@@ -98,7 +100,7 @@ export function gateAt({ root, sha, base, command }) {
   const head = runAt(root, commit, command, "gate");
   const log = join(root, "tmp", "gate-" + commit.slice(0, 12) + ".log");
   writeFileSync(log, head.output);
-  const fresh = head.code === 0 ? [] : newErrors(head.output, runAt(root, baseSha, command, "gate").output);
+  const fresh = head.code === 0 ? [] : newFailures(head, runAt(root, baseSha, command, "gate"));
   const status = head.code === 0 ? "pass" : fresh.length ? "fail" : "pre-existing only";
   const result = {
     sha: commit,
@@ -107,6 +109,7 @@ export function gateAt({ root, sha, base, command }) {
     verdict: status === "fail" ? "fail" : "pass",
     status,
     newErrors: fresh.slice(0, 20),
+    newErrorCount: fresh.length,
     log,
   };
   if (status !== "fail")

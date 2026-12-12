@@ -106,7 +106,16 @@ function merge(number, flags) {
   const gate = gateAt({ root, sha: headRefOid, base: "origin/" + target, command: gateCommand(root, flags.gate) });
   // A head the gate never passed stays open: review fixes land after the review, and a feature branch may run no CI.
   if (gate.verdict === "fail") {
-    throw new Error("gate failed at " + headRefOid + " (log " + gate.log + "): " + gate.newErrors.join(" | "));
+    throw new Error(
+      "gate failed at " +
+        headRefOid +
+        " (log " +
+        gate.log +
+        ", " +
+        gate.newErrorCount +
+        " new): " +
+        gate.newErrors.join(" | "),
+    );
   }
   if (flags.stack) gh("stack", "merge", String(number), "--yes");
   else gh("pr", "merge", String(number), "--merge");

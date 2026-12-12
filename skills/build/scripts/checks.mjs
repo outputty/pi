@@ -12,7 +12,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { newErrors } from "./lib/errors.mjs";
+import { newFailures } from "./lib/errors.mjs";
 import { runAt, runCommand } from "./lib/gate.mjs";
 import { print, run } from "./lib/shell.mjs";
 
@@ -23,7 +23,7 @@ function checkOne(command, index, base, root) {
   const log = join("tmp", "checks-" + index + ".log");
   writeFileSync(join(root, log), head.output);
   if (head.code === 0) return { command, status: "pass", log, newErrors: [] };
-  const fresh = newErrors(head.output, runAt(root, base, command, "checks-base").output);
+  const fresh = newFailures(head, runAt(root, base, command, "checks-base"));
   return {
     command,
     status: fresh.length ? "fail" : "pre-existing only",

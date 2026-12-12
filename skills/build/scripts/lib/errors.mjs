@@ -29,3 +29,11 @@ export function newErrors(headOutput, baseOutput) {
   const known = new Set(errorLines(baseOutput).map(normalizeLine));
   return errorLines(headOutput).filter((line) => !known.has(normalizeLine(line)));
 }
+
+/** The new failures of a head run that exited non-zero, given the base's run of the same command: each is `{ code, output }`. */
+export function newFailures(head, base) {
+  const fresh = newErrors(head.output, base.output);
+  // A base that exits 0 has no failure the head could share, so a failing head is new even when no line reads as an error.
+  if (fresh.length || base.code !== 0) return fresh;
+  return ["exit " + head.code + " where the base exits 0, with no error line: read the log"];
+}
