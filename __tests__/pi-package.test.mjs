@@ -332,7 +332,15 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /Hold for a failing run only when it is new at your head/);
     // The review proves the fact the change is safe because of, where a reference search stops.
     assert.match(review, /Name the one fact the change is safe because of and prove it with a run/);
-    assert.match(review, /where a reference search stops: a doc example/);
+    assert.match(review, /where a reference search stops: a JSON shape/);
+    // Docs are user-facing output: 52 of 150 laygo tickets checked them and builders read them in 70 of 136 sessions.
+    assert.doesNotMatch(review, /doc example|doc line/);
+    assert.match(review, /Docs are output: read none as the spec and report none as a finding/);
+    assert.match(ticket, /Docs are output: no check, gate or review runs against them/);
+    assert.match(
+      readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),
+      /reads a doc only when the doc is what the ticket delivers/,
+    );
     // A ticket's first check runs its own program, not a count of code.
     assert.match(
       readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),
@@ -345,7 +353,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     // A comment that misstates the code is a claim, not style.
     assert.match(
       review,
-      /A comment, docstring or doc line that says the code does what a run shows it does not is a Claims finding/,
+      /A comment or docstring that says the code does what a run shows it does not is a Claims finding/,
     );
     assert.match(ticket, /\*\*Review\*\*, once/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
