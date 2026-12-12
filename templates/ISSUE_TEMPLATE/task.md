@@ -22,7 +22,7 @@ labels: ready
 
 ### Done when
 
-<Every requirement as one runnable check that fails on Base today and passes after: a named test with its output, or a command with its output. This list is the builder's whole bar.>
+<First, the Solution's program run as the user would, printing the output shown. Then every requirement as one runnable check that fails on Base today and passes after: a named test with its output, or a command with its output. This list is the builder's whole bar.>
 
 - `<command>` prints `<expected output>`.
 

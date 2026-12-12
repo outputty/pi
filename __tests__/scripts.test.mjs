@@ -185,6 +185,47 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.ok(git("status", "--short").length > 0);
   });
 
+  test("the gate runs once per commit in a throwaway worktree and stops only a new failure", async () => {
+    const { gateAt, gateCommand } = await load(join(BUILD, "lib/gate.mjs"));
+    const { dir, git } = tempRepo();
+    assert.throws(() => gateCommand(dir), /name the repo's gate with --gate/);
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { check: "true" } }));
+    assert.equal(gateCommand(dir), "pnpm check");
+    const base = git("rev-parse", "HEAD").trim();
+    writeFileSync(join(dir, "bad"), "");
+    git("add", "-A");
+    git("commit", "-q", "-m", "head");
+    const head = git("rev-parse", "HEAD").trim();
+    const command = "test -e bad && echo 'error: bad file' && exit 1; exit 0";
+    // PR #2258 merged with its head failing: a failure the base does not print stops the merge.
+    const failed = gateAt({ root: dir, sha: head, base, command });
+    assert.equal(failed.verdict, "fail");
+    assert.deepEqual(failed.newErrors, ["error: bad file"]);
+    assert.match(readFileSync(failed.log, "utf8"), /error: bad file/);
+    // A failure the base prints too is reported, not a reason to hold.
+    assert.equal(
+      gateAt({ root: dir, sha: head, base, command: "echo 'error: old'; exit 1" }).status,
+      "pre-existing only",
+    );
+    // A pass is recorded, so the merge does not run the gate again on the same commit.
+    assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, false);
+    assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, true);
+    assert.equal(gateAt({ root: dir, sha: head, base, command }).verdict, "fail");
+    assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /gateAt\(\{ root, sha: headRefOid/);
+  });
+
+  test("a test summary whose counts moved is no new error", async () => {
+    const { newErrors } = await load(join(BUILD, "lib/errors.mjs"));
+    assert.deepEqual(
+      newErrors(
+        " Tests  1 failed | 13 passed (14)\nFAIL a.test.ts > b",
+        " Tests  1 failed | 12 passed (13)\nFAIL a.test.ts > b",
+      ),
+      [],
+    );
+    assert.deepEqual(newErrors("FAIL c.test.ts > d", ""), ["FAIL c.test.ts > d"]);
+  });
+
   test("a merged PR finishes the ticket its body closes, which GitHub leaves open on a feature branch", async () => {
     const closing = await load(join(BUILD, "lib/closing.mjs"));
     assert.equal(closing.ticketClosedBy("Fix.\n\nCloses #1575 <!-- top PR only -->"), 1575);

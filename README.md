@@ -84,7 +84,7 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 2. When a ticket's turn comes, `drift.mjs` checks that its plan was read on the branch the build starts from and that every path it read at its draft commit still exists; a stale ticket goes back to planning before any builder starts. Then `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests and docs included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
 3. Each build todo starts a builder in its own worktree, with the `ticket` skill and its own todo list of criteria.
 4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent on Opus with the `review` skill, which reports each finding with the fix it needs, edits nothing, and ends `VERDICT: PASS` or `HALT`. The builder fixes every finding on Sonnet, one commit per axis, and no re-review follows; a finding that needs a ruling goes to the build session as a question. The builder sends the build session one line with `intercom` at each step, such as `#12: fixing 3 review findings`, or `#12 L1 of 2: fixing 3 review findings` for a stack's layer; a ticket of one layer names no layer. Only the builder reports to the build session; its review agent reports to it alone.
-5. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`.
+5. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`, and only once the repo's whole gate passes at the PR's head: `gate.mjs` runs it, tells a new failure from one the Base already prints, and records a pass so the same commit is not gated twice.
 
 ### Models
 
@@ -132,11 +132,11 @@ pi -p --model claude-bridge/claude-haiku-5-5 "Use the charts skill: read its SKI
 
 ## Skills
 
-- **plan**: interviews you and files one ticket: its goal, your program once it ships, its **Done when** checks, the **Decisions** the code does not settle, and the files it lands in. It settles by a spike what a run can settle and asks you only product calls, runs every check on the ticket's Base before filing, and skips the interview for a one- or two-file change with nothing to decide.
+- **plan**: interviews you and files one ticket: its goal, your program once it ships, its **Done when** checks, the first of which runs your program, the **Decisions** the code does not settle, and the files it lands in. It settles by a spike what a run can settle and asks you only product calls, runs every check on the ticket's Base before filing, and skips the interview for a one- or two-file change with nothing to decide.
 - **Re-planning**: a ticket the build sends back is planned headless first by the `planner` agent in the plan skill's auto mode; only when it needs you does a plan tab open, forked from that run, asking just its open questions.
 - **build**: coordinates a build, as above.
 - **ticket**: what a builder follows for one layer: build it to its **Done when** checks and nothing above them, run after each edit only the tests it reaches and the full gate once at the end, review it, fix the findings.
-- **review**: one PR in one pass; it reports only findings a run or a quote proves, and leaves style to lint rules.
+- **review**: one PR in one pass; it proves the one fact the change is safe because of, looks where a reference search stops, reports only findings a run or a quote proves, and leaves style to lint rules.
 
 The planning and review habits follow Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack) in a lighter form: plan through runs, keep a ticket to its goal and checks, and keep only findings a run proves.
 

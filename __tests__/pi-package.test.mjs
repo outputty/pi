@@ -326,7 +326,18 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /except the full gate \(`pnpm check` or the repo's own\), which the plan already ran on Base/);
     assert.match(ticket, /after each edit, run only the tests it reaches, in seconds/);
     assert.match(ticket, /Run the whole suite or the full gate only in step 6/);
-    assert.match(ticket, /This is the one run of the full gate/);
+    assert.match(ticket, /the one run of the full gate, which tells a new failure from one the Base already prints/);
+    // PR #2258 merged with its head failing a doc example: the merge gates the head itself.
+    assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /runs the repo's whole gate at the PR's head/);
+    assert.match(ticket, /Hold for a failing run only when it is new at your head/);
+    // The review proves the fact the change is safe because of, where a reference search stops.
+    assert.match(review, /Name the one fact the change is safe because of and prove it with a run/);
+    assert.match(review, /where a reference search stops: a doc example/);
+    // A ticket's first check runs its own program, not a count of code.
+    assert.match(
+      readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),
+      /the first check runs the Solution's program as the user would/,
+    );
     // A finding needs a run or a quote; style is left out.
     assert.match(review, /A finding survives only when a run or a quote proves it/);
     assert.match(review, /the exact command, the output it printed and the output the ticket requires/);
