@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.18.1
+
+### Patch Changes
+
+- Restores the rule "Plan the edits, then apply them in one go": with 0.18.0's rewrite, builders at effort low edited through bash (15 and 19 edits, 0 in codemode) where the original line kept them in codemode (11 and 14 edits).
+- Corrections to 0.18.0's notes: the last build's builders made no `feed.mjs` calls (the 239 counted text matches across older transcripts), and its replay ran on a snapshot taken before the cleanup commit, with review wording that did not ship.
+
 ## 0.18.0
 
 ### Minor Changes
