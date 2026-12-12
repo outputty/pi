@@ -10,6 +10,9 @@
  * result ends with the errors the change added, else the ones left, else that there are none. In 131 build runs builders called `lsp` once and ran the whole typecheck 524 times to learn
  * what an edit broke; the server answers for one file in milliseconds.
  *
+ * A `bash` search for one symbol, such as `rg -n 'stateFor\\(' src`, ends with where the symbol is declared and its
+ * signature, the read that usually follows the search.
+ *
  * @example
  * lsp({ action: "refs", file: "src/engine.ts", name: "stateFor" })
  * // src/claims.ts:2:23
@@ -21,6 +24,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { searchedSymbols } from "./symbol-searches.ts";
 import { type Diagnostic, TypeScriptServer } from "./typescript-server.ts";
 
 const ACTIONS = ["find", "symbols", "def", "refs", "impls", "hover", "callers", "callees"] as const;
@@ -132,6 +136,34 @@ class Lookup {
     return lines.length ? lines.sort().join("\n") : "(none)";
   }
 
+  /** Returns each declaration in the repo named exactly `name`, at most three, as `file:line:column  type`. */
+  async declarations(name: string): Promise<string[]> {
+    this.server.open(anchorFile(this.server.repo));
+    const hits = ((await this.server.request("workspace/symbol", { query: name })) ?? []) as {
+      name: string;
+      location: Location;
+    }[];
+    const declared = hits.filter((hit) => hit.name === name && inRepo(this.server.repo, hit.location.uri!));
+    const lines: string[] = [];
+    for (const hit of declared.slice(0, MAX_DECLARATIONS))
+      lines.push(listPlaces(this.server.repo, [hit.location]) + "  " + (await this.typeOf(hit.location, name)));
+    return lines;
+  }
+
+  /** Returns the first line of the type the server shows for `name` at the declaration that starts at `location`. */
+  private async typeOf(location: Location, name: string): Promise<string> {
+    const file = relative(this.server.repo, fileURLToPath(location.uri!));
+    const textDocument = { uri: this.server.open(file) };
+    const position = nameAfter(join(this.server.repo, file), name, location.range!.start);
+    const result = (await this.server.request("textDocument/hover", { textDocument, position })) as {
+      contents?: { value: string } | string;
+    } | null;
+    const contents = result?.contents;
+    const text = typeof contents === "string" ? contents : (contents?.value ?? "");
+    const code = text.match(/```\w*\n([\s\S]*?)```/)?.[1] ?? text;
+    return code.replace(/\s+/g, " ").trim().slice(0, MAX_TYPE);
+  }
+
   private async symbols(file: string): Promise<string> {
     const uri = this.server.open(file);
     const tree = ((await this.server.request("textDocument/documentSymbol", { textDocument: { uri } })) ??
@@ -202,6 +234,46 @@ class Lookup {
   }
 }
 
+/** Returns the position of `name` at or after `start` in `path`, where a declaration's keywords come first. */
+function nameAfter(path: string, name: string, start: Position): Position {
+  const word = new RegExp("\\b" + name.replace(/[$]/g, "\\$&") + "\\b", "g");
+  const lines = readFileSync(path, "utf8").split("\n");
+  for (let line = start.line; line < lines.length; line++) {
+    word.lastIndex = line === start.line ? start.character : 0;
+    const found = word.exec(lines[line]);
+    if (found) return { line, character: found.index };
+  }
+  return start;
+}
+
+/** Returns whether a uri is a file of the repo's own, outside node_modules. */
+function inRepo(repo: string, uri: string): boolean {
+  const file = relative(repo, fileURLToPath(uri));
+  return !file.startsWith("..") && !file.split("/").includes("node_modules");
+}
+
+/**
+ * Returns the line a text search's result ends with: where each symbol it searched for is declared, and its type.
+ *
+ * Examples:
+ *   searchReport(new Map([["stateFor", ["src/engine.ts:1:17  function stateFor(name: string): string"]]])) ->
+ *     "lsp: stateFor is declared at src/engine.ts:1:17  function stateFor(name: string): string\n…"
+ */
+export function searchReport(declared: Map<string, string[]>): string | undefined {
+  const lines: string[] = [];
+  for (const [name, places] of declared) {
+    // A name with no declaration in the repo is a string, a log line or a library's symbol.
+    if (places.length === 0) continue;
+    if (places.length === 1) lines.push("lsp: " + name + " is declared at " + places[0]);
+    else lines.push("lsp: " + name + " is declared at:", ...places);
+  }
+  // Nothing declared means the search was for text, which rg answers alone.
+  if (lines.length === 0) return undefined;
+  return [...lines, "lsp refs, callers and hover give a symbol's uses, callers and type without another search."].join(
+    "\n",
+  );
+}
+
 /** Returns the position of the first code line in `path` that names `name`. */
 function firstUseOf(path: string, name: string): Position {
   const word = new RegExp("\\b" + name.replace(/[$]/g, "\\$&") + "\\b");
@@ -212,6 +284,8 @@ function firstUseOf(path: string, name: string): Position {
   return { line, character: lines[line].search(word) };
 }
 
+const MAX_DECLARATIONS = 3;
+const MAX_TYPE = 200;
 const CHECKED_FILE = /\.(ts|tsx|mts|cts)$/;
 const MAX_REPORTED = 20;
 
@@ -368,7 +442,24 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
       errors.set(each, existsSync(join(ctx.cwd, each)) ? errorsOf(await server.diagnostics(each)) : []);
     before.set(event.toolCallId, { files, errors });
   });
+  // A text search for a symbol ends with where the symbol is declared and its type, the read that usually follows.
+  const answerSearch = async (event: { input: Record<string, unknown>; isError: boolean }, repo: string) => {
+    const names = searchedSymbols(String(event.input.command ?? ""));
+    // A search for no single symbol, or one that failed, is left as it came back.
+    if (names.length === 0 || event.isError) return undefined;
+    const server = await serverFor(repo).catch(() => undefined);
+    // A repo without TypeScript 7's tsc has no server to ask.
+    if (!server) return undefined;
+    const lookup = new Lookup(server);
+    const declared = new Map<string, string[]>();
+    for (const name of names) declared.set(name, await lookup.declarations(name));
+    return searchReport(declared);
+  };
   pi.on("tool_result", async (event, ctx) => {
+    if (event.toolName === "bash") {
+      const report = await answerSearch(event, ctx.cwd);
+      return report ? { content: [...event.content, { type: "text", text: report }] } : undefined;
+    }
     const was = before.get(event.toolCallId);
     before.delete(event.toolCallId);
     // A call measured before it ran, that changed its file, is the one to report on.
