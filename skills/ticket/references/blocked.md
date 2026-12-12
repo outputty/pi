@@ -49,7 +49,6 @@ Before any question to the user, read the open, unparked tickets that follow thi
 
 When no following ticket settles it, ask the coordinator with `contact_supervisor({ reason: "need_decision", message })`, naming the PR, the layers pushed so far, the options and your recommendation, when:
 
-- a fix fails twice after a real diagnosis (give both diagnoses);
-- a review finding comes back after two fixes.
+- a fix fails twice after a real diagnosis (give both diagnoses).
 
 Its reply is `ANSWER: <ruling>`; apply it where it changes a step. When no reply comes, finish every todo the question does not touch, then return `BLOCKED: <question>`; the coordinator resumes this run with the answer.

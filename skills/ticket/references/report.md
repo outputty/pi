@@ -11,4 +11,4 @@ The full report goes on the PR, where the user and later sessions read it; the c
    - **Inferences / follow-ups**: `Inferred:`, `Amended:`, `Deferred:` entries
    - **Skipped / unchecked**: one line of what was not run or checked
 2. Post it on the PR: `gh pr comment <pr> --body-file tmp/report.md`.
-3. Return exactly one line and nothing else: `VERDICT: PASS <run> PR <pr> - <what shipped, one sentence>`, where `<run>` is `#<n>`, or `#<n> L<k> of <m>` in a stack, when the last review passed, or `HALT <n> - <why, one sentence>`.
+3. Return exactly one line and nothing else: `VERDICT: PASS <run> PR <pr> - <what shipped, one sentence>`, where `<run>` is `#<n>`, or `#<n> L<k> of <m>` in a stack, when the review passed, or `HALT <n> - <why, one sentence>`.
