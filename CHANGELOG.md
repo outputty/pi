@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.22.1
+
+### Patch Changes
+
+- `sed -i` and `perl -i` on files under `tmp/` and other scratch paths run again; an in-place edit is refused only when it names a repo file, and the refusal names that file.
+
 ## 0.22.0
 
 ### Minor Changes

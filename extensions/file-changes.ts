@@ -113,8 +113,12 @@ export function fileWriteIn(command: string): string | undefined {
     // tee into scratch space keeps the repo as it was.
     if (!isScratch(path)) return path;
   }
-  // An in-place sed or perl rewrites the files it is given.
-  if (/\bsed\s+(?:-[a-zA-Z]*\s+)*(?:-i|--in-place)\b|\bperl\s+-[a-zA-Z]*i/.test(text)) return "a file, in place";
+  for (const match of text.matchAll(/(?:\bsed\s+(?:-[a-zA-Z]*\s+)*(?:-i|--in-place)\b|\bperl\s+-[a-zA-Z]*i)([^;|&\n<>]*)/g)) {
+    const files = inPlaceFiles(match[1]);
+    // An in-place edit of scratch files only keeps the repo as it was.
+    if (files.length > 0 && files.every(isScratch)) continue;
+    return files.find((path) => !isScratch(path)) ?? "a file, in place";
+  }
   for (const script of [...scripts, ...inlineScripts(text, quoted)]) {
     // A script that never opens a file to write is a read.
     if (!SCRIPT_WRITE.test(script)) continue;
@@ -124,6 +128,14 @@ export function fileWriteIn(command: string): string | undefined {
     return paths.find((path) => !isScratch(path)) ?? "a file, from a script";
   }
   return undefined;
+}
+
+/** The files an in-place sed or perl names: its words that are neither options nor quoted scripts. */
+function inPlaceFiles(rest: string): string[] {
+  return rest
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== "" && !word.startsWith("-") && !word.includes(MARK));
 }
 
 /** The command with each heredoc body taken out, and the bodies fed to an interpreter. */
