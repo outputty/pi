@@ -18,6 +18,6 @@ Reviews one PR against its ticket and `principles.md` in **one pass** and report
 
 ## Do
 
-- Leave out what you did not run or quote: style, naming, comments, verbosity, and risks that need a future change to matter. When the same style finding would come up again, propose a lint rule for it in one line after the verdict.
+- Leave out what you did not run or quote: style, naming, verbosity, and risks that need a future change to matter. A comment, docstring or doc line that says the code does what a run shows it does not is a Claims finding. When the same style finding would come up again, propose a lint rule for it in one line after the verdict.
 - Edit nothing: the builder that started you fixes each finding on its own model.
 - Start no subagent and ask the user nothing: the report goes back to the builder that started you.

@@ -325,7 +325,12 @@ describe("the skills name pi's tools, not another harness's", () => {
     // A finding needs a run or a quote; style is left out.
     assert.match(review, /A finding survives only when a run or a quote proves it/);
     assert.match(review, /the exact command, the output it printed and the output the ticket requires/);
-    assert.match(review, /Leave out what you did not run or quote: style, naming, comments, verbosity/);
+    assert.match(review, /Leave out what you did not run or quote: style, naming, verbosity/);
+    // A comment that misstates the code is a claim, not style.
+    assert.match(
+      review,
+      /A comment, docstring or doc line that says the code does what a run shows it does not is a Claims finding/,
+    );
     assert.match(ticket, /\*\*Review\*\*, once/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
     assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
