@@ -72,6 +72,16 @@ describe("outputty loads as a pi package", () => {
     assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
   });
 
+  test("the rules name the tool for each job: edit to change a file, read to read one, parallel calls, codemode for a chain", () => {
+    const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
+    assert.match(rules, /\*\*Change a file with `edit`\*\*: put every change to one file in one `edit` call's `edits`/);
+    assert.match(rules, /Never change a file through `bash`/);
+    assert.match(rules, /\*\*Read a file with `read`\*\*/);
+    assert.match(rules, /make them all as parallel tool calls in the same reply/);
+    assert.match(rules, /\*\*Plan the edits, then apply them in one go\*\*/);
+    assert.match(rules, /run them as one `codemode` script: only the script's output reaches your context/);
+  });
+
   test("the tracker is a template init copies into each repo's .agents/skills, and build and ticket read the repo's copy", () => {
     assert.ok(!skillNames.includes("tracker"));
     assert.ok(existsSync(join(ROOT, "templates/skills/tracker/SKILL.md")));
