@@ -1,5 +1,13 @@
 # @outputty/pi
 
+## 0.20.1
+
+### Patch Changes
+
+- `checks.mjs` and the gate tell a new error from the commit the head forked from, not the base's tip, so a fix the base gained later makes no error on an open branch read as new.
+- The review runs every Done when check again; only format, lint and typecheck are left to the builder's outputs.
+- A builder returns `PASS` after a halted review whose ruling it applied.
+
 ## 0.20.0
 
 ### Minor Changes
