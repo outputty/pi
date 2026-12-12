@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.17.3
+
+### Patch Changes
+
+- The merge gate fails a head that exits non-zero with no error line while the base passes; before, such a crash read as a pre-existing failure and merged. The gate reports how many new failures it found.
+
 ## 0.17.2
 
 ### Patch Changes
