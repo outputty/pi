@@ -37,6 +37,10 @@ function makeRepo() {
     "src/layer.ts",
     'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): string {\n  return stateFor("layer");\n}\n',
   );
+  put(
+    "src/money.ts",
+    "/** Rounds a price to cents. */\nexport function rounded(price: number): number {\n  return Math.round(price * 100) / 100;\n}\n",
+  );
   put("src/claims.ts", 'import { stateFor } from "./engine.ts";\n\nexport const claims = stateFor("claims");\n');
   put(
     "__tests__/engine.test.ts",
@@ -192,6 +196,48 @@ describe("an edit or write ends with where TypeScript stands on the file and the
       assert.equal(await change("notes.md", "# notes\n", "write"), undefined);
     },
   );
+});
+
+describe("a text search for a symbol ends with where it is declared and its type", () => {
+  const repo = makeRepo();
+  const loaded = loadTool();
+  after(() => loaded.session_shutdown());
+  // pi runs tool_result after bash; the rg output stands in for the search's own result.
+  const searched = (command, isError = false) =>
+    loaded.tool_result(
+      {
+        toolName: "bash",
+        toolCallId: "call-" + Math.random(),
+        input: { command },
+        content: [{ type: "text", text: "src/layer.ts:1:..." }],
+        isError,
+      },
+      { cwd: repo },
+    );
+
+  test("an rg for stateFor gets its declaration and signature after the matches", { timeout: 60_000 }, async () => {
+    // A command the #2250 L2 builder sent, with the fixture's symbol.
+    const result = await searched("rg -n 'stateFor\\(' src | head -20");
+    assert.equal(result.content[0].text, "src/layer.ts:1:...");
+    assert.match(
+      result.content.at(-1).text,
+      /^lsp: stateFor is declared at src\/engine\.ts:1:17  function stateFor\(name: string\): string\nlsp refs, callers and hover/,
+    );
+  });
+
+  test("a declaration with a doc comment shows its signature alone", { timeout: 60_000 }, async () => {
+    const result = await searched("rg -n -w rounded src");
+    assert.match(
+      result.content.at(-1).text,
+      /^lsp: rounded is declared at src\/money\.ts:2:17  function rounded\(price: number\): number\n/,
+    );
+  });
+
+  test("a search for text, or one that failed, is left as it came back", { timeout: 60_000 }, async () => {
+    assert.equal(await searched("rg -n 'TODO|FIXME' src"), undefined);
+    assert.equal(await searched("rg -n memory src"), undefined);
+    assert.equal(await searched("rg -n stateFor src", true), undefined);
+  });
 });
 
 describe("a session reaches for lsp to navigate code", () => {

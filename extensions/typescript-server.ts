@@ -55,7 +55,12 @@ export class TypeScriptServer {
       processId: globalThis.process.pid,
       rootUri: pathToFileURL(repo).href,
       capabilities: {
-        textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true }, diagnostic: {} },
+        textDocument: {
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          diagnostic: {},
+          // Markdown hovers fence the signature apart from the doc comment that follows it.
+          hover: { contentFormat: ["markdown", "plaintext"] },
+        },
       },
     });
     server.notify("initialized", {});

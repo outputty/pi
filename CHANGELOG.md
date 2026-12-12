@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.23.0
+
+### Minor Changes
+
+- A `bash` search for one symbol (`rg`, `grep` or `git grep`, such as `rg -n 'stateFor\(' src`) ends with where the symbol is declared and its signature, from the repo's TypeScript 7 server; a search for text is left as it came back. Builders searched for identifiers 987 times in 131 runs and called `lsp` once.
+- `lsp` hovers come back as markdown, so a signature no longer runs into its doc comment.
+
 ## 0.22.1
 
 ### Patch Changes
