@@ -39,6 +39,15 @@ For replies explaining behaviour, fixes, or design choices:
 - `principles.md` at a repo root is the source of truth for decisions; only the user changes it.
 - Deploy, publish, or merge what deploys only when explicitly approved in this session.
 
+## Tools
+
+- **Change a file with `edit`**: put every change to one file in one `edit` call's `edits`, and create a new file with `write`. Never change a file through `bash` (`python`, `sed -i`, `perl -pi`, `cat >`, `tee`): `edit` returns the diff, so the file needs no second read.
+- **Read a file with `read`**, with `offset` and `limit` for part of a large file, and read each part once: what you read stays in your context. Never read a file through `bash` (`cat`, `sed -n`, `head`, `nl`).
+- **Plan the edits, then apply them in one go**: before you change code, work out every edit the step needs across all its files; when `codemode` is in your tools, apply them in one script that calls `edit` once per file and returns the diffs, then run the checks.
+- **Independent calls go in one reply**: when calls do not depend on each other, such as reading three files or running two searches, make them all as parallel tool calls in the same reply.
+- **`codemode` for a chain of steps**: when `codemode` is in your tools and several steps need no judgment between them, such as running a test and printing only its failing lines, or reading several files and printing only the parts you need, run them as one `codemode` script: only the script's output reaches your context.
+- **`bash` for commands**: run tests, type checks, builds and git through `bash`, and print only what you need from a long output (`| tail -40`, `| rg FAIL`).
+
 ## Looking up code
 
 - **Language server first**: before searching code, find the language server for its language: the `lsp` tool covers TypeScript and JavaScript, and the repo's `AGENTS.md` or `CLAUDE.md` may name one for another language. Look up a symbol's declaration, references, implementations, callers, callees and type through it, and trust what it returns. Use `rg` for text (strings, logs, docs, config), for a language with no server, and for a name the server cannot resolve.
