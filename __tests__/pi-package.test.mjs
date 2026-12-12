@@ -84,7 +84,7 @@ describe("outputty loads as a pi package", () => {
     assert.match(rules, /Never change a file through `bash`/);
     assert.match(rules, /\*\*Read a file with `read`\*\*/);
     assert.match(rules, /make them all as parallel tool calls in the same reply/);
-    assert.match(rules, /\*\*Batch edits in `codemode`\*\*/);
+    assert.match(rules, /\*\*Plan the edits, then apply them in one go\*\*/);
     assert.match(rules, /run them as one `codemode` script: only the script's output reaches your context/);
   });
 
