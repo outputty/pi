@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.19.3
+
+### Patch Changes
+
+- `layer.mjs merge --stack --into <feature branch>` stops the walk at the feature branch, which may have its own open PR into main; the walk used to land on main and refuse.
+- The builder starts its review with `async: true`, so the review's `lsp` tool loads on the first launch; `review.md` drops the unused `todo` tool.
+
 ## 0.19.2
 
 ### Patch Changes
