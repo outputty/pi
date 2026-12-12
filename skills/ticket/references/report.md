@@ -4,7 +4,7 @@ The full report goes on the PR, where the user and later sessions read it; the c
 
 1. Write `tmp/report.md` (omit empty sections):
    - **PR**: `<PR URL>` (for a `stack` ticket, the bottom PR's URL)
-   - **Criteria**: command + real output for each **Done when** check (an older ticket's Implementation criteria and **How to validate**)
+   - **Criteria**: command + real output for each **Done when** check
    - **Classifier** _(final/top PR only)_: `Public API change`, `Possibly breaking functionality`, `Major refactor`
    - **Review**: its verdict, the findings it fixed, and each one it left unfixed with the ruling applied
    - **Delivered**: three lines of what shipped

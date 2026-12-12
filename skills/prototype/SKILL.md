@@ -10,9 +10,7 @@ Input: an idea, or a ticket number. Output: a branch `prototype/<name>` on GitHu
 
 ## Steps
 
-Copy this checklist into your first reply and tick each item as it lands:
-
-- [ ] 1. Read the requirements. A ticket: read its body, labels and comments per the `tracker` skill; its `## Solution` and its **Done when** checks (an older ticket's Implementation criteria) are the requirements. An idea: the user's words are the requirements.
+- [ ] 1. Read the requirements. A ticket: read its body, labels and comments per the `tracker` skill; its `## Solution` and its **Done when** checks are the requirements. An idea: the user's words are the requirements.
 - [ ] 2. When an idea carries no end-to-end example, ask for one with a blocking `ask`, your best guess as the first option.
 - [ ] 3. Find the Sibling.
 - [ ] 4. Start `prototype/<name>` from `main`: `git fetch origin main`, then `git switch -c prototype/<name> origin/main`.

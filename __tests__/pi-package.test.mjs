@@ -405,7 +405,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("ticket"), /one todo per Done when check/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
-    assert.match(read("review"), /one todo per axis, and one todo per finding/);
+    assert.doesNotMatch(read("review"), /todo/);
   });
 
   test("a ticket of one layer names no layer: its runs, lines, verdict, worktree and commits say #<n> alone", () => {

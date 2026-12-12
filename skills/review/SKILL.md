@@ -5,15 +5,15 @@ description: "Reviews one PR against its ticket and principles.md in one pass (p
 
 # review
 
-Reviews one PR against its ticket and `principles.md` in **one pass** and reports each finding with its proof and the fix it needs; it edits nothing, the builder fixes, and no second review follows. A finding survives only when a run or a quote proves it. The todo list drives the review: one todo per axis, and one todo per finding under its axis.
+Reviews one PR against its ticket and `principles.md` in **one pass** and reports each finding with its proof and the fix it needs; it edits nothing, the builder fixes, and no second review follows. A finding survives only when a run or a quote proves it.
 
 ## Steps
 
-- [ ] 1. Read the PR (`gh pr view <n> --json title,body,baseRefName,headRefName`), its ticket (**Done when** and **Decisions**; on an older ticket, Implementation criteria, **How to validate** and **Edge cases**), `principles.md`, and the diff (`gh pr diff <n>`), and check out its branch with `gh pr checkout <n>`. Create three todos, **Principles**, **Claims**, **Useless change**, each `blockedBy` the one before. Read a large diff one area at a time.
+- [ ] 1. Read the PR (`gh pr view <n> --json title,body,baseRefName,headRefName`), its ticket (**Done when** and **Decisions**), `principles.md`, and the diff (`gh pr diff <n>`), and check out its branch with `gh pr checkout <n>`. Read a large diff one area at a time.
 - [ ] 2. **Principles**: check each diff hunk against `principles.md`. The proof is the quoted principle line and the quoted hunk. Flag capability or surface leaks where absent methods or invalid combinations are exposed and only refuse at runtime. One violation ends the review: report it alone and end `VERDICT: HALT`.
 - [ ] 3. **Claims**: run every Done when check. Name the one fact the change is safe because of and prove it with a run. Look for what the change breaks where a reference search stops: a JSON shape, a database column, a wire format, a test that reads `dist/`. Then try to break the change against the ticket's goal and **Decisions** with a run: a failing test, a repro script or a command against the PR's code; find the callers of each changed signature through the language server (`lsp refs` or `callers` for TypeScript, `rg` for a language with no server) and run what covers them. The proof is the exact command, the output it printed and the output the ticket requires.
 - [ ] 4. **Useless change**: map every hunk to a Done when check or a **Decisions** line. A hunk that serves none (extra files, reformatting, renames, unrequested options, single-caller abstractions, dead code, speculative try/catch) is a finding: the proof is the hunk and that no ticket line asks for it, and the fix deletes it.
-- [ ] 5. Report in axis order, largest first, one line per finding: `<axis> <file:line> - <what> - proof: <command and its output, or the quoted line> - fix: <the change>`, or `- needs a ruling: <the question>`. Write `none` for an empty axis. Stop when no todo is pending.
+- [ ] 5. Report in axis order, largest first, one line per finding: `<axis> <file:line> - <what> - proof: <command and its output, or the quoted line> - fix: <the change>`, or `- needs a ruling: <the question>`. Write `none` for an empty axis.
 - [ ] 6. End with one line: `VERDICT: HALT` for a Principles violation, else `VERDICT: PASS`.
 
 ## Do
