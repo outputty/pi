@@ -27,7 +27,7 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | `pi-claude-bridge` | Claude models through your Claude Code login |
 | `pi-antigravity-acp-provider` | Gemini Neon through Google Antigravity |
 | `pi-subagents` | `subagent`, `subagent_supervisor` and `bg_wait`, and the `builder` and `review` agents in `agents/` |
-| `pi-intercom` | `intercom` between pi sessions, which a builder reports its progress to the build session with |
+| `pi-intercom` | `contact_supervisor`, which a builder asks the build session a question with |
 | `@juicesharp/rpiv-todo` | the `todo` tool |
 | `pi-background-tasks` | background shell tasks |
 | `pi-web-access` | `web_search`, `fetch_content` |
@@ -60,7 +60,7 @@ flowchart LR
   build -->|one per layer| builder[builder, fixes too<br/>Sonnet low]
   builder -->|PR| review[review, finds only<br/>Opus medium]
   review -->|report| builder
-  builder -.->|intercom progress, questions, report| build
+  builder -.->|questions, verdict line| build
   build -->|READY| orch[orchestrator]
   orch -->|GO-AHEAD| build
   build -.->|question| you
@@ -83,7 +83,7 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 1. The session lists the tickets as todos in build order.
 2. When a ticket's turn comes, `drift.mjs` checks that its plan was read on the branch the build starts from and that every path it read at its draft commit still exists; a stale ticket goes back to planning before any builder starts. Then `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
 3. Each build todo starts a builder in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent on Opus with the `review` skill, which reports each finding with the fix it needs, edits nothing, and ends `VERDICT: PASS` or `HALT`. The builder fixes every finding on Sonnet, one commit per axis, and no re-review follows; a finding that needs a ruling goes to the build session as a question. A layer the classifier rates `simple`, below the top of a stack, skips its review, and the next layer's review reads its diff too; each review reads the earlier layers' review findings and rulings first; `classify.mjs` keeps every rating in `outputty-feed/classify.jsonl` in the git directory. The builder sends the build session one line with `intercom` at each milestone, such as `#12: fixing 3 review findings`, or `#12 L1 of 2: fixing 3 review findings` for a stack's layer; a ticket of one layer names no layer. Only the builder reports to the build session; its review agent reports to it alone.
+4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent on Opus with the `review` skill, which reports each finding with the fix it needs, edits nothing, and ends `VERDICT: PASS` or `HALT`. The builder fixes every finding on Sonnet, one commit per axis, and no re-review follows; a finding that needs a ruling goes to the build session as a question. A layer the classifier rates `simple`, below the top of a stack, skips its review, and the next layer's review reads its diff too; each review reads the earlier layers' review findings and rulings first; `classify.mjs` keeps every rating in `outputty-feed/classify.jsonl` in the git directory. While editing, the builder runs only the tests each edit reaches; when the code is done it runs format, lint and typecheck once, through `checks.mjs`, before the review, and once more after the fixes, so the review runs none of them. A review that ends `HALT` sends the builder to the build session for a ruling before it changes code. Only the builder reports to the build session, with its verdict line; its review agent reports to it alone.
 5. The build session reads one report per layer, which ends `VERDICT: PASS` or `HALT <n>`, and merges the PR into the feature branch only under the orchestrator's `GO-AHEAD`, and only once the repo's whole gate passes at the PR's head: `gate.mjs` runs it, tells a new failure from one the Base already prints, and records a pass so the same commit is not gated twice.
 
 ### Models

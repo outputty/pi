@@ -26,7 +26,7 @@ The builder decides a ticket's scope itself: it chooses between amending, foldin
 
 ## Principles halt
 
-When a finding on `principles.md` stands, from a review or your own reading, get a ruling and keep building: ask the coordinator with `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the quoted principle> at <file:line>; options: <each fix>; recommend: <one>" })`. On `ANSWER: <ruling>`, apply it on the same branch, run the Done when checks again, and record it on the ticket: add `<ruling> - <source>` under **Decisions** with `gh issue edit`, and `Amended: <ruling> - <source>` in the PR's Assumptions and your return. Send the ticket back per Send a ticket back, and return `HALT <n>`, only on `ASK USER` or `REACHES <tickets>`: a ruling the user must make, or a fix that changes merged code or another open ticket.
+When a finding on `principles.md` stands, from a review's `VERDICT: HALT` or your own reading, get a ruling before you change code and keep building: ask the coordinator with `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the principle line, or the rule the review names> at <file:line>; options: <each fix>; recommend: <one>" })`. On `ANSWER: <ruling>`, apply it on the same branch, run the Done when checks again, and record it on the ticket: add `<ruling> - <source>` under **Decisions** with `gh issue edit`, and `Amended: <ruling> - <source>` in the PR's Assumptions and your return. Send the ticket back per Send a ticket back, and return `HALT <n>`, only on `ASK USER` or `REACHES <tickets>`: a ruling the user must make, or a fix that changes merged code or another open ticket.
 
 The planner and the reviews judge each ruling, ticket and change against `principles.md`.
 

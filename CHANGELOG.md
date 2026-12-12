@@ -1,5 +1,14 @@
 # @outputty/pi
 
+## 0.20.0
+
+### Minor Changes
+
+- A builder runs only the tests each edit reaches while editing, and format, lint and typecheck once through `checks.mjs` when the code is done, before its review, and once more after the fixes; the review runs none of them again. The stack rule that put off the typecheck to the last layer is gone.
+- On a review `VERDICT: HALT` the builder's next call is `contact_supervisor` with `PRINCIPLES`, and it changes no code before the ruling. The review runs every axis on a HALT, so the builder fixes the rest after the ruling.
+- The coordinator claims the ticket and moves it to in progress at unwrap, and passes each layer's title from `classify.mjs` as `layer <k> of <m>: <title>`. The builder reads the ticket with one `gh issue view --json` call and finds `tickets.mjs` in the main checkout, since a worktree on an older base may lack the tracker.
+- Removed: the builder's todo per Done when check (9 calls in 131 runs), its milestone `intercom` lines (the builder now excludes `intercom`), `coordinator <id>` in its task, the Haiku merge classifier nobody read, and the baseline run of the Done when checks.
+
 ## 0.19.3
 
 ### Patch Changes
