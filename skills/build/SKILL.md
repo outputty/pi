@@ -28,7 +28,7 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 
 ## Models
 
-- **Builder**: the `builder` agent's own `claude-bridge/claude-sonnet-5-5:low`, for every layer, a `high` one included; pass no `model` to a builder.
+- **Builder**: the `builder` agent's own `antigravity-acp/gemini-4-neon:medium`, for every layer, a `high` one included; pass no `model` to a builder.
 - **Review**: the `review` agent's own `claude-bridge/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet.
 - **Blocker review**: `claude-bridge/claude-opus-5-5:high`; on a ticket labelled `fable`, `claude-bridge/claude-fable-5-2:high`. Only the user adds that label, by hand, to a ticket of very high complexity.
 

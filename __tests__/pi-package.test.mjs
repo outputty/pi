@@ -165,7 +165,7 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     );
     // pi-subagents stops a run at 30 minutes unless its agent says otherwise; four neon builders died there mid-review.
     assert.equal(field("builder", "timeoutMs"), "5400000");
-    assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
+    assert.equal(field("builder", "model"), "antigravity-acp/gemini-4-neon");
     assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
     // Fable ruled every blocker on a ticket with a high layer; it now runs only where the user labels a ticket fable.
     const buildSkill = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
@@ -178,6 +178,7 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.match(ticket, /Run no knip and no full `pnpm check`: knip is a task of its own/);
     assert.doesNotMatch(ticket, /checks\.mjs|gate\.mjs/);
     assert.equal(field("review", "thinking"), "medium");
+    assert.equal(field("builder", "thinking"), "medium");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
     // Only the builder reports to the build session.
     assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
@@ -460,7 +461,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
     assert.match(read("ticket"), /`VERDICT: HALT`: your next call is `contact_supervisor/);
     assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
-    assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
+    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     // 9 todo calls in 131 builder runs: the line was never followed.
     assert.doesNotMatch(read("ticket"), /todo/);
     // The ticket is claimed once, by the coordinator; 29 of 131 builders claimed it.
@@ -484,18 +485,18 @@ describe("the skills name pi's tools, not another harness's", () => {
       assert.doesNotMatch(read(path), /#<n> L<k> (PR|review)|label: "#<n> L<k>/, path);
   });
 
-  test("building and fixing run on Sonnet 5.5 and the code review on Opus 5.5", () => {
+  test("building and fixing run on Neon at medium effort and the code review on Opus 5.5", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     assert.match(
       build,
-      /`claude-bridge\/claude-sonnet-5-5:low`, for every layer, a `high` one included; pass no `model` to a builder/,
+      /`antigravity-acp\/gemini-4-neon:medium`, for every layer, a `high` one included; pass no `model` to a builder/,
     );
     assert.match(
       build,
       /`claude-bridge\/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet/,
     );
-    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: claude-bridge\/claude-sonnet-5-5$/m);
+    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
     // The ticket skill names one model: the review's fallback when Opus is unavailable, Neon at high effort.
     assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)/);
     assert.match(
