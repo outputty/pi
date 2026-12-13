@@ -7,12 +7,16 @@
  *   node layer.mjs restack --base <base> --top <branch> --changed <branch>
  *   node layer.mjs merge <pr> [--stack --into <feature branch>]   merges, then closes each ticket its PRs close
  *
+ * publish and merge refuse a PR body without every part of .github/PULL_REQUEST_TEMPLATE.md.
+ *
  * Why it exists: a 29-layer stack was one hand-typed branch, push, PR and link per layer, and one stack was never linked.
  * Every command reads the state first and does only what is missing, so running it again is safe.
  */
 import { parseArgs } from "node:util";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
 import { ticketClosedBy } from "./lib/closing.mjs";
+import { requireTemplate } from "./lib/pr-body.mjs";
+import { readFileSync } from "node:fs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -25,6 +29,7 @@ function openPrs() {
 }
 
 function publish(flags) {
+  requireTemplate(readFileSync(flags["body-file"], "utf8"), "the PR body in " + flags["body-file"]);
   const branch = git("branch", "--show-current");
   git("push", "-u", "origin", "HEAD");
   const existing = openPrs().find((pr) => pr.headRefName === branch);
@@ -102,6 +107,8 @@ function merge(number, flags) {
   const main = JSON.parse(gh("repo", "view", "--json", "defaultBranchRef")).defaultBranchRef.name;
   // Only the user, or the orchestrator on the user's word, merges into the default branch.
   if (target === main) throw new Error("refusing to merge into " + main + ": merge into a feature branch");
+  const merging = flags.stack ? chainFrom(prs, top.headRefName, target) : [top];
+  for (const pr of merging) requireTemplate(pr.body, "PR " + pr.number);
   // The builder typechecked and tested its branch, and the review passed it, so the merge only merges.
   // Layers opened with a bare `gh pr create` were never linked, and #2277's stack merge refused them.
   if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
