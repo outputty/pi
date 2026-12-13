@@ -23,7 +23,9 @@ const gh = (...args) => run("gh", args).trim();
 const git = (...args) => run("git", args).trim();
 
 function openPrs() {
-  return JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,baseRefName"));
+  return JSON.parse(
+    gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,baseRefName,body"),
+  );
 }
 
 function publish(flags) {
@@ -135,7 +137,10 @@ function gateAndMerge({ number, flags, prs, top, target, ticket, headRefOid, roo
   if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
   if (flags.stack) gh("stack", "merge", String(number), "--yes");
   else gh("pr", "merge", String(number), "--merge");
-  return { merged: Number(number), into: target, gate: gate.status, closed: closeTicket(ticket, number, target) };
+  // Each ticket of a batch has its own PR in the stack, and GitHub closes none of them on a feature branch.
+  const tickets = flags.stack ? chainFrom(prs, top.headRefName, target).map((pr) => ticketClosedBy(pr.body)) : [ticket];
+  const closed = tickets.map((each) => closeTicket(each, number, target)).filter(Boolean);
+  return { merged: Number(number), into: target, gate: gate.status, closed };
 }
 
 const { positionals, values } = parseArgs({

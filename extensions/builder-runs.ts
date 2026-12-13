@@ -4,8 +4,8 @@
  *
  * The build skill starts each ticket or layer with its own `subagent` call, so each run keeps its id, its `#<n>` label
  * and its status row, and can be steered, resumed or stopped alone. A coordinator still started six builders as one
- * parallel workflow, whose rows read `task-1`…`task-6` and share one id. It also refuses a fourth builder while three
- * run in the same repo.
+ * parallel workflow, whose rows read `task-1`…`task-6` and share one id. It also refuses a builder past the cap the build
+ * recorded in the git common directory, one by default.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
@@ -13,8 +13,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-/** Builders a repo runs at once: six on one machine slowed every test run and merge gate 2-7 times. */
-export const MAX_BUILDERS = 3;
+/** Builders a repo runs at once unless its build records another number: six at once slowed every gate 2-7 times. */
+export const DEFAULT_BUILDERS = 1;
+/** The file in the git common directory where a build records how many builders it runs at once. */
+export const BUILDERS_FILE = "outputty-builders";
 
 interface Step {
   agent?: unknown;
@@ -45,13 +47,25 @@ function defaultRunsDir(): string {
   return join(tmpdir(), "pi-subagents-uid-" + process.getuid?.(), "async-subagent-runs");
 }
 
-/** Returns the folder that holds a checkout and all its worktrees: the parent of its git common directory. */
-function repoRootOf(cwd: string): string {
+/** Returns the git common directory of the checkout `cwd` is in. */
+function commonDirOf(cwd: string): string {
   const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     cwd,
     encoding: "utf8",
   });
-  return dirname(common.stdout.trim());
+  return common.stdout.trim();
+}
+
+/**
+ * Returns how many builders the repo's build runs at once: the number it recorded in `BUILDERS_FILE`, else 1.
+ *
+ * Examples:
+ *   builderCap("/code/laygo/.git") -> 1, or 2 after the build wrote 2 to /code/laygo/.git/outputty-builders
+ */
+export function builderCap(commonDir: string): number {
+  const file = join(commonDir, BUILDERS_FILE);
+  const recorded = existsSync(file) ? Number(readFileSync(file, "utf8").trim()) : NaN;
+  return Number.isInteger(recorded) && recorded > 0 ? recorded : DEFAULT_BUILDERS;
 }
 
 /** Returns the status a run folder holds, or undefined while it is missing or half written. */
@@ -67,7 +81,7 @@ function statusOf(runDir: string): { state?: string; cwd?: string; steps?: { age
  * Returns how many builder runs are running in a worktree of the repo at `repoRoot`.
  *
  * Examples:
- *   runningBuilders("/tmp/pi-subagents-uid-501/async-subagent-runs", "/code/laygo") -> 3
+ *   runningBuilders("/tmp/pi-subagents-uid-501/async-subagent-runs", "/code/laygo") -> 1
  */
 export function runningBuilders(runsDir: string, repoRoot: string): number {
   if (!existsSync(runsDir)) return 0;
@@ -82,12 +96,15 @@ export function runningBuilders(runsDir: string, repoRoot: string): number {
 }
 
 /** The reason a builder past the cap is refused. */
-export const BUILDERS_AT_CAP =
-  "Refused: " +
-  MAX_BUILDERS +
-  " builders already run in this repo, and more at once slow every test run and merge gate. Start this one when a builder returns its verdict.";
+export function buildersAtCap(cap: number): string {
+  return (
+    "Refused: " +
+    cap +
+    " builder(s) already run in this repo, the build's cap. Start the next batch when a builder returns its verdict."
+  );
+}
 
-/** Refuses a `subagent` call that starts builders as a workflow, or a builder past the cap. */
+/** Refuses a `subagent` call that starts builders as a workflow, or a builder past the repo's cap. */
 export default function orchestrateBuilderRuns(pi: ExtensionAPI, runsDir = defaultRunsDir()): void {
   pi.on("tool_call", async (event, ctx) => {
     // Only a subagent call starts builders.
@@ -96,7 +113,9 @@ export default function orchestrateBuilderRuns(pi: ExtensionAPI, runsDir = defau
     if (startsBuildersAsWorkflow(input)) return { block: true, reason: BUILDERS_ONE_CALL_EACH };
     // A call that is not a new builder, such as a steer, a status or a review, starts no builder.
     if (input.agent !== "builder" || input.action !== undefined) return;
-    if (runningBuilders(runsDir, repoRootOf(ctx.cwd)) < MAX_BUILDERS) return;
-    return { block: true, reason: BUILDERS_AT_CAP };
+    const commonDir = commonDirOf(ctx.cwd);
+    const cap = builderCap(commonDir);
+    if (runningBuilders(runsDir, dirname(commonDir)) < cap) return;
+    return { block: true, reason: buildersAtCap(cap) };
   });
 }

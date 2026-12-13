@@ -201,6 +201,11 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, true);
     assert.equal(gateAt({ root: dir, sha: head, base, command }).verdict, "fail");
     assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /gateAt\(\{ root, sha: headRefOid/);
+    // A batch's stack closes every ticket its PRs close, which GitHub leaves open on a feature branch.
+    assert.match(
+      readFileSync(join(BUILD, "layer.mjs"), "utf8"),
+      /chainFrom\(prs, top\.headRefName, target\)\.map\(\(pr\) => ticketClosedBy\(pr\.body\)\)/,
+    );
     // One merge gate at a time across every worktree of the repo.
     assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /withLock\(lock, \(\) => gateAndMerge\(/);
     // #2277's stack merge refused layers a bare `gh pr create` opened: the merge links the chain first.
@@ -467,7 +472,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
 });
 
 describe("the build picks tickets by facts a script reads", () => {
-  test("it takes the first buildable ticket and each later one that shares no path, and says why it skips the rest", async () => {
+  test("tickets that share a path go into one batch of at most 3, others start their own, and it says why it skips the rest", async () => {
     const { orchestratePick } = await load(join(BUILD, "lib/pick.mjs"));
     const ticket = (number, over = {}) => ({
       number,
@@ -476,8 +481,10 @@ describe("the build picks tickets by facts a script reads", () => {
       openBlockers: [],
       gone: [],
       paths: ["src/" + number + ".ts"],
+      stack: false,
       ...over,
     });
+    // Parallel builders on tickets sharing src/kernel files spent their runs resolving each other's conflicts.
     const picked = orchestratePick([
       ticket(1),
       ticket(2, { paths: ["src/1.ts"] }),
@@ -486,16 +493,22 @@ describe("the build picks tickets by facts a script reads", () => {
       ticket(5, { gone: ["src/save.ts"] }),
       ticket(6, { onFeature: true }),
       ticket(7),
+      ticket(8, { paths: ["src/8.ts", "src/1.ts"] }),
+      ticket(9, { paths: ["src/1.ts"] }),
+      ticket(10, { stack: true }),
+      ticket(11, { paths: ["src/10.ts"] }),
     ]);
-    assert.deepEqual(picked.take, [1, 7]);
+    assert.deepEqual(picked.batches, [[1, 2, 8], [7], [10]]);
+    assert.deepEqual(picked.take, [1, 2, 8, 7, 10]);
     assert.deepEqual(
       picked.skip.map((entry) => [entry.ticket, entry.reason]),
       [
-        [2, "overlap"],
         [3, "done"],
         [4, "blocked"],
         [5, "outdated"],
         [6, "done"],
+        [9, "overlap"],
+        [11, "overlap"],
       ],
     );
   });
