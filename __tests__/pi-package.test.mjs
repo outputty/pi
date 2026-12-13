@@ -156,7 +156,7 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
 
   test("the builder starts only review agents and never asks the user; the review agent starts none", () => {
     assert.equal(field("builder", "allowNestedSubagents"), "true");
-    assert.equal(field("builder", "allowedAgents"), "review");
+    assert.equal(field("builder", "allowedAgents"), "review, oracle");
     // A builder reports through its verdict line alone: 65 milestone lines in 131 runs showed nothing the todo list lacked.
     // A builder gets advice only through a ruling on a review it cannot address: neon builders asked Fable on every plan.
     // A builder that started its gate with bg_run ended its turn to wait, which ends a subagent run: 20 runs ended with no PR.
@@ -211,14 +211,16 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
       /re-align the ticket without the user: run steps 2, 6, 7 and 8 only, `ask` nothing, and start no subagent/,
     );
     assert.match(plan, /update the ticket in place with `gh issue edit` in place of filing a new one/);
-    // A principles HALT is ruled and fixed in the build; only ASK USER or REACHES goes back to planning.
+    // A principles HALT is ruled by an oracle the builder starts and fixed in the build; REACHES goes back to planning,
+    // and only ASK USER reaches the coordinator, which surfaces only questions the user must answer.
     const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
+    assert.match(blocked, /get a ruling before you change code and keep building: start `subagent\(\{ agent: "oracle"/);
+    assert.match(blocked, /answer REACHES <tickets> when the fix changes merged code or another open ticket/);
     assert.match(
       blocked,
-      /get a ruling before you change code and keep building: ask the coordinator with `contact_supervisor/,
+      /On `ASK USER`, a ruling only the user can make, ask the coordinator with `contact_supervisor/,
     );
-    assert.match(blocked, /only on `ASK USER` or `REACHES <tickets>`/);
-    assert.match(build, /answer REACHES <tickets> when the fix changes merged code or another open ticket/);
+    assert.match(build, /asks you only an oracle's `ASK USER`/);
   });
 });
 
@@ -462,7 +464,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(read("ticket"), /Run no typecheck, format, lint, whole suite or gate while editing/);
     assert.doesNotMatch(readFileSync(join(SKILLS, "ticket/references/build-layer.md"), "utf8"), /typecheck/);
     // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
-    assert.match(read("ticket"), /`VERDICT: HALT`: your next call is `contact_supervisor/);
+    assert.match(read("ticket"), /`VERDICT: HALT`: change no code before a ruling\. Your next call starts an oracle/);
     assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
     // 9 todo calls in 131 builder runs: the line was never followed.
@@ -501,7 +503,12 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
     // The ticket skill names one model: the review's fallback when Opus is unavailable, Neon at high effort.
+    // Beyond the review's fallback, the builder's blocked.md names the oracle's models, the build skill's blocker review.
     assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)/);
+    assert.match(
+      readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8"),
+      /model: "claude-bridge\/claude-opus-5-5:high"/,
+    );
     assert.match(
       ticket,
       /runs again once with `model: "antigravity-acp\/gemini-4-neon:high"`: when Opus is unavailable/,

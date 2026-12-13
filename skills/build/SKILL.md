@@ -30,7 +30,7 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 
 - **Builder**: the `builder` agent's own `antigravity-acp/gemini-4-neon:medium`, for every layer, a `high` one included; pass no `model` to a builder.
 - **Review**: the `review` agent's own `claude-bridge/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet.
-- **Blocker review**: `claude-bridge/claude-opus-5-5:high`; on a ticket labelled `fable`, `claude-bridge/claude-fable-5-2:high`. Only the user adds that label, by hand, to a ticket of very high complexity.
+- **Blocker review**, the oracle a builder starts for a ruling and yours for a step that cannot go on: `claude-bridge/claude-opus-5-5:high`; on a ticket labelled `fable`, `claude-bridge/claude-fable-5-2:high`. Only the user adds that label, by hand, to a ticket of very high complexity.
 
 ## Steps
 
@@ -49,7 +49,7 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
    - On `MERGED` the builder merged its PR and closed its ticket: go to step 5.
    - Act on that line alone: never read a builder's output with `subagent_result`; when you need more, such as to answer the user, read the report on its PR with `gh pr view <pr> --comments`.
    - A batch builder that halts returns `HALT <n> - <why>; not built: #<…>`: set the tickets not built back to `pending` for the next pick.
-   - On `HALT <n>` the builder has sent the ticket back, after an `ASK USER` or `REACHES` ruling or a broken premise: re-plan it as in **Re-planning**.
+   - On `HALT <n>` the builder has sent the ticket back, after a `REACHES` ruling or a broken premise: re-plan it as in **Re-planning**.
    - A child that ends `failed` or timed out is restarted: a new `subagent` call with its agent, model, label and worktree, and its task plus `, continue: your worktree and branch hold earlier partial work; read git status, the diff and any open PR, then finish`. Never `resume` a builder: a resumed run loses its label and keeps the model it first ran on.
    - A lower layer's `PASS` leaves its PR open: the top layer's builder merges the whole stack.
 5. **Hand each ticket the `MERGED` line names on as READY.** Send `herdr agent prompt <orchestrator> "READY #<n> PR <pr> into <branch>: <what shipped>"`, taking `<what shipped>` from the `MERGED` line. Run `ledger.mjs add <n> "<what shipped>" --feature <branch>`, then `reconcile.mjs --feature <branch> --tickets <n>,<m>,… --fix` and do what it prints. Mark the ticket's todo `completed`. On `STOP <branch>`, steer each running builder to leave its PR open and return `PASS`; such a PR waits for the user.
@@ -63,9 +63,8 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 
 ## Blocked
 
-- When a child asks with `contact_supervisor` (`need_decision`), or a step cannot go on, set the ticket todo's `activeForm` to `blocked: <what>`.
-- Review it on the blocker-review model: `subagent({ agent: "oracle", model, task: "<the question, the ticket, the options, principles.md>. Rule on it with its source, or answer ASK USER when it changes what the user sees or ships.", options: { context: "fresh" } })`. A `PRINCIPLES` question is a review's principles finding: the task adds "Rule from principles.md; answer REACHES <tickets> when the fix changes merged code or another open ticket", and the builder applies the ruling on its branch, so the ticket stays in the build. On a ruling, answer the child with `subagent_supervisor({ action: "reply", replyTo, message: "ANSWER: <ruling>" })`. A child whose question went unanswered returns `BLOCKED: <question>`; restart it as in step 4 with `continue: ANSWER: <ruling>`.
-- On `ASK USER`, ask the user with `ask` (`section: "#<n> <ticket title>"`, the question, the options with your recommendation first, and the blocker review's ruling in `description`), keep the ticket `in_progress`, and go on with every ticket it does not block; when nothing is left to start, wait as **Outcomes** says. The answer wakes you; apply it the same way as a ruling.
+- A builder rules on its own questions with an oracle it starts, and asks you only an oracle's `ASK USER`, with `contact_supervisor` (`need_decision`). Ask the user with `ask` (`section: "#<n> <ticket title>"`, the question, the options with the builder's recommendation first, and the oracle's answer in `description`), go on with every ticket it does not block, and answer the builder with `subagent_supervisor({ action: "reply", replyTo, message: "ANSWER: <the user's answer>" })`. A builder whose question went unanswered returns `BLOCKED: <question>`; restart it as in step 4 with `continue: ANSWER: <answer>`.
+- When a step of your own cannot go on, rule on it on the blocker-review model: `subagent({ agent: "oracle", model, task: "<the question, the ticket, the options, principles.md>. Rule on it with its source, or answer ASK USER when it changes what the user sees or ships.", options: { context: "fresh" } })`. On `ASK USER`, ask the user with `ask` as above.
 
 ## Guardrails
 
