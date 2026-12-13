@@ -1,5 +1,7 @@
 # Glossary
 
+The Diátaxis terms, each with the chapters that define it.
+
 **Acquisition** - the "at study" pole of the acquisition/application dimension: the user acquiring the skill and knowledge of their craft. Served by tutorials and explanation. (Ch 6, Ch 8)
 
 **Action** - the practical half of the action/cognition dimension: practical knowledge, knowing how, what we do. Tutorials and how-to guides inform action. (Ch 6, Ch 8)

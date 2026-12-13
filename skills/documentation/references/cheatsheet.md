@@ -1,5 +1,7 @@
 # Cheatsheet
 
+The Diátaxis compass, the four kinds, and the rules that tell them apart, on one page.
+
 ## Classify first - the compass
 
 | Informs…            | Serves…             | Kind             |

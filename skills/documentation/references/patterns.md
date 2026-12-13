@@ -1,5 +1,7 @@
 # Patterns
 
+The Diátaxis techniques, each with when to use it, how, and its trade-offs.
+
 ## The compass
 
 **When to use**: any doubt about what kind a piece of content is or should be - or when writing feels difficult and you suspect you're in the wrong kind. **How**: ask two questions. Does the content inform action or cognition? Does it serve acquisition (study) or application (work)? Action+acquisition = tutorial; action+application = how-to guide; cognition+application = reference; cognition+acquisition = explanation. Apply at sentence level or whole-document level. **Trade-offs**: banal by design; its power is forcing reconsideration when intuition has already given a confident wrong answer.
