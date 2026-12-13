@@ -159,6 +159,8 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     // A builder reports through its verdict line alone: 65 milestone lines in 131 runs showed nothing the todo list lacked.
     // A builder gets advice only through a ruling on a review it cannot address: neon builders asked Fable on every plan.
     assert.equal(field("builder", "excludeTools"), "ask, intercom, ask_advisor");
+    // pi-subagents stops a run at 30 minutes unless its agent says otherwise; four neon builders died there mid-review.
+    assert.equal(field("builder", "timeoutMs"), "5400000");
     assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
     assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
     assert.equal(field("review", "thinking"), "medium");
