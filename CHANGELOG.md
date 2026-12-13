@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.39.0
+
+### Minor Changes
+
+- Switch build coordinator and plan/prototype sessions to Hydrogen, layer reviews to Neon, and blocker oracle rulings to Fable with Neon fallback.
+
 ## 0.38.0
 
 - Slim `system/rules.md`, drop the `Other:` contradiction with `@outputty/piqa`, and stop duplicating tool guidelines already registered by `file-changes.ts` and `lsp.ts`.

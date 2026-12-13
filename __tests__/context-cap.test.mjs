@@ -1,28 +1,35 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const BRIDGE = join(homedir(), ".pi/agent/npm/node_modules/pi-claude-bridge/src/index.ts");
+const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
 
-// A sandbox agent folder holding only the bridge's auth entry, so the real model answers and no user package loads.
+// A sandbox agent folder holding only the Antigravity provider's auth entry, so the real model answers and no user package loads.
 function sandboxAgentDir() {
   const agentDir = mkdtempSync(join(tmpdir(), "outputty-cap-"));
   const auth = JSON.parse(readFileSync(join(homedir(), ".pi/agent/auth.json"), "utf8"));
-  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ "claude-bridge": auth["claude-bridge"] }));
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ "antigravity-acp": auth["antigravity-acp"] }));
+  const providerSource = join(homedir(), ".pi/agent/antigravity-acp-provider");
+  const providerTarget = join(agentDir, "antigravity-acp-provider");
+  mkdirSync(providerTarget, { recursive: true, mode: 0o700 });
+  const geminiSource = join(providerSource, "gemini");
+  if (existsSync(geminiSource)) symlinkSync(geminiSource, join(providerTarget, "gemini"));
+  const configSource = join(providerSource, "config.json");
+  if (existsSync(configSource)) copyFileSync(configSource, join(providerTarget, "config.json"));
   writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 0 } }));
   return agentDir;
 }
 
-// Sends one prompt to the real pi on Haiku and returns its JSON events once a compaction ends, or 5 seconds after
+// Sends one prompt to the real pi on Neon and returns its JSON events once a compaction ends, or 5 seconds after
 // a settle that started none.
 function promptPi(env, message) {
-  const extensions = ["-e", BRIDGE, "-e", join(ROOT, "extensions/context-cap.ts")];
+  const extensions = ["-e", ANTIGRAVITY, "-e", join(ROOT, "extensions/context-cap.ts")];
   const args = ["--mode", "rpc", "--no-session", "--no-extensions", ...extensions];
-  const child = spawn("pi", [...args, "--model", "claude-bridge/claude-haiku-5-5"], {
+  const child = spawn("pi", [...args, "--model", "antigravity-acp/gemini-4-neon"], {
     env: { ...process.env, ...env },
   });
   const events = [];

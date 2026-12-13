@@ -6,4 +6,5 @@ pnpm-lock.yaml
 **/*.svg
 **/*.jsonl
 tmp/
+.pi/tasks/
 .claude/worktrees/
