@@ -31,6 +31,17 @@ function holderOf(dir) {
   }
 }
 
+/**
+ * Returns the pid of the running process that holds the lock at `dir`, or 0 when no running process holds it.
+ *
+ * Examples:
+ *   runningHolder("/code/laygo/.git/outputty-merge.lock") -> 79829 while a merge gate runs, else 0
+ */
+export function runningHolder(dir) {
+  const holder = holderOf(dir);
+  return holder && isRunning(holder) ? holder : 0;
+}
+
 /** Takes the lock directory, waiting while a running process holds it. */
 function take(dir, onWait) {
   for (let waited = false; ; waited = true) {

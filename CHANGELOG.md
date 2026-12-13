@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.28.0
+
+### Minor Changes
+
+- At most 3 builders run in a repo at once: a subagent call that starts a fourth is refused, and the build starts the next ticket when a builder returns.
+- While a merge gate runs, a subagent's tests, typecheck and build wait for it (`extensions/gate-priority.ts`), keeping their session, label and context.
+
 ## 0.27.1
 
 ### Patch Changes
