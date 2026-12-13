@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.23.5
+
+### Patch Changes
+
+- The `builder` agent has no `bg_run`, `bg_run_pi_attested`, `bg_status`, `bg_logs` or `bg_kill`, so it runs its gate in the foreground. A builder that started the gate in the background ended its turn to wait, which ended its run with no PR, review or verdict.
+
 ## 0.23.4
 
 ### Patch Changes
