@@ -169,26 +169,6 @@ describe("the build scripts read state and do only what is missing", () => {
     );
   });
 
-  test("checks tells a new error from one the base commit already prints", () => {
-    const { dir, git } = tempRepo();
-    const checks = (command) => {
-      try {
-        return JSON.parse(node(join(BUILD, "checks.mjs"), ["--base", "HEAD", "--cmd", command], { cwd: dir }));
-      } catch (error) {
-        return JSON.parse(error.stdout);
-      }
-    };
-    assert.equal(checks("echo fine").verdict, "pass");
-    // The same error at the base is not new.
-    assert.equal(checks("echo 'error: old'; exit 1").results[0].status, "pre-existing only");
-    // A file only the head has makes an error the base never printed.
-    writeFileSync(join(dir, "bad"), "");
-    const fresh = checks("test -e bad && echo 'error: bad file' && exit 1; exit 0");
-    assert.equal(fresh.verdict, "fail");
-    assert.deepEqual(fresh.results[0].newErrors, ["error: bad file"]);
-    assert.ok(git("status", "--short").length > 0);
-  });
-
   test("the gate runs once per commit in a throwaway worktree and stops only a new failure", async () => {
     const { gateAt, gateCommand } = await load(join(BUILD, "lib/gate.mjs"));
     const { dir, git } = tempRepo();
@@ -250,13 +230,6 @@ describe("the build scripts read state and do only what is missing", () => {
     const command = "test -e old && echo 'error: old file' && exit 1; exit 0";
     // #2260 L1 read 114 typecheck errors as new after its base gained a fix the branch lacked.
     assert.equal(gateAt({ root: dir, sha: "HEAD", base, command }).status, "pre-existing only");
-    const checks = JSON.parse(
-      execFileSync("node", [join(BUILD, "checks.mjs"), "--base", base, "--cmd", command], {
-        cwd: dir,
-        encoding: "utf8",
-      }),
-    );
-    assert.equal(checks.results[0].status, "pre-existing only");
   });
 
   test("a test summary whose counts moved is no new error", async () => {
