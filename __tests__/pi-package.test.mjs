@@ -183,6 +183,9 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.match(build, /subagent\(\{ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>"/);
     assert.match(build, /session\.mjs plan --ticket <n> --fork <the run's Session file>/);
     assert.match(build, /Open no plan session yourself/);
+    // A resumed run lost its #<n> label and kept its first model, so the user could not tell builders apart.
+    assert.match(build, /Never `resume` a builder: a resumed run loses its label and keeps the model it first ran on/);
+    assert.doesNotMatch(build, /action: "resume"/);
     assert.doesNotMatch(build, /delete its todo with the reason and start no builder/);
     // Re-planned tickets waited 60-109 min where a ruling fixed in the build took 3-40: auto re-aligns in four steps.
     assert.match(

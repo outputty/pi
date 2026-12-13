@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.23.4
+
+### Patch Changes
+
+- The build coordinator restarts a failed, timed-out, gate-failed or blocked builder with a new `subagent` call that keeps its label, model and worktree, never `resume`: a resumed run lost its `#<n>` label and kept the model it first ran on.
+
 ## 0.23.3
 
 ### Patch Changes
