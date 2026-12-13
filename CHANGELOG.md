@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.27.0
+
+### Minor Changes
+
+- Every builder merges its own PR through `layer.mjs merge` once its review passes, with no `merge` flag; the build coordinator never merges. It sends READY, keeps the ledger and reconcile, and on `STOP` has running builders leave their PRs open.
+
 ## 0.26.0
 
 ### Minor Changes
