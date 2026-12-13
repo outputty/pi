@@ -5,18 +5,14 @@
  * Usage:
  *   node layer.mjs publish --base <base> [--below <branch>] [--stack --layer <k>] --title <title> --body-file <file>
  *   node layer.mjs restack --base <base> --top <branch> --changed <branch>
- *   node layer.mjs merge <pr> [--stack --into <feature branch>] [--gate "<command>"]   gates the PR's head, merges, then closes the ticket its body closes
+ *   node layer.mjs merge <pr> [--stack --into <feature branch>]   merges, then closes each ticket its PRs close
  *
  * Why it exists: a 29-layer stack was one hand-typed branch, push, PR and link per layer, and one stack was never linked.
  * Every command reads the state first and does only what is missing, so running it again is safe.
  */
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
 import { ticketClosedBy } from "./lib/closing.mjs";
-import { gateAt, gateCommand } from "./lib/gate.mjs";
-import { withLock } from "./lib/lock.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -106,41 +102,17 @@ function merge(number, flags) {
   const main = JSON.parse(gh("repo", "view", "--json", "defaultBranchRef")).defaultBranchRef.name;
   // Only the user, or the orchestrator on the user's word, merges into the default branch.
   if (target === main) throw new Error("refusing to merge into " + main + ": merge into a feature branch");
-  const { body, headRefOid } = JSON.parse(gh("pr", "view", String(number), "--json", "body,headRefOid"));
-  const ticket = ticketClosedBy(body);
-  const root = git("rev-parse", "--show-toplevel");
-  // Several builders gating at once on one machine took 4-13 minutes a gate and failed tests under load; alone it takes 2.
-  const lock = join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "outputty-merge.lock");
-  const waitNotice = (holder) => console.error("waiting for the merge gate of process " + holder + " to finish");
-  return withLock(lock, () => gateAndMerge({ number, flags, prs, top, target, ticket, headRefOid, root }), waitNotice);
-}
-
-/** Gates a PR's head and merges it, once no other merge gate runs. */
-function gateAndMerge({ number, flags, prs, top, target, ticket, headRefOid, root }) {
-  git("fetch", "-q", "origin", target, top.headRefName);
-  mkdirSync(join(root, "tmp"), { recursive: true });
-  const gate = gateAt({ root, sha: headRefOid, base: "origin/" + target, command: gateCommand(root, flags.gate) });
-  // A head the gate never passed stays open: review fixes land after the review, and a feature branch may run no CI.
-  if (gate.verdict === "fail") {
-    throw new Error(
-      "gate failed at " +
-        headRefOid +
-        " (log " +
-        gate.log +
-        ", " +
-        gate.newErrorCount +
-        " new): " +
-        gate.newErrors.join(" | "),
-    );
-  }
+  // The builder typechecked and tested its branch, and the review passed it, so the merge only merges.
   // Layers opened with a bare `gh pr create` were never linked, and #2277's stack merge refused them.
   if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
   if (flags.stack) gh("stack", "merge", String(number), "--yes");
   else gh("pr", "merge", String(number), "--merge");
   // Each ticket of a batch has its own PR in the stack, and GitHub closes none of them on a feature branch.
-  const tickets = flags.stack ? chainFrom(prs, top.headRefName, target).map((pr) => ticketClosedBy(pr.body)) : [ticket];
+  const tickets = flags.stack
+    ? chainFrom(prs, top.headRefName, target).map((pr) => ticketClosedBy(pr.body))
+    : [ticketClosedBy(top.body)];
   const closed = tickets.map((each) => closeTicket(each, number, target)).filter(Boolean);
-  return { merged: Number(number), into: target, gate: gate.status, closed };
+  return { merged: Number(number), into: target, closed };
 }
 
 const { positionals, values } = parseArgs({
@@ -154,7 +126,6 @@ const { positionals, values } = parseArgs({
     "body-file": { type: "string" },
     stack: { type: "boolean" },
     layer: { type: "string" },
-    gate: { type: "string" },
     into: { type: "string" },
   },
 });

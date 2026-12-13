@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -169,122 +169,18 @@ describe("the build scripts read state and do only what is missing", () => {
     );
   });
 
-  test("the gate runs once per commit in a throwaway worktree and stops only a new failure", async () => {
-    const { gateAt, gateCommand } = await load(join(BUILD, "lib/gate.mjs"));
-    const { dir, git } = tempRepo();
-    assert.throws(() => gateCommand(dir), /name the repo's gate with --gate/);
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { check: "true" } }));
-    assert.equal(gateCommand(dir), "pnpm check");
-    const base = git("rev-parse", "HEAD").trim();
-    writeFileSync(join(dir, "bad"), "");
-    git("add", "-A");
-    git("commit", "-q", "-m", "head");
-    const head = git("rev-parse", "HEAD").trim();
-    const command = "test -e bad && echo 'error: bad file' && exit 1; exit 0";
-    // PR #2258 merged with its head failing: a failure the base does not print stops the merge.
-    const failed = gateAt({ root: dir, sha: head, base, command });
-    assert.equal(failed.verdict, "fail");
-    assert.deepEqual(failed.newErrors, ["error: bad file"]);
-    assert.match(readFileSync(failed.log, "utf8"), /error: bad file/);
-    // A head that exits non-zero with no error line, where the base exits 0, is new: a crash must not read as a pass.
-    const silent = gateAt({ root: dir, sha: head, base, command: "test -e bad && exit 3; exit 0" });
-    assert.equal(silent.verdict, "fail");
-    assert.equal(silent.newErrorCount, 1);
-    assert.match(silent.newErrors[0], /exit 3 where the base exits 0/);
-    // A failure the base prints too is reported, not a reason to hold.
-    assert.equal(
-      gateAt({ root: dir, sha: head, base, command: "echo 'error: old'; exit 1" }).status,
-      "pre-existing only",
-    );
-    // A pass is recorded, so the merge does not run the gate again on the same commit.
-    assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, false);
-    assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, true);
-    assert.equal(gateAt({ root: dir, sha: head, base, command }).verdict, "fail");
-    assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /gateAt\(\{ root, sha: headRefOid/);
-    // A batch's stack closes every ticket its PRs close, which GitHub leaves open on a feature branch.
-    assert.match(
-      readFileSync(join(BUILD, "layer.mjs"), "utf8"),
-      /chainFrom\(prs, top\.headRefName, target\)\.map\(\(pr\) => ticketClosedBy\(pr\.body\)\)/,
-    );
-    // One merge gate at a time across every worktree of the repo.
-    assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /withLock\(lock, \(\) => gateAndMerge\(/);
+  test("a merge only merges: it links a stack first, merges it once and closes every ticket its PRs close", () => {
+    const layer = readFileSync(join(BUILD, "layer.mjs"), "utf8");
+    // The builder typechecked and tested its branch and the review passed it; a gate at merge took 2-13 minutes a PR.
+    assert.doesNotMatch(layer, /gate/i);
     // #2277's stack merge refused layers a bare `gh pr create` opened: the merge links the chain first.
-    assert.match(
-      readFileSync(join(BUILD, "layer.mjs"), "utf8"),
-      /if \(flags\.stack\) linkStack\(chainFrom\(prs, top\.headRefName, target\), target\);/,
-    );
+    assert.match(layer, /if \(flags\.stack\) linkStack\(chainFrom\(prs, top\.headRefName, target\), target\);/);
+    // A batch's stack closes every ticket its PRs close, which GitHub leaves open on a feature branch.
+    assert.match(layer, /chainFrom\(prs, top\.headRefName, target\)\.map\(\(pr\) => ticketClosedBy\(pr\.body\)\)/);
     assert.doesNotMatch(
       readFileSync(join(BUILD, "../../ticket/references/branches-and-prs.md"), "utf8"),
       /gh pr create/,
     );
-  });
-
-  test("merge gates run one at a time across worktrees, and a lock its dead holder left is taken", async () => {
-    const { withLock } = await load(join(BUILD, "lib/lock.mjs"));
-    const dir = join(mkdtempSync(join(tmpdir(), "merge-lock-")), "outputty-merge.lock");
-    // Six builders gating at once took 4-13 minutes a gate and failed 3-24 test files under load.
-    const holder = spawn(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import { withLock } from ${JSON.stringify(join(BUILD, "lib/lock.mjs"))}; withLock(${JSON.stringify(dir)}, () => { const end = Date.now() + 1500; while (Date.now() < end); })`,
-      ],
-      { stdio: "ignore" },
-    );
-    while (!existsSync(join(dir, "pid"))) await new Promise((resolve) => setTimeout(resolve, 20));
-    const waitedFor = [];
-    const started = Date.now();
-    const order = withLock(
-      dir,
-      () => "second",
-      (pid) => waitedFor.push(pid),
-    );
-    assert.equal(order, "second");
-    assert.deepEqual(waitedFor, [holder.pid]);
-    assert.ok(Date.now() - started >= 1000, "it waited for the running holder");
-    // A holder that died leaves its lock; the next merge takes it at once.
-    mkdirSync(dir);
-    writeFileSync(join(dir, "pid"), "999999");
-    const quick = Date.now();
-    assert.equal(
-      withLock(dir, () => "taken"),
-      "taken",
-    );
-    assert.ok(Date.now() - quick < 1000);
-    assert.equal(existsSync(dir), false);
-  });
-
-  test("an error is told from the fork point, so a fix the base gained later makes no error new", async () => {
-    const { gateAt } = await load(join(BUILD, "lib/gate.mjs"));
-    const { dir, git } = tempRepo();
-    writeFileSync(join(dir, "old"), "");
-    git("add", "-A");
-    git("commit", "-q", "-m", "fork");
-    const fork = git("rev-parse", "HEAD").trim();
-    // The base moves on with a fix; the branch, forked before it, still prints the old error.
-    git("rm", "-q", "old");
-    git("commit", "-q", "-m", "fix on the base");
-    const base = git("rev-parse", "HEAD").trim();
-    git("switch", "-q", "-c", "branch", fork);
-    writeFileSync(join(dir, "work"), "");
-    git("add", "-A");
-    git("commit", "-q", "-m", "branch work");
-    const command = "test -e old && echo 'error: old file' && exit 1; exit 0";
-    // #2260 L1 read 114 typecheck errors as new after its base gained a fix the branch lacked.
-    assert.equal(gateAt({ root: dir, sha: "HEAD", base, command }).status, "pre-existing only");
-  });
-
-  test("a test summary whose counts moved is no new error", async () => {
-    const { newErrors } = await load(join(BUILD, "lib/errors.mjs"));
-    assert.deepEqual(
-      newErrors(
-        " Tests  1 failed | 13 passed (14)\nFAIL a.test.ts > b",
-        " Tests  1 failed | 12 passed (13)\nFAIL a.test.ts > b",
-      ),
-      [],
-    );
-    assert.deepEqual(newErrors("FAIL c.test.ts > d", ""), ["FAIL c.test.ts > d"]);
   });
 
   test("a merged PR finishes the ticket its body closes, which GitHub leaves open on a feature branch", async () => {

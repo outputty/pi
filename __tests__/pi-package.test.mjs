@@ -27,7 +27,6 @@ describe("outputty loads as a pi package", () => {
       "./extensions/links.ts",
       "./extensions/subagents.ts",
       "./extensions/builder-runs.ts",
-      "./extensions/gate-priority.ts",
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",
@@ -176,7 +175,7 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     // and the merge gate now run them once each.
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     assert.match(ticket, /the repo's pre-push hook checks format and lint on the files the push sends/);
-    assert.match(ticket, /Run no full gate .*: the merge runs it once/);
+    assert.match(ticket, /Run no knip and no full `pnpm check`: knip is a task of its own/);
     assert.doesNotMatch(ticket, /checks\.mjs|gate\.mjs/);
     assert.equal(field("review", "thinking"), "medium");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
@@ -362,8 +361,12 @@ describe("the skills name pi's tools, not another harness's", () => {
     // Builders ran the whole suite about 300 times in one build: each edit runs only the tests it reaches.
     assert.match(ticket, /after each edit, run only the tests it reaches: the test file you changed/);
     assert.match(ticket, /Run no typecheck, format, lint, whole suite or gate while editing/);
-    // PR #2258 merged with its head failing a doc example: the merge gates the head itself.
-    assert.match(ticket, /It runs the repo's whole gate at your head, merges, and closes your ticket/);
+    // Code is typechecked, tested and reviewed before its merge, so the merge only merges.
+    assert.match(ticket, /It merges and closes your ticket; it runs no checks/);
+    assert.match(
+      ticket,
+      /the repo's typecheck once \(`pnpm typecheck`\) and the tests related to every file your branch changes/,
+    );
     assert.match(ticket, /Hold for a failing test only when it is new at your head/);
     // The review proves the fact the change is safe because of, where a reference search stops.
     assert.match(review, /Name the one fact the change is safe because of and prove it with a run/);
@@ -456,11 +459,11 @@ describe("the skills name pi's tools, not another harness's", () => {
       readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8"),
       /layer\.mjs merge <top PR> --stack --into <feature>/,
     );
-    // Format and lint run in the push hook and the whole gate at the merge; the review runs neither.
+    // The builder typechecks and tests before the review, the push hook formats and lints; the review runs none of them.
     assert.match(read("ticket"), /Run no typecheck, format, lint, whole suite or gate while editing/);
     assert.match(
       read("review"),
-      /The push hook checked format and lint and the merge runs the whole gate: run neither/,
+      /The builder ran the typecheck and the tests related to its changes, and the push hook format and lint: run none of them/,
     );
     assert.doesNotMatch(readFileSync(join(SKILLS, "ticket/references/build-layer.md"), "utf8"), /typecheck/);
     // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
@@ -527,9 +530,9 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     const coordinator = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     // The coordinator never merges: each builder merges its own PR.
-    assert.match(coordinator, /you never merge a PR: each builder merges its own through the gate/);
+    assert.match(coordinator, /you never merge a PR: each builder merges its own, into the feature branch only/);
     assert.doesNotMatch(coordinator, /layer\.mjs merge/);
-    assert.match(coordinator, /On `MERGED` the builder merged its PR through the gate and closed its ticket/);
+    assert.match(coordinator, /On `MERGED` the builder merged its PR and closed its ticket/);
     assert.match(build, /never read a builder's output with `subagent_result`;/);
     // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
     assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
