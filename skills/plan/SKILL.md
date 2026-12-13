@@ -61,7 +61,7 @@ Every claim a reply rests on is a fact in the fact table: the scratch file's blo
 ## Do
 
 - Never end a turn with only a status while a step can run: call the next tool in the same turn. End the turn only while an answer or a running subagent is awaited; its arrival wakes you.
-- Plan every new ticket this session raises here, whether the user asks for one, a spike settles one, or the work splits: write it in the template's whole shape, verified on Base, and file it with `tickets.mjs file`, so it is `ready` without another plan session. Only what this session cannot settle goes under its **Assumptions**, which files it `needs-planning`.
+- Plan every new ticket this session raises here, whether the user asks for one, a spike settles one, or the work splits: write it in the template's whole shape, verified on Base, and file it with `tickets.mjs file --feature feature/<slug>`, the feature it targets, so it is `ready` without another plan session. Only what this session cannot settle goes under its **Assumptions**, which files it `needs-planning`.
 
 - When the change touches one or two files, the approach is obvious and nothing is left to decide, skip steps 3 to 5: write the ticket, prove it on Base and file it.
 - Edit repo files only for an agreed `principles.md` PR and on spike branches; never build code during planning.

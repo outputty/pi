@@ -17,7 +17,7 @@ The outputty package supplies the skills, and its `system/rules.md` is every pi 
 - [ ] 5. Ensure `plans/.gitkeep` exists, and `plans/` and `.worktrees/` are ignored.
 - [ ] 6. Read the repo (docs, entry points, tests, lint/typecheck commands, git history, existing `AGENTS.md`/`CLAUDE.md`) and draft the repo's `AGENTS.md` with **Where things live**, **Language**, and **This repo**; write only on the user's yes.
 - [ ] 7. If the repo has no root `principles.md`, draft it from issues, PRs, and docs and write only on the user's yes.
-- [ ] 8. Create tracker labels (`ready`, `priority:high`, `priority:low`, `needs-planning`, `spike`, `stack`, `no-stack`, `high`, `parked`) and record the GitHub Project board IDs under **This repo**, where the repo's tracker skill reads them.
+- [ ] 8. Create tracker labels (`ready`, `priority:high`, `priority:low`, `needs-planning`, `spike`, `stack`, `no-stack`, `high`, `parked`); a `feature:<slug>` label is created when the first ticket of a feature is filed. Set up no project board.
 - [ ] 9. Run every command cited in the drafted `AGENTS.md` before opening the `chore/outputty-init` PR.
 
 ## Do

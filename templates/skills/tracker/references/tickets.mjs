@@ -3,15 +3,17 @@
  * Lists, reads, claims and sends back tickets.
  *
  * Usage:
- *   node tickets.mjs list                       open, unparked tickets in build order
+ *   node tickets.mjs list [--feature <branch>]  open, unparked tickets in build order, only that feature's when named
  *   node tickets.mjs list --parked              the parked tickets alone
  *   node tickets.mjs park <n>                   label it parked, so no list, pick or build shows it
  *   node tickets.mjs unpark <n>                 remove the parked label, keeping the others
  *   node tickets.mjs read <n>                   one ticket: body, labels, comments, open blockers, base, draft commit
  *   node tickets.mjs claim <n>                  assign it to you
- *   node tickets.mjs file --title <t> --body-file <f> [--blocked-by <n,m>] [--stack]
+ *   node tickets.mjs file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack]
  *                                               file a ticket: ready when its body is settled, needs-planning when it
- *                                               lists open questions under Assumptions; a stub is refused
+ *                                               lists open questions under Assumptions; a stub is refused; labelled
+ *                                               feature:<slug> for the feature/<slug> it targets
+ *   node tickets.mjs tag <n> --feature <branch>   label an existing ticket with its feature
  *   node tickets.mjs send-back <n> --why <text> --what <text>
  *                                               label it needs-planning, post the Why and What, print the plan prompt
  *
@@ -21,7 +23,7 @@
 import { parseArgs } from "node:util";
 import { isBuildable, orderTickets, renderList } from "./lib/order.mjs";
 import { readFileSync } from "node:fs";
-import { baseOf, hasDoneWhen, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
+import { baseOf, featureLabel, hasDoneWhen, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -39,7 +41,8 @@ function openBlockers(number) {
     .map(Number);
 }
 
-function list(onlyParked) {
+function list(onlyParked, feature) {
+  const byFeature = feature ? ["--label", featureLabel(feature)] : [];
   const issues = json(
     "issue",
     "list",
@@ -47,6 +50,7 @@ function list(onlyParked) {
     "open",
     "--limit",
     "200",
+    ...byFeature,
     "--json",
     "number,title,labels,assignees,createdAt",
   );
@@ -107,9 +111,23 @@ function sendBack(number, why, what) {
   return { ticket: Number(number), commented: !posted, prompt: planPrompt(number, why, what) };
 }
 
-function fileTicket(title, bodyFile, blockedBy, isStack) {
+/** Creates a feature's label once, so the first ticket of a feature can carry it. */
+function ensureFeatureLabel(feature) {
+  const label = featureLabel(feature);
+  gh("label", "create", label, "--color", "1d76db", "--force");
+  return label;
+}
+
+function tag(number, feature) {
+  const label = ensureFeatureLabel(feature);
+  gh("issue", "edit", number, "--add-label", label);
+  return { ticket: Number(number), label };
+}
+
+function fileTicket(title, bodyFile, feature, blockedBy, isStack) {
   const label = labelFor(readFileSync(bodyFile, "utf8"));
-  const labels = isStack && label === "ready" ? "ready,stack" : label;
+  const status = isStack && label === "ready" ? "ready,stack" : label;
+  const labels = status + "," + ensureFeatureLabel(feature);
   const args = ["issue", "create", "--title", title, "--body-file", bodyFile, "--label", labels];
   if (blockedBy) args.push("--blocked-by", blockedBy);
   const url = gh(...args);
@@ -126,10 +144,11 @@ const { positionals, values } = parseArgs({
     "body-file": { type: "string" },
     "blocked-by": { type: "string" },
     stack: { type: "boolean" },
+    feature: { type: "string" },
   },
 });
 const [command, number] = positionals;
-if (command === "list") print(list(values.parked === true));
+if (command === "list") print(list(values.parked === true, values.feature));
 else if (command === "park" && number) print(park(number));
 else if (command === "unpark" && number) print(unpark(number));
 else if (command === "read" && number) print(read(number));
@@ -137,9 +156,10 @@ else if (command === "claim" && number) {
   gh("issue", "edit", number, "--add-assignee", "@me");
   print({ ticket: Number(number), claimed: true });
 } else if (command === "send-back" && number) print(sendBack(number, values.why ?? "", values.what ?? ""));
-else if (command === "file" && values.title && values["body-file"])
-  print(fileTicket(values.title, values["body-file"], values["blocked-by"], values.stack === true));
+else if (command === "tag" && number && values.feature) print(tag(number, values.feature));
+else if (command === "file" && values.title && values["body-file"] && values.feature)
+  print(fileTicket(values.title, values["body-file"], values.feature, values["blocked-by"], values.stack === true));
 else
   throw new Error(
-    "usage: tickets.mjs list [--parked] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | file --title <t> --body-file <f> [--blocked-by <n,m>] [--stack]",
+    "usage: tickets.mjs list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack]",
   );
