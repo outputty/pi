@@ -143,13 +143,13 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     for (const [name, skill] of [
       ["builder", "ticket"],
       ["planner", "plan"],
-      ["review", "review"],
     ]) {
       assert.equal(field(name, "name"), name);
       assert.equal(field(name, "inheritGlobalContext"), "true", name);
       const skills = field(name, "skills").split(", ");
       assert.ok(skills.includes(skill) && skills.includes("typescript"), name);
-      for (const skill of skills) assert.ok(skillNames.includes(skill), skill);
+      // The review agent's review skill is the repo's own, in .pi/skills/review/, written by create-review-skill.
+      for (const skill of skills.filter((each) => each !== "review")) assert.ok(skillNames.includes(skill), skill);
     }
   });
 
@@ -277,8 +277,6 @@ describe("the skills name pi's tools, not another harness's", () => {
       /\*\*Language server first\*\*: before searching code, find the language server for its language: the `lsp` tool covers TypeScript and JavaScript/,
     );
     const read = (path) => readFileSync(join(SKILLS, path), "utf8");
-    assert.match(read("review/SKILL.md"), /find the callers of each changed signature through the language server/);
-    assert.doesNotMatch(read("review/SKILL.md"), /grep callers/);
     assert.match(
       read("ticket/SKILL.md"),
       /Before you change what a function takes, returns or does, list its callers through the language server/,
@@ -353,9 +351,29 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
   });
 
+  test("each repo writes its own review skill: create-review-skill asks the user first and keeps the build's contract", () => {
+    const create = readFileSync(join(SKILLS, "create-review-skill/SKILL.md"), "utf8");
+    assert.ok(!skillNames.includes("review"));
+    assert.match(create, /## 1\. Ask the user first, before reading the code/);
+    assert.match(create, /Write `\.pi\/skills\/review\/SKILL\.md` with frontmatter `name: review`/);
+    assert.match(create, /The task is `PR <pr>, ticket <n>\[, from <branch>\]\[, earlier <pr>,<pr>\]`/);
+    assert.match(
+      create,
+      /the last line is `VERDICT: HALT` when a finding blocks the merge as the brief defines blocking, else `VERDICT: PASS`/,
+    );
+    assert.match(create, /The review edits nothing, asks the user nothing and starts no subagent/);
+    assert.match(
+      readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
+      /when `\.pi\/skills\/review\/SKILL\.md` is missing, start no builder/,
+    );
+    assert.match(
+      readFileSync(join(ROOT, "agents/review.md"), "utf8"),
+      /Read the repo's `review` skill, `\.pi\/skills\/review\/SKILL\.md`, first/,
+    );
+  });
+
   test("a builder checks its own diff, then one review finds and the builder fixes, with no re-review", () => {
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
-    const review = readFileSync(join(SKILLS, "review/SKILL.md"), "utf8");
     assert.match(ticket, /Self-check before the review/);
     assert.match(ticket, /are your whole bar: add no check, gate or scope above them/);
     // Builders ran the whole suite about 300 times in one build: each edit runs only the tests it reaches.
@@ -368,12 +386,6 @@ describe("the skills name pi's tools, not another harness's", () => {
       /the repo's typecheck once \(`pnpm typecheck`\) and the tests related to every file your branch changes/,
     );
     assert.match(ticket, /Hold for a failing test only when it is new at your head/);
-    // The review proves the fact the change is safe because of, where a reference search stops.
-    assert.match(review, /Name the one fact the change is safe because of and prove it with a run/);
-    assert.match(review, /where a reference search stops: a JSON shape/);
-    // Docs are user-facing output: 52 of 150 laygo tickets checked them and builders read them in 70 of 136 sessions.
-    assert.doesNotMatch(review, /doc example|doc line/);
-    assert.match(review, /Docs are output: read none as the spec and report none as a finding/);
     assert.match(ticket, /Leave the user docs \(`README.md`, `docs\/`\) as they are: no ticket covers them/);
     assert.doesNotMatch(ticket, /docs layer/);
     assert.doesNotMatch(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /documentation/);
@@ -383,41 +395,24 @@ describe("the skills name pi's tools, not another harness's", () => {
       readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),
       /the first check runs the Solution's program as the user would/,
     );
-    // A finding needs a run or a quote; style is left out.
-    assert.match(review, /A finding survives only when a run or a quote proves it/);
-    assert.match(review, /the exact command, the output it printed and the output the ticket requires/);
-    assert.match(review, /Leave out what you did not run or quote: style, naming, verbosity/);
-    // A comment that misstates the code is a claim, not style.
-    assert.match(
-      review,
-      /A comment or docstring that says the code does what a run shows it does not is a Claims finding/,
-    );
     // A review per layer stays: 6 of the 9 HALTs in one build came from reviews of intermediate stack layers.
-    assert.match(ticket, /\*\*Review\*\*, once: /);
+    assert.match(ticket, /\*\*Review\*\*, once, with the repo's own `review` skill in `\.pi\/skills\/review\/`/);
     // A simple layer below the top skips its review: none of the 9 HALTs of one build fell on a simple layer.
     assert.match(ticket, /When your task rates the layer `complexity simple` and it is not the top layer/);
-    // Each review builds on the earlier layers' reviews instead of starting from scratch.
-    assert.match(
-      review,
-      /When the task names `earlier <pr>,<pr>`, read the \*\*Review\*\* section of each one's report first/,
-    );
     assert.match(ticket, /\[, earlier <pr>,<pr>\]/);
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
       /feature <branch>, complexity <rating>\[, layer <k> of <m>: <title>\]/,
     );
-    assert.match(review, /when the task names `from <branch>`, `git diff origin\/<branch>\.\.\.HEAD`/);
     // No step-by-step todo plan and no line per step.
     assert.doesNotMatch(ticket, /Your todo list is your plan|one per remaining step/);
     assert.doesNotMatch(ticket, /intercom|milestone/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
-    assert.match(review, /it edits nothing, the builder fixes, and no second review follows/);
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
     // The review only reads, so it carries no edit tools.
     assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, lsp$/m);
     for (const [name, text] of [
       ["ticket", ticket],
-      ["review", review],
       ["build", readFileSync(join(SKILLS, "build/SKILL.md"), "utf8")],
     ]) {
       assert.doesNotMatch(text, /re-review <|## Re-review|master review|VERDICT: FINDINGS/i, name);
@@ -461,24 +456,17 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     // The builder typechecks and tests before the review, the push hook formats and lints; the review runs none of them.
     assert.match(read("ticket"), /Run no typecheck, format, lint, whole suite or gate while editing/);
-    assert.match(
-      read("review"),
-      /The builder ran the typecheck and the tests related to its changes, and the push hook format and lint: run none of them/,
-    );
     assert.doesNotMatch(readFileSync(join(SKILLS, "ticket/references/build-layer.md"), "utf8"), /typecheck/);
     // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
     assert.match(read("ticket"), /`VERDICT: HALT`: your next call is `contact_supervisor/);
-    assert.match(read("review"), /still run the other axes/);
     assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
     assert.match(read("build"), /claude-bridge\/claude-sonnet-5-5:low/);
-    assert.match(read("review"), /VERDICT: HALT/);
     // 9 todo calls in 131 builder runs: the line was never followed.
     assert.doesNotMatch(read("ticket"), /todo/);
     // The ticket is claimed once, by the coordinator; 29 of 131 builders claimed it.
     assert.match(read("build"), /Claim it with `tickets\.mjs claim <n>`/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
-    assert.doesNotMatch(read("review"), /todo/);
   });
 
   test("a ticket of one layer names no layer: its runs, lines, verdict, worktree and commits say #<n> alone", () => {
