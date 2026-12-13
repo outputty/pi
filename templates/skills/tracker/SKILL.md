@@ -1,15 +1,13 @@
 ---
 name: tracker
-description: Use before filing, reading or closing a ticket, and before any gh issue command; and on "what's next" or "list tickets", when it lists the open tickets with blockers and priority, and hands a pick to its own session. It parks a ticket, lists the parked ones, and holds the exact commands.
+description: 'Files, reads, parks and closes tickets as GitHub issues and holds the exact commands; lists the open tickets with blockers and priority, lists the parked ones, and hands a pick to its own session. Use for /skill:tracker, "what''s next", "list tickets", or before filing, reading or closing a ticket, and before any gh issue command.'
 ---
 
-# tracker
+# Track tickets as GitHub issues
 
-Requires `gh` 2.94 or later. Tickets are GitHub issues; there is no project board.
+Tickets are GitHub issues; there is no project board. Every session files, reads and closes tickets through this skill's commands, so each ticket carries the labels the build reads. Requires `gh` 2.94 or later.
 
-## Tickets
-
-### Do
+## 1. File, read and change tickets with these commands
 
 - Follow `.github/ISSUE_TEMPLATE/task.md` for a ticket body, one paragraph per line.
 - List the open, unparked tickets in build order: `node references/tickets.mjs list` (from this skill's folder), and one feature's alone with `--feature feature/<slug>`. Read one with its comments, open blockers, base and draft commit: `tickets.mjs read <n>`.
@@ -22,24 +20,25 @@ Requires `gh` 2.94 or later. Tickets are GitHub issues; there is no project boar
 - Reverse it with `gh issue edit <n> --remove-label needs-planning --remove-label parked --add-label ready`, which `/plan <n>` does.
 - Park a ticket with `tickets.mjs park <n>`, which keeps its other labels, and release it with `unpark <n>`.
 - Set `stack` on an existing ticket only on the user's say: `gh issue edit <n> --add-label stack`, or `--remove-label stack`.
-
 - Call a ticket buildable only when every blocker is closed, whatever its label.
 
-## Picking the next ticket
+## 2. Pick the next ticket by feature
 
 On "what's next", "show me tickets" or "list tickets":
 
-- Run `tickets.mjs features` and print its features in the shape of [references/list.md](references/list.md): the features with a buildable ticket now, the most buildable first, and the count of features with none.
-- Hand a picked feature to the build loop case per the `herdr` skill with `--feature feature/<slug>`, which builds that feature's buildable tickets.
+1. **Print the features with a buildable ticket now.** Run `tickets.mjs features` and print its features in the shape of [references/list.md](references/list.md): the features with a buildable ticket now, the most buildable first, and the count of features with none.
+2. **Hand a picked feature to the build loop case per the `herdr` skill with `--feature feature/<slug>`.** It builds that feature's buildable tickets.
 
 On "show the tickets of <feature>":
 
-- List that feature's open, unparked tickets with `tickets.mjs list --feature feature/<slug>`, their open blockers and each ticket's PRs (`gh pr list --state all --search "#<n>" --json number,title,state,isDraft,mergeable`), and print them in the shape of [references/list.md](references/list.md).
-- Order buildable tickets first, then `priority:high`, unlabelled and `priority:low`, newest first within a tier.
-- Follow a ticket's line with the before/after its body shows, copied from the body.
-- Hand a pick to its own session per the `herdr` skill: the build case with `--ticket <n> --feature <branch>`, or the plan case with `plan --ticket <n>` for a `needs-planning` pick, which carries the Why and What from the ticket.
-- On "show parked tickets", run `tickets.mjs list --parked`, and hand a pick to the plan case with `plan --ticket <n>`.
-- On the user's "prototype", a buildable pick opens the prototype case with `/prototype <n>` instead.
+1. **List that feature's open, unparked tickets.** List them with `tickets.mjs list --feature feature/<slug>`, their open blockers and each ticket's PRs (`gh pr list --state all --search "#<n>" --json number,title,state,isDraft,mergeable`), and print them in the shape of [references/list.md](references/list.md).
+2. **Order buildable tickets first, then `priority:high`, unlabelled and `priority:low`.** Newest first within a tier.
+3. **Follow a ticket's line with the before/after its body shows, copied from the body.**
+4. **Hand a pick to its own session per the `herdr` skill.** The build case with `--ticket <n> --feature <branch>`, or the plan case with `plan --ticket <n>` for a `needs-planning` pick, which carries the Why and What from the ticket.
+
+On "show parked tickets", run `tickets.mjs list --parked`, and hand a pick to the plan case with `plan --ticket <n>`.
+
+On the user's "prototype", a buildable pick opens the prototype case with `/prototype <n>` instead.
 
 ## Glossary
 
