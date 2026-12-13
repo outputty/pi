@@ -68,7 +68,7 @@ describe("outputty loads as a pi package", () => {
     const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
     assert.match(rules, /^# Outputty rules/);
     assert.doesNotMatch(rules, /TypeScript$/m);
-    assert.match(readFileSync(join(SKILLS, "typescript/SKILL.md"), "utf8"), /\*\*Type traps\*\*/);
+    assert.match(readFileSync(join(SKILLS, "typescript/SKILL.md"), "utf8"), /\*\*Type traps\.\*\*/);
     assert.doesNotMatch(rules, /^---$/m);
     const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
     assert.match(init, /ln -s <root>\/system\/rules\.md ~\/\.pi\/agent\/AGENTS\.md/);
