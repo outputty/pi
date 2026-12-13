@@ -167,6 +167,10 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.equal(field("builder", "timeoutMs"), "5400000");
     assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
     assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
+    // Fable ruled every blocker on a ticket with a high layer; it now runs only where the user labels a ticket fable.
+    const buildSkill = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
+    assert.match(buildSkill, /on a ticket labelled `fable`, `claude-bridge\/claude-fable-5-2:high`/);
+    assert.doesNotMatch(buildSkill, /any `high` layer, `claude-bridge\/claude-fable/);
     // A builder ran format and lint in checks.mjs, again in the push hook and again in its own gate: the push hook
     // and the merge gate now run them once each.
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
