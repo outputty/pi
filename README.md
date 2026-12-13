@@ -56,8 +56,8 @@ The build session's tab ends with a PR into a feature branch, and the orchestrat
 flowchart LR
   you([you]) --> plan[plan session<br/>Opus]
   plan -->|ticket| tracker[(the repo's tracker)]
-  tracker --> build[build session<br/>Sonnet low · todos]
-  build -->|one per layer| builder[builder, fixes too<br/>Sonnet low]
+  tracker --> build[build session<br/>Neon medium]
+  build -->|one per batch| builder[builder, fixes too<br/>Neon medium]
   builder -->|PR| review[review, finds only<br/>Opus medium]
   review -->|report| builder
   builder -.->|questions, verdict line| build
@@ -78,13 +78,13 @@ flowchart LR
 
 ### A build
 
-A build session runs `/skill:build` with the tickets it names, or every buildable ticket when it names none; you add tickets by naming them. It starts every ticket that has no open blocker and shares no file with another, ends its turn while builders run, and starts the next wave when a merge unblocks it. Its todo list holds the tickets and nothing else, `#<n> <title>` each: the ticket being built is in progress, with its builder's latest line beside it, a merged one is struck through, and the rest are pending.
+A build session runs `/skill:build` with the tickets it names, or every buildable ticket when it names none; you add tickets by naming them. It groups tickets that share files into batches, starts one builder per batch, ends its turn while builders run, and starts the next batch when a builder returns. GitHub shows the progress: a claimed ticket is assigned, a merged one is closed with its PR. The session writes to you only to ask a question that needs you.
 
-1. The session lists the tickets as todos in build order.
+1. The session takes the tickets and picks them in batches.
 2. When a ticket's turn comes, `drift.mjs` checks that its plan was read on the branch the build starts from and that every path it read at its draft commit still exists; a stale ticket goes back to planning before any builder starts. Then `classify.mjs` (Haiku) estimates the lines it changes outside tests and docs. A ticket is one PR, its tests included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`.
-3. Each build todo starts a builder in its own worktree, with the `ticket` skill and its own todo list of criteria.
-4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent on Opus with the repo's own `review` skill, `.pi/skills/review/SKILL.md`, which reports each finding with the fix it needs, edits nothing, and ends `VERDICT: PASS` or `HALT`. The builder fixes every finding on Sonnet, one commit per axis, and no re-review follows; a finding that needs a ruling goes to the build session as a question. A layer the classifier rates `simple`, below the top of a stack, skips its review, and the next layer's review reads its diff too; each review reads the earlier layers' review findings and rulings first; `classify.mjs` keeps every rating in `outputty-feed/classify.jsonl` in the git directory. While editing, the builder runs only the tests each edit reaches, and the TypeScript line after each edit is its typecheck; before its review it runs the repo's typecheck once and the tests related to every file its branch changes, and the repo's pre-push hook checks format and lint on the files each push sends. Knip is a task of its own: no builder and no review runs it, nor the full `pnpm check`. A review that ends `HALT` sends the builder to the build session for a ruling before it changes code. Only the builder reports to the build session, with its verdict line; its review agent reports to it alone.
-5. Each builder merges its own PR into the feature branch once its review passes: `layer.mjs merge` only merges and closes the ticket, since the branch is already typechecked, tested and reviewed, and the builder returns `VERDICT: MERGED`. A stack's top layer merges the whole stack. The build session never merges: it reads that one line, sends READY, and keeps the ledger; on `STOP` it has running builders leave their PRs open for the user.
+3. Each batch starts a builder in its own worktree, with the `ticket` skill.
+4. Before its review the builder checks its own diff: no old names left, docstrings, comments and the PR body rewritten, a test for every edge case. It opens its PR and starts one review agent on Opus with the repo's own `review` skill, `.pi/skills/review/SKILL.md`, which reports each finding with the fix it needs, edits nothing, and ends `VERDICT: PASS` or `HALT`. The builder fixes every finding, one commit per axis, and no re-review follows; a finding that needs a ruling goes to an oracle the builder starts. A layer the classifier rates `simple`, below the top of a stack, skips its review, and the next layer's review reads its diff too; each review reads the earlier layers' review findings and rulings first; `classify.mjs` keeps every rating in `outputty-feed/classify.jsonl` in the git directory. While editing, the builder runs only the tests each edit reaches, and the TypeScript line after each edit is its typecheck; before its review it runs the repo's typecheck once and the tests related to every file its branch changes, and the repo's pre-push hook checks format and lint on the files each push sends. Knip is a task of its own: no builder and no review runs it, nor the full `pnpm check`. A review that ends `HALT` sends the builder to an oracle for a ruling before it changes code. Only the builder reports to the build session, with its verdict line; its review agent reports to it alone.
+5. Each builder merges its own PR into the feature branch once its review passes: `layer.mjs merge` only merges and closes the ticket, since the branch is already typechecked, tested and reviewed, and the builder returns `VERDICT: MERGED`. A stack's top layer merges the whole stack. The build session never merges: it reads that one line and keeps the ledger; on `STOP` it has running builders leave their PRs open for the user.
 
 ### Models
 
@@ -95,7 +95,7 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 
 ### Questions
 
-A builder that cannot go on asks the build session with `contact_supervisor`. The build session marks the ticket blocked, an `oracle` subagent rules on it, and the session answers with `subagent_supervisor`; a question that changes what you see or ship goes to `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme), while every other todo keeps going.
+A builder that cannot go on starts an `oracle` subagent on Opus high, which rules from `principles.md` and the ticket. The builder applies a ruling itself and sends the ticket back to planning when the fix reaches merged code or another open ticket. Only a question that changes what you see or ship goes to the build session, which asks you with `ask` from [`@outputty/piqa`](https://github.com/outputty/piqa#readme) while every other ticket keeps going.
 
 ## Configuration
 
