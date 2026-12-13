@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.25.0
+
+### Minor Changes
+
+- The build's blocker review runs on Opus at high effort, and on Fable 5.2 only for a ticket the user labels `fable` by hand, in place of every ticket with a `high` layer.
+
 ## 0.24.0
 
 ### Minor Changes
