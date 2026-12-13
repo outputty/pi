@@ -1,5 +1,10 @@
 # @outputty/pi
 
+## 0.37.0
+
+- A ticket's Done when names no repo-wide gate such as `pnpm check`; a builder meets a leftover gate line with its typecheck and related tests.
+- The second `edit` in a row of the same file is refused once, asking for every remaining change in one call.
+
 ## 0.36.0
 
 - One ticket is one builder and one PR: batches are gone. A ticket that shares a file with one already started waits for its merge.
