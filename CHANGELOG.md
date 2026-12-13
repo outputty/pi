@@ -1,5 +1,10 @@
 # @outputty/pi
 
+## 0.35.0
+
+- A builder gets its rulings from an oracle it starts, applies them itself, and asks the build session only an oracle's `ASK USER`, which the session puts to the user.
+- The build keeps no todo list: GitHub shows each ticket's state, and the session writes only to answer or ask a question.
+
 ## 0.34.0
 
 - Builders get only the tools they call (`read`, `bash`, `edit`, `write`, `lsp`, `subagent`, `bg_wait`, `contact_supervisor`), so Neon reads no definition of a tool it never uses.
