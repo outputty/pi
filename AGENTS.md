@@ -16,7 +16,7 @@ The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared un
 - **Builder** - the `builder` agent in `agents/`: builds one layer with the `ticket` skill, on Sonnet at low effort for every layer; starts its one review and fixes what it finds, and asks the coordinator with `contact_supervisor`. Not the Herdr pane `<repo>-builder-<k>`, which is a build session.
 - **Planner** - the `planner` agent in `agents/`: plans a ticket sent back to planning without the user, in the `plan` skill's auto mode, on Opus; the coordinator starts it, and forks a plan tab from its run only when it ends `NEEDS USER`.
 - **Layer review** - the `review` agent a builder starts on its layer's PR: Opus at medium; it reports findings and edits nothing.
-- **Blocker review** - the `oracle` subagent the coordinator starts to rule on a builder's question, on Opus at high effort, Fable at high effort when any layer is `high`; what it cannot settle goes to the user in the build pane.
+- **Blocker review** - the `oracle` subagent the coordinator starts to rule on a builder's question, on Opus at high effort, Fable at high effort on a ticket the user labelled `fable`; what it cannot settle goes to the user in the build pane.
 - **Complexity** - `simple`, `standard` or `high`, rated for each layer by `classify.mjs`; the labels `stack`, `no-stack` and `high` override it.
 - **Done when** - a ticket's runnable checks, each failing on Base before the build and passing after; the builder's whole bar.- **Ticket**, **Layer**, **Stack**, **Halt**, **Principles** - as the `build`, `ticket` and `plan` skills use them.
 

@@ -11,7 +11,7 @@ You coordinate: you unblock builders quickly and show the user the progress thro
 
 - **Builder**: the `builder` agent's own `claude-bridge/claude-sonnet-5-5:low`, for every layer, a `high` one included; pass no `model` to a builder.
 - **Review**: the `review` agent's own `claude-bridge/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet.
-- **Blocker review**: `claude-bridge/claude-opus-5-5:high`; on a ticket with any `high` layer, `claude-bridge/claude-fable-5-2:high`.
+- **Blocker review**: `claude-bridge/claude-opus-5-5:high`; on a ticket labelled `fable`, `claude-bridge/claude-fable-5-2:high`. Only the user adds that label, by hand, to a ticket of very high complexity.
 
 ## Steps
 
