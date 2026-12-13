@@ -509,7 +509,16 @@ describe("the skills name pi's tools, not another harness's", () => {
     const report = readFileSync(join(SKILLS, "ticket/references/report.md"), "utf8");
     // The report lives on the PR; the coordinator re-reads only what it is given, on every later turn.
     assert.match(report, /gh pr comment <pr> --body-file tmp\/report\.md/);
-    assert.match(report, /Return exactly one line and nothing else: `VERDICT: PASS <run> PR <pr> - /);
+    assert.match(report, /Return exactly one line and nothing else: `VERDICT: MERGED <run> PR <pr> - /);
+    // PASS PRs waited on the coordinator to merge them: a builder started with `merge` merges its own PR through the gate.
+    const ticketSkill = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
+    assert.match(
+      ticketSkill,
+      /\*\*Merge\*\*, only when your task names `merge`.*`node \.\.\/build\/scripts\/layer\.mjs merge <pr>`/,
+    );
+    const coordinator = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
+    assert.match(coordinator, /\[, earlier <pr>,<pr>\]\[, merge\]"/);
+    assert.match(coordinator, /On `MERGED` the builder merged its PR and closed its ticket/);
     assert.match(build, /never read a builder's output with `subagent_result`;/);
     // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
     assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
