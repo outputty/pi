@@ -27,9 +27,10 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 
 ## Models
 
+- **Build session & orchestrator**: `antigravity-acp/gemini-4-hydrogen` (`low` thinking for build sessions, started by the herdr skill).
 - **Builder**: the `builder` agent's own `antigravity-acp/gemini-4-neon:medium`, for every layer, a `high` one included; pass no `model` to a builder.
-- **Review**: the `review` agent's own `claude-bridge/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes.
-- **Blocker review**, the oracle a builder starts for a ruling and yours for a step that cannot go on: `claude-bridge/claude-opus-5-5:high`; on a ticket labelled `fable`, `claude-bridge/claude-fable-5-2:high`. Only the user adds that label, by hand, to a ticket of very high complexity.
+- **Review**: the `review` agent's own `antigravity-acp/gemini-4-neon:medium`, which the builder starts; it finds, and the builder fixes.
+- **Blocker review**, the oracle a builder starts for a ruling and yours for a step that cannot go on: `claude-bridge/claude-fable-5-2:high`; if an oracle run fails or returns no ruling (such as a usage-limit reply), run it again once with `antigravity-acp/gemini-4-neon:high`.
 
 ## Steps
 
@@ -54,14 +55,15 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 
 ## Re-planning
 
-- A ticket sent back to planning is planned headless first: `subagent({ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>", label: "#<n> plan" })`. Open no plan session yourself.
+- Automatic build-triggered re-planning of an already-planned ticket (drift in step 2, or a builder `HALT` in step 4) runs headless first: `subagent({ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>", label: "#<n> plan" })`. Open no plan session yourself for automatic re-planning unless it ends `NEEDS USER`.
+- Whenever the user manually requests or triggers planning during a build session (or targets a `needs-planning` ticket), never assume auto planning: call `ask` first to choose between **Auto planning** (`planner` subagent) and **New plan session** (`node scripts/session.mjs plan --ticket <n> ...`), then run what they pick.
 - On `PLANNED #<n>`, take the ticket up again at step 2.
 - On `NEEDS USER #<n>`, open the plan tab that continues the run with the herdr skill's `node scripts/session.mjs plan --ticket <n> --fork <the run's Session file>`, from its completion message, and build it no further: the user plans it there.
 
 ## Blocked
 
 - A builder rules on its own questions with an oracle it starts, and asks you only an oracle's `ASK USER`, with `contact_supervisor` (`need_decision`). Ask the user with `ask` (`section: "#<n> <ticket title>"`, the question, the options with the builder's recommendation first, and the oracle's answer in `description`), go on with every ticket it does not block, and answer the builder with `subagent_supervisor({ action: "reply", replyTo, message: "ANSWER: <the user's answer>" })`. A builder whose question went unanswered returns `BLOCKED: <question>`; restart it as in step 4 with `continue: ANSWER: <answer>`.
-- When a step of your own cannot go on, rule on it on the blocker-review model: `subagent({ agent: "oracle", model, task: "<the question, the ticket, the options, principles.md>. Rule on it with its source, or answer ASK USER when it changes what the user sees or ships.", options: { context: "fresh" } })`. On `ASK USER`, ask the user with `ask` as above.
+- When a step of your own cannot go on, rule on it on the blocker-review model: `subagent({ agent: "oracle", model, task: "<the question, the ticket, the options, principles.md>. Rule on it with its source, or answer ASK USER when it changes what the user sees or ships.", options: { context: "fresh" } })`. If it fails or returns no ruling, run it again once with `model: "antigravity-acp/gemini-4-neon:high"`. On `ASK USER`, ask the user with `ask` as above.
 
 ## Guardrails
 
@@ -71,4 +73,4 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 - When the user names more tickets, add them to the build and pick them as in step 1.
 - Answer a user question about a ticket from the report on its PR, with four headings: **Context**, **Now**, **End state**, **Example**.
 - Steer a running child with `subagent({ action: "steer", id, message })`.
-- File a follow-up ticket with `tickets.mjs file` in the template's whole shape, from what the build already proved, so it is `ready`; list only what is undecided under its **Assumptions**.
+- File a follow-up ticket directly with `tickets.mjs file` only when the build already proved every check, so it is `ready`. When a follow-up or sweep has undecided design questions, do not file a `needs-planning` stub: call `ask` to ask whether to open a new plan session (`node scripts/session.mjs plan --idea "<idea>" --slug <slug>`) to plan it outright into `ready` ticket(s) or run auto planning.

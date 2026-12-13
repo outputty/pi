@@ -7,7 +7,7 @@ import { after, describe, test } from "node:test";
 import orchestrateLsp from "../extensions/lsp.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const BRIDGE = join(ROOT, "node_modules/pi-claude-bridge/src/index.ts");
+const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
 
 // A TypeScript 7 repo: engine.ts declares stateFor and the Store interface; layer.ts, claims.ts and a test call
 // stateFor; MemoryStore implements Store. It borrows this package's node_modules for TypeScript 7's tsc.
@@ -283,14 +283,14 @@ describe("a session reaches for lsp to navigate code", () => {
         "--no-session",
         "--no-extensions",
         "-e",
-        BRIDGE,
+        ANTIGRAVITY,
         "-e",
         join(ROOT, "extensions/lsp.ts"),
         "--no-skills",
         "--mode",
         "json",
         "--model",
-        "claude-bridge/claude-haiku-5-5",
+        "antigravity-acp/gemini-4-neon",
         "Which functions call stateFor, declared in src/engine.ts? Give file:line for each.",
       ],
       { cwd: repo, encoding: "utf8", timeout: 170_000 },

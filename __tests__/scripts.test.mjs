@@ -55,7 +55,7 @@ describe("the herdr session script starts each case by its rules", () => {
     );
   });
 
-  test("a builder takes the lowest free number, in the agents tab, on Sonnet, on Sonnet at low thinking, with /skill:build as the first message", () => {
+  test("a builder takes the lowest free number, in the agents tab, on Hydrogen at low thinking, with /skill:build as the first message", () => {
     const started = session([
       "build",
       "--ticket",
@@ -73,7 +73,7 @@ describe("the herdr session script starts each case by its rules", () => {
       "--name",
       "shop-builder-2",
       "--model",
-      "claude-bridge/claude-sonnet-5-5",
+      "antigravity-acp/gemini-4-hydrogen",
       "--thinking",
       "low",
     ]);
@@ -125,15 +125,18 @@ describe("the herdr session script starts each case by its rules", () => {
     lib.forbidBuildFrom("plan", "plan-1769");
   });
 
-  test("a session whose agent exists is not started again", () => {
+  test("a session whose agent exists is not started again, and a new orchestrator starts on Hydrogen", () => {
     assert.equal(session(["orchestrator", "--agents", "shop-orchestrator"]).status, "exists");
+    const started = session(["orchestrator", "--agents", "x"]);
+    assert.equal(started.name, "shop-orchestrator");
+    assert.deepEqual(started.args, ["--name", "shop-orchestrator", "--model", "antigravity-acp/gemini-4-hydrogen"]);
   });
 
   test("a build loop names no ticket, so the build takes every buildable one, and it needs its feature branch", () => {
     const started = session(["build-loop", "--feature", "feature/x", "--agents", "x"]);
     assert.equal(started.worktree, "build-loop");
     assert.equal(started.prompt, "/skill:build Feature branch: feature/x");
-    assert.deepEqual(started.args.slice(2), ["--model", "claude-bridge/claude-sonnet-5-5", "--thinking", "low"]);
+    assert.deepEqual(started.args.slice(2), ["--model", "antigravity-acp/gemini-4-hydrogen", "--thinking", "low"]);
     assert.throws(() => session(["build-loop", "--agents", "x"]), /needs --feature/);
   });
 });

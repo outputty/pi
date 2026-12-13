@@ -1,7 +1,7 @@
 /** Plans a pi session in Herdr: name, tab, worktree, model, thinking level, and first message. */
 
 export const OPUS = "claude-bridge/claude-opus-5-5";
-export const SONNET = "claude-bridge/claude-sonnet-5-5";
+export const HYDROGEN = "antigravity-acp/gemini-4-hydrogen";
 export const HAIKU = "claude-bridge/claude-haiku-5-5";
 
 /** Collapses runs of whitespace and newlines to a single space. */
@@ -68,7 +68,7 @@ const CASES = {
       label: "",
       placement: "agents",
       worktree: "ticket-" + request.ticket,
-      model: SONNET,
+      model: HYDROGEN,
       thinking: "low",
       prompt: buildPrompt(request, request.ticket),
     };
@@ -80,7 +80,7 @@ const CASES = {
       label: "",
       placement: "agents",
       worktree: "build-loop",
-      model: SONNET,
+      model: HYDROGEN,
       thinking: "low",
       prompt: buildPrompt(request, ""),
     };
@@ -92,7 +92,7 @@ const CASES = {
       label: "",
       placement: "agents",
       worktree: "",
-      model: SONNET,
+      model: HYDROGEN,
       thinking: "",
       prompt: flatten(request.prompt || fallback),
     };

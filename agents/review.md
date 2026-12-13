@@ -1,7 +1,7 @@
 ---
 name: review
 description: Runs the repo's own review skill (.pi/skills/review/, written by create-review-skill) on one PR, reports each finding with the fix it needs for the builder to make, and ends with a VERDICT line. Started by a builder with "PR <pr>, ticket <n>".
-model: claude-bridge/claude-opus-5-5
+model: antigravity-acp/gemini-4-neon
 thinking: medium
 systemPromptMode: append
 inheritProjectContext: true

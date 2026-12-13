@@ -63,6 +63,11 @@ function readMachineChecks() {
       ok: /^antigravity-acp\s+gemini-4-neon\s/m.test(models),
       fix: "in pi: /login, then Google Antigravity (ACP)",
     },
+    {
+      check: "model antigravity-acp/gemini-4-hydrogen",
+      ok: /^antigravity-acp\s+gemini-4-hydrogen\s/m.test(models),
+      fix: "in pi: /login, then Google Antigravity (ACP)",
+    },
   ];
 }
 

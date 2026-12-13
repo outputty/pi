@@ -179,11 +179,12 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     // pi-subagents stops a run at 30 minutes unless its agent says otherwise; four neon builders died there mid-review.
     assert.equal(field("builder", "timeoutMs"), "5400000");
     assert.equal(field("builder", "model"), "antigravity-acp/gemini-4-neon");
-    assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
-    // Fable ruled every blocker on a ticket with a high layer; it now runs only where the user labels a ticket fable.
+    assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
+    // Blocker rulings run on Fable high and fall back to Neon high when Fable fails or returns no ruling.
     const buildSkill = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
-    assert.match(buildSkill, /on a ticket labelled `fable`, `claude-bridge\/claude-fable-5-2:high`/);
-    assert.doesNotMatch(buildSkill, /any `high` layer, `claude-bridge\/claude-fable/);
+    assert.match(buildSkill, /claude-bridge\/claude-fable-5-2:high/);
+    assert.match(buildSkill, /run it again once with `antigravity-acp\/gemini-4-neon:high`/);
+    assert.doesNotMatch(buildSkill, /gemini-4-carbon/);
     // A builder ran format and lint in checks.mjs, again in the push hook and again in its own gate: the push hook
     // and the merge gate now run them once each.
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
@@ -212,12 +213,26 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     const build = readFileSync(join(ROOT, "skills/build/SKILL.md"), "utf8");
     assert.match(build, /subagent\(\{ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>"/);
     assert.match(build, /session\.mjs plan --ticket <n> --fork <the run's Session file>/);
-    assert.match(build, /Open no plan session yourself/);
+    assert.match(build, /Open no plan session yourself for automatic re-planning unless it ends `NEEDS USER`/);
+    assert.match(
+      build,
+      /Whenever the user manually requests or triggers planning during a build session.*call `ask` first to choose between \*\*Auto planning\*\*.*and \*\*New plan session\*\*/,
+    );
+    assert.match(
+      build,
+      /When a follow-up or sweep has undecided design questions, do not file a `needs-planning` stub/,
+    );
     // A resumed run lost its #<n> label and kept its first model, so the user could not tell builders apart.
     assert.match(build, /Never `resume` a builder: a resumed run loses its label and keeps the model it first ran on/);
     assert.doesNotMatch(build, /action: "resume"/);
     assert.doesNotMatch(build, /delete its todo with the reason and start no builder/);
-    // Re-planned tickets waited 60-109 min where a ruling fixed in the build took 3-40: auto re-aligns in four steps.
+    // Re-planned tickets waited 60-109 min where a ruling fixed in the build took 3-40: auto re-aligns in four steps,
+    // and exits immediately on unplanned stubs with unresolved Assumptions or missing Done when checks.
+    assert.match(
+      plan,
+      /if it already has unresolved \*\*Assumptions\*\* or lacks real runnable \*\*Done when\*\* checks.*stop immediately/,
+    );
+    assert.match(plan, /Never file a `needs-planning` ticket from `Auto mode`/);
     assert.match(
       plan,
       /re-align the ticket without the user: run steps 2, 6, 7 and 8 only, `ask` nothing, and start no subagent/,
@@ -473,8 +488,9 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.doesNotMatch(readFileSync(join(SKILLS, "ticket/references/build-layer.md"), "utf8"), /typecheck/);
     // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
     assert.match(read("ticket"), /`VERDICT: HALT`: change no code before a ruling\. Your next call starts an oracle/);
-    assert.match(read("build"), /claude-bridge\/claude-opus-5-5:medium/);
+    assert.match(read("build"), /antigravity-acp\/gemini-4-hydrogen/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
+    assert.match(read("build"), /claude-bridge\/claude-fable-5-2:high/);
     // 9 todo calls in 131 builder runs: the line was never followed.
     assert.doesNotMatch(read("ticket"), /todo/);
     // The ticket is claimed once, by the coordinator; 29 of 131 builders claimed it.
@@ -498,29 +514,27 @@ describe("the skills name pi's tools, not another harness's", () => {
       assert.doesNotMatch(read(path), /#<n> L<k> (PR|review)|label: "#<n> L<k>/, path);
   });
 
-  test("building and fixing run on Neon at medium effort and the code review on Opus 5.5", () => {
+  test("building and review run on Neon at medium effort, sessions on Hydrogen, and blocker rulings on Fable with Neon fallback", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
+    const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
+    assert.match(build, /\*\*Build session & orchestrator\*\*: `antigravity-acp\/gemini-4-hydrogen`/);
     assert.match(
       build,
       /`antigravity-acp\/gemini-4-neon:medium`, for every layer, a `high` one included; pass no `model` to a builder/,
     );
     assert.match(
       build,
-      /`claude-bridge\/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes\./,
+      /`antigravity-acp\/gemini-4-neon:medium`, which the builder starts; it finds, and the builder fixes\./,
     );
     assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
-    // The ticket skill names one model: the review's fallback when Opus is unavailable, Neon at high effort.
-    // Beyond the review's fallback, the builder's blocked.md names the oracle's models, the build skill's blocker review.
-    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)/);
-    assert.match(
-      readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8"),
-      /model: "claude-bridge\/claude-opus-5-5:high"/,
-    );
-    assert.match(
-      ticket,
-      /runs again once with `model: "antigravity-acp\/gemini-4-neon:high"`: when Opus is unavailable/,
-    );
+    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
+    // The ticket skill names one model: the review's retry on Neon at high effort.
+    // Beyond that retry, the builder's blocked.md names the oracle's primary Fable model and its Neon fallback.
+    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)|gemini-4-carbon/);
+    assert.match(blocked, /model: "claude-bridge\/claude-fable-5-2:high"/);
+    assert.match(blocked, /run it again once with `model: "antigravity-acp\/gemini-4-neon:high"`/);
+    assert.match(ticket, /runs again once with `model: "antigravity-acp\/gemini-4-neon:high"`\./);
   });
 
   test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {
