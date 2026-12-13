@@ -157,7 +157,8 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.equal(field("builder", "allowNestedSubagents"), "true");
     assert.equal(field("builder", "allowedAgents"), "review");
     // A builder reports through its verdict line alone: 65 milestone lines in 131 runs showed nothing the todo list lacked.
-    assert.equal(field("builder", "excludeTools"), "ask, intercom");
+    // A builder gets advice only through a ruling on a review it cannot address: neon builders asked Fable on every plan.
+    assert.equal(field("builder", "excludeTools"), "ask, intercom, ask_advisor");
     assert.equal(field("builder", "model"), "claude-bridge/claude-sonnet-5-5");
     assert.equal(field("review", "model"), "claude-bridge/claude-opus-5-5");
     assert.equal(field("review", "thinking"), "medium");
