@@ -5,7 +5,7 @@ description: "Builds one ticket, or one layer of a stack ticket, to a reviewed P
 
 # ticket
 
-Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, posts its report on the PR and returns one line to the coordinator. Your task names `layer <k> of <m>` only for a stack, with `: <what the layer builds>` after it: `<run>` is `#<n>` without it and `#<n> L<k> of <m>` with it, so a ticket of one layer names no layer anywhere. Scripts live in `../build/scripts/` (`layer.mjs`, `checks.mjs`, `gate.mjs`); `tickets.mjs` lives in the main checkout's tracker skill, `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agents/skills/tracker/references/"`, since a worktree on an older base may lack it.
+Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, posts its report on the PR and returns one line to the coordinator. Your task names `layer <k> of <m>` only for a stack, with `: <what the layer builds>` after it: `<run>` is `#<n>` without it and `#<n> L<k> of <m>` with it, so a ticket of one layer names no layer anywhere. `layer.mjs` lives in `../build/scripts/`; `tickets.mjs` lives in the main checkout's tracker skill, `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agents/skills/tracker/references/"`, since a worktree on an older base may lack it.
 
 ## Steps
 
@@ -15,20 +15,21 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, po
 - [ ] 4. Build criteria in order (when your task names a layer, per [references/build-layer.md](references/build-layer.md)); keep commits focused and separate refactors from new behaviour, stating **why** in every commit message. Commit through the pre-commit hook.
 - [ ] 5. **Quick tests while editing**: after each edit, run only the tests it reaches: the test file you changed, or the repo's related-tests command (`pnpm check:changed` where `package.json` has it, else `pnpm vitest related <files> --run`). Run no typecheck, format, lint, whole suite or gate while editing.
 - [ ] 6. **Checks, once, when the code is done and before the review**:
-  - Run every **Done when** check (yours alone for a layer) and `node ../build/scripts/checks.mjs --base origin/<base> --cmd "<the repo's format check>" --cmd "<its lint>" --cmd "<its typecheck>"`, which tells a new error from one the base prints. Fix every new error and run it again. Paste the real outputs into the PR's **Solution**, so the review runs none of them.
-  - On the final or top PR, run `node ../build/scripts/gate.mjs --base origin/<base>` after pushing, in place of `checks.mjs`: the one run of the full gate, which records a pass the merge reuses while your head stays the same. Record any rule departure in `CLAUDE.md`/`AGENTS.md`.
+  - Run every **Done when** check (yours alone for a layer) and paste the real outputs into the PR's **Solution**.
+  - Push: the repo's pre-push hook checks format and lint on the files the push sends. When it refuses, fix what it names and push again. The TypeScript line after each `edit` is your typecheck.
+  - Run no full gate (`pnpm check` or the like): the merge runs it once and sends you back what it finds. Record any rule departure in `CLAUDE.md`/`AGENTS.md`.
   - Leave the user docs (`README.md`, `docs/`) as they are: no ticket covers them, and no check, gate or review runs against them.
 - [ ] 7. **Self-check before the review**: for each name the diff renames or removes, `git grep -n "<old name>"` prints nothing outside the CHANGELOG and the user docs, and the PR body is rewritten from the code, so it never describes an earlier design.
 - [ ] 8. **Review**, once: `subagent({ agent: "review", task: "PR <pr>, ticket <n>[, from <branch>][, earlier <pr>,<pr>]", label: "<run> review", async: true })`, with `from <branch>` when your task names `review from <branch>` and `earlier <pr>,<pr>` when it names the earlier layers' PRs, then `bg_wait` for it. When your task rates the layer `complexity simple` and it is not the top layer (`layer <k> of <m>` with k below m), skip the review: the next layer's review reads this layer's diff, and your report says `Review: skipped (simple)`. A review child that ends `failed`, or whose output has no `VERDICT:` line (such as a usage-limit reply), runs again once. Read its last line:
   - `VERDICT: HALT`: your next call is `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the principle line, or the rule the review names> at <file:line>; options: <each fix>; recommend: <one>" })`; change no code before its answer. Apply the ruling per [references/blocked.md](references/blocked.md#principles-halt), then fix the other findings as on `PASS`.
   - `VERDICT: PASS`: fix every finding it reports, one commit per axis that names the findings it fixes. Ask the coordinator about each finding that `needs a ruling`, and apply the ruling yourself.
-  - After the fixes, run the tests of the files you touched and step 6's `checks.mjs` once more, push, and rewrite the PR body from the code. No re-review follows.
+  - After the fixes, run the tests of the files you touched, push, and rewrite the PR body from the code. No re-review follows.
 - [ ] 9. Report per [references/report.md](references/report.md): post the full report as a PR comment, then return one line and nothing else, `VERDICT: PASS <run> PR <pr> - <what shipped>` or `HALT <n> - <why>`.
 
 ## Do
 
 - Leave claiming, merging and `READY` handoffs to the coordinator.
-- Hold for a failing run only when it is new at your head: `checks.mjs` and `gate.mjs` tell it from one the base already prints. Report a failure the base already has in one line of your report, and leave it to its own ticket.
+- Hold for a failing test only when it is new at your head: a test the base already fails gets one line of your report and its own ticket.
 - You alone report to the coordinator, with your verdict line; your review agent reports only to you.
 - When you cannot go on, ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` per [references/blocked.md](references/blocked.md#questions); its reply is `ANSWER: <ruling>`.
 - Ship tests in the PR of the code they cover, never as a layer of their own.

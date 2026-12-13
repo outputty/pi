@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.24.0
+
+### Minor Changes
+
+- A builder runs its Done when checks and pushes; the repo's pre-push hook checks format and lint on the files the push sends, the TypeScript line after each edit is its typecheck, and `layer.mjs merge` runs the whole gate once. `checks.mjs` and the `gate.mjs` command are gone; the review runs none of these checks.
+
 ## 0.23.5
 
 ### Patch Changes
