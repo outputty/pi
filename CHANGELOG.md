@@ -1,5 +1,10 @@
 # @outputty/pi
 
+## 0.34.0
+
+- Builders get only the tools they call (`read`, `bash`, `edit`, `write`, `lsp`, `subagent`, `bg_wait`, `contact_supervisor`), so Neon reads no definition of a tool it never uses.
+- A `bash` output over 200 lines is cut to its first 20 and last 40 lines, with a line naming how many went.
+
 ## 0.33.0
 
 - Builders run on `antigravity-acp/gemini-4-neon` at medium effort; the review stays on Opus 5.5.
