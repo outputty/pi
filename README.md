@@ -90,7 +90,7 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 
 - **Builder**, which also fixes the review's findings: `claude-sonnet-5-5:low`, for every layer.
 - **Review**: `claude-opus-5-5:medium`; it reports findings and edits nothing.
-- **Blocker review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` when any layer is `high`.
+- **Blocker review**: `claude-opus-5-5:high`; `claude-fable-5-2:high` on a ticket the user labels `fable`.
 - **Classifier**: `claude-haiku-5-5`.
 
 ### Questions
