@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.23.3
+
+### Patch Changes
+
+- The `builder` agent runs up to 90 minutes (`timeoutMs: 5400000`), like `planner` and `review`; pi-subagents' 30-minute default stopped builders mid-run, their review included.
+
 ## 0.23.2
 
 ### Patch Changes
