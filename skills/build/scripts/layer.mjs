@@ -16,6 +16,7 @@ import { parseArgs } from "node:util";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
 import { ticketClosedBy } from "./lib/closing.mjs";
 import { gateAt, gateCommand } from "./lib/gate.mjs";
+import { withLock } from "./lib/lock.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
@@ -106,6 +107,14 @@ function merge(number, flags) {
   const { body, headRefOid } = JSON.parse(gh("pr", "view", String(number), "--json", "body,headRefOid"));
   const ticket = ticketClosedBy(body);
   const root = git("rev-parse", "--show-toplevel");
+  // Several builders gating at once on one machine took 4-13 minutes a gate and failed tests under load; alone it takes 2.
+  const lock = join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "outputty-merge.lock");
+  const waitNotice = (holder) => console.error("waiting for the merge gate of process " + holder + " to finish");
+  return withLock(lock, () => gateAndMerge({ number, flags, prs, top, target, ticket, headRefOid, root }), waitNotice);
+}
+
+/** Gates a PR's head and merges it, once no other merge gate runs. */
+function gateAndMerge({ number, flags, prs, top, target, ticket, headRefOid, root }) {
   git("fetch", "-q", "origin", target, top.headRefName);
   mkdirSync(join(root, "tmp"), { recursive: true });
   const gate = gateAt({ root, sha: headRefOid, base: "origin/" + target, command: gateCommand(root, flags.gate) });
