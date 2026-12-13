@@ -1,5 +1,9 @@
 # @outputty/pi
 
+## 0.36.0
+
+- One ticket is one builder and one PR: batches are gone. A ticket that shares a file with one already started waits for its merge.
+
 ## 0.35.0
 
 - A builder gets its rulings from an oracle it starts, applies them itself, and asks the build session only an oracle's `ASK USER`, which the session puts to the user.
