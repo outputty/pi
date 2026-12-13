@@ -20,7 +20,6 @@ const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const RULE_LINKS: RuleLink[] = [
   { source: "system/rules.md", target: "AGENTS.md" },
-  { source: "templates/rules/typescript.md", target: "rules/typescript.md" },
   { source: "templates/rules.json", target: "rules.json" },
 ];
 

@@ -1,7 +1,6 @@
 ---
 name: research
 description: 'Researches a topic with many agents, grills the user until every base is covered, validates the findings, and ends with a reference document under docs/research/. Use for /skill:research, "research this", or when a topic needs research before it is planned.'
-argument-hint: "<topic>"
 ---
 
 # Research a topic into a reference document

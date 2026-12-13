@@ -9,10 +9,6 @@
       "kind": "agents"
     },
     {
-      "scope": "repo",
-      "kind": "claude"
-    },
-    {
       "scope": "user",
       "kind": "pi"
     },

@@ -32,7 +32,14 @@ export interface ExactEdit {
   newText: string;
 }
 
-const SCRATCH = [/^(\.\/)?tmp\//, /^\/tmp\//, /^\/private\/tmp\//, /^\/var\/folders\//, /^\/dev\//, /^"?\$\{?TMPDIR/];
+const SCRATCH = [
+  /(?:^|\/)tmp\//,
+  /^\/private\/tmp\//,
+  /^\/var\/folders\//,
+  /^\/dev\//,
+  /^"?\$\{?TMPDIR/,
+  /\/outputty-builders$/,
+];
 const INTERPRETER = /\b(python3?|node|ruby|perl|bun|deno)\b/;
 const SCRIPT_WRITE =
   /open\([^)]*,\s*f?["'](w|a|w\+|a\+|r\+|wb|ab)["']|\.write_(text|bytes)\(|writeFileSync|appendFileSync|writeFile\(|createWriteStream|File\.write/;
@@ -103,7 +110,7 @@ export function fileWriteIn(command: string): string | undefined {
   const { shell, scripts } = splitHeredocs(command);
   const { text, quoted } = maskQuotes(shell);
   const target = (raw: string) => unmask(raw, quoted);
-  for (const match of text.matchAll(/(?:\d|&)?>>?(?!&)\s*([^\s;|&()<>]+)/g)) {
+  for (const match of text.matchAll(/(?<![=\-<])(?:\d|&)?>>?(?![&=])\s*([^\s;|&()<>]+)/g)) {
     const path = target(match[1]);
     // A redirect into scratch space or a device keeps the repo as it was.
     if (!isScratch(path)) return path;
