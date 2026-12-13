@@ -365,6 +365,26 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
     );
   });
 
+  test("show me tickets lists the features with a buildable ticket now, the most buildable first", async () => {
+    const order = await load(join(TRACKER, "lib/order.mjs"));
+    const tickets = [
+      ticket(1, { labels: ["ready", "feature:kernel"] }),
+      ticket(2, { labels: ["ready", "feature:kernel"], openBlockers: [1] }),
+      ticket(3, { labels: ["ready", "feature:cli"] }),
+      ticket(4, { labels: ["ready", "feature:cli"] }),
+      ticket(5, { labels: ["needs-planning", "feature:docs"] }),
+      ticket(6, { labels: ["ready"] }),
+    ];
+    const { features, waiting } = order.unblockedFeatures(tickets);
+    assert.deepEqual(order.renderFeatures(features).split("\n\n"), [
+      "1. feature/cli   2 buildable of 2 open",
+      "2. feature/kernel   1 buildable of 2 open · 1 blocked",
+      "3. no feature label   1 buildable of 1 open",
+    ]);
+    // feature/docs has nothing buildable now, so it is only counted.
+    assert.equal(waiting, 1);
+  });
+
   test("a ticket is labelled with the feature it targets, and filing refuses one without it", async () => {
     const ticket = await load(join(TRACKER, "lib/ticket.mjs"));
     assert.equal(ticket.featureLabel("feature/consistency-pass"), "feature:consistency-pass");

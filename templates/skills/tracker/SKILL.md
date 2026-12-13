@@ -27,12 +27,17 @@ Requires `gh` 2.94 or later. Tickets are GitHub issues; there is no project boar
 
 ## Picking the next ticket
 
-On "what's next" or "list tickets":
+On "what's next", "show me tickets" or "list tickets":
 
-- List the open, unparked tickets, their open blockers and each ticket's PRs (`gh pr list --state all --search "#<n>" --json number,title,state,isDraft,mergeable`), and print them in the shape of [references/list.md](references/list.md).
+- Run `tickets.mjs features` and print its features in the shape of [references/list.md](references/list.md): the features with a buildable ticket now, the most buildable first, and the count of features with none.
+- Hand a picked feature to the build loop case per the `herdr` skill with `--feature feature/<slug>`, which builds that feature's buildable tickets.
+
+On "show the tickets of <feature>":
+
+- List that feature's open, unparked tickets with `tickets.mjs list --feature feature/<slug>`, their open blockers and each ticket's PRs (`gh pr list --state all --search "#<n>" --json number,title,state,isDraft,mergeable`), and print them in the shape of [references/list.md](references/list.md).
 - Order buildable tickets first, then `priority:high`, unlabelled and `priority:low`, newest first within a tier.
 - Follow a ticket's line with the before/after its body shows, copied from the body.
-- Hand a pick to its own session per the `herdr` skill: the build case with `--ticket <n> --feature <branch>`, the build loop case with `--feature <branch>` for every buildable ticket, or the plan case with `plan --ticket <n>` for a `needs-planning` pick, which carries the Why and What from the ticket.
+- Hand a pick to its own session per the `herdr` skill: the build case with `--ticket <n> --feature <branch>`, or the plan case with `plan --ticket <n>` for a `needs-planning` pick, which carries the Why and What from the ticket.
 - On "show parked tickets", run `tickets.mjs list --parked`, and hand a pick to the plan case with `plan --ticket <n>`.
 - On the user's "prototype", a buildable pick opens the prototype case with `/prototype <n>` instead.
 

@@ -3,6 +3,7 @@
  * Lists, reads, claims and sends back tickets.
  *
  * Usage:
+ *   node tickets.mjs features                   the features with a buildable ticket now, the most buildable first
  *   node tickets.mjs list [--feature <branch>]  open, unparked tickets in build order, only that feature's when named
  *   node tickets.mjs list --parked              the parked tickets alone
  *   node tickets.mjs park <n>                   label it parked, so no list, pick or build shows it
@@ -21,7 +22,7 @@
  * session with no reason in it. Every command is safe to run again.
  */
 import { parseArgs } from "node:util";
-import { isBuildable, orderTickets, renderList } from "./lib/order.mjs";
+import { isBuildable, orderTickets, renderFeatures, renderList, unblockedFeatures } from "./lib/order.mjs";
 import { readFileSync } from "node:fs";
 import { baseOf, featureLabel, hasDoneWhen, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
 import { print, run } from "./lib/shell.mjs";
@@ -41,7 +42,7 @@ function openBlockers(number) {
     .map(Number);
 }
 
-function list(onlyParked, feature) {
+function openTickets(onlyParked, feature) {
   const byFeature = feature ? ["--label", featureLabel(feature)] : [];
   const issues = json(
     "issue",
@@ -68,10 +69,20 @@ function list(onlyParked, feature) {
     openBlockers: onlyParked ? [] : openBlockers(issue.number),
     prs: prs.filter((pr) => pr.title.includes("#" + issue.number)),
   }));
+  return { tickets, parkedCount };
+}
+
+function list(onlyParked, feature) {
+  const { tickets, parkedCount } = openTickets(onlyParked, feature);
   const ordered = orderTickets(tickets);
   const buildable = ordered.filter(isBuildable).map((ticket) => ticket.number);
   const parked = parkedCount + " parked: ask for them with `tickets.mjs list --parked`";
   return { list: renderList(ordered), buildable, ...(onlyParked ? {} : { parked }) };
+}
+
+function features() {
+  const { features, waiting } = unblockedFeatures(openTickets(false).tickets);
+  return { features: renderFeatures(features), waiting: "features with no buildable ticket: " + waiting };
 }
 
 function park(number) {
@@ -148,7 +159,8 @@ const { positionals, values } = parseArgs({
   },
 });
 const [command, number] = positionals;
-if (command === "list") print(list(values.parked === true, values.feature));
+if (command === "features") print(features());
+else if (command === "list") print(list(values.parked === true, values.feature));
 else if (command === "park" && number) print(park(number));
 else if (command === "unpark" && number) print(unpark(number));
 else if (command === "read" && number) print(read(number));
@@ -161,5 +173,5 @@ else if (command === "file" && values.title && values["body-file"] && values.fea
   print(fileTicket(values.title, values["body-file"], values.feature, values["blocked-by"], values.stack === true));
 else
   throw new Error(
-    "usage: tickets.mjs list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack]",
+    "usage: tickets.mjs features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack]",
   );
