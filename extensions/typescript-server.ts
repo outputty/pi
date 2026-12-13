@@ -11,10 +11,31 @@
  * await server.diagnostics("src/engine.ts"); // [{ range, code: 2322, message: "Type 'string' is not assignable…" }]
  * server.stop();
  */
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+/**
+ * Returns the TypeScript 7 `tsc` that serves `repo`: the repo's own, else the global one on PATH.
+ *
+ * A worktree a build just created has no node_modules yet, so the global install answers until the repo has its own.
+ *
+ * Raises:
+ *   Error: when neither is TypeScript 7, the first with `--lsp`.
+ */
+export function typescript7For(repo: string): string {
+  const candidates = [join(repo, "node_modules/.bin/tsc"), "tsc"];
+  // The repo's own tsc comes first, so the server reports what the repo's typecheck reports.
+  const found = candidates.find((tsc) =>
+    /^Version 7\./.test(spawnSync(tsc, ["--version"], { cwd: repo, encoding: "utf8" }).stdout ?? ""),
+  );
+  if (!found)
+    throw new Error(
+      "lsp needs TypeScript 7's tsc in " + repo + "/node_modules/.bin or on PATH; run npm install -g typescript@7",
+    );
+  return found;
+}
 
 /** One error or warning the server reports for a file. */
 export interface Diagnostic {
@@ -44,12 +65,9 @@ export class TypeScriptServer {
     server.stdout.on("data", (chunk: Buffer) => this.receive(chunk));
   }
 
-  /** Starts the repo's `tsc --lsp` and completes the handshake. */
+  /** Starts the repo's TypeScript 7 `tsc --lsp`, else the global one, and completes the handshake. */
   static async start(repo: string): Promise<TypeScriptServer> {
-    const tsc = join(repo, "node_modules/.bin/tsc");
-    // Only TypeScript 7's tsc has --lsp; without it there is no server to ask.
-    if (!existsSync(tsc))
-      throw new Error("lsp needs TypeScript 7's tsc at " + tsc + "; install typescript@7 in this repo");
+    const tsc = typescript7For(repo);
     const server = new TypeScriptServer(repo, spawn(tsc, ["--lsp", "--stdio"], { cwd: repo }));
     await server.request("initialize", {
       processId: globalThis.process.pid,

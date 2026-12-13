@@ -26,6 +26,7 @@ describe("outputty loads as a pi package", () => {
     assert.deepEqual(ownExtensions, [
       "./extensions/links.ts",
       "./extensions/subagents.ts",
+      "./extensions/builder-runs.ts",
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",

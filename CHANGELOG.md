@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.23.1
+
+### Patch Changes
+
+- `lsp` and the edit and search reports use the repo's own TypeScript 7 `tsc`, else the global one (`npm install -g typescript@7`), so a worktree with no node_modules yet is served.
+- A `subagent` workflow (`tasks` or `chain`) that starts builders is refused with the call per builder, so each builder keeps its own id and `#<n>` label.
+
 ## 0.23.0
 
 ### Minor Changes

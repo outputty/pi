@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -114,12 +114,19 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
     );
   });
 
-  test("a repo without TypeScript 7's tsc is refused with what to install", async () => {
+  test("a repo without TypeScript 7's tsc, on a machine without a global one, is refused with what to install", async () => {
     const bare = mkdtempSync(join(tmpdir(), "lsp-bare-"));
-    await assert.rejects(
-      loaded.tool.execute("call", { action: "find", name: "x" }, undefined, undefined, { cwd: bare }),
-      /lsp needs TypeScript 7's tsc at .*node_modules\/\.bin\/tsc; install typescript@7/,
-    );
+    const path = process.env.PATH;
+    // A PATH of system tools alone stands in for a machine with no global TypeScript 7.
+    process.env.PATH = "/usr/bin:/bin";
+    try {
+      await assert.rejects(
+        loaded.tool.execute("call", { action: "find", name: "x" }, undefined, undefined, { cwd: bare }),
+        /lsp needs TypeScript 7's tsc in .*node_modules\/\.bin or on PATH; run npm install -g typescript@7/,
+      );
+    } finally {
+      process.env.PATH = path;
+    }
   });
 });
 
@@ -197,6 +204,32 @@ describe("an edit or write ends with where TypeScript stands on the file and the
     },
   );
 });
+
+test(
+  "a repo without its own TypeScript 7, such as a fresh worktree, is served by the tsc on PATH",
+  { timeout: 60_000 },
+  async () => {
+    const repo = makeRepo();
+    rmSync(join(repo, "node_modules"));
+    const path = process.env.PATH;
+    // This package's TypeScript 7 stands in for a global install.
+    process.env.PATH = join(ROOT, "node_modules/.bin") + ":" + path;
+    const loaded = loadTool();
+    try {
+      const refs = await loaded.tool.execute(
+        "call",
+        { action: "refs", file: "src/engine.ts", name: "stateFor" },
+        undefined,
+        undefined,
+        { cwd: repo },
+      );
+      assert.match(refs.content[0].text, /src\/layer\.ts:4:10/);
+    } finally {
+      process.env.PATH = path;
+      await loaded.session_shutdown();
+    }
+  },
+);
 
 describe("a text search for a symbol ends with where it is declared and its type", () => {
   const repo = makeRepo();
