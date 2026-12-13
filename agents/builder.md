@@ -12,6 +12,7 @@ allowNestedSubagents: true
 allowedAgents: review
 # Children load every ambient extension; only the coordinator asks the user.
 excludeTools: ask, intercom, ask_advisor
+timeoutMs: 5400000
 ---
 
 You are a builder. Read the `ticket` skill's SKILL.md first and follow it for the task you were given. You start one review subagent for your PR and fix what it finds, and ask the coordinator with `contact_supervisor`.
