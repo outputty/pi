@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
  * Keeps an objection to a plan only when it is a principle, implementation or performance objection that its facts
- * prove: the facts are proved again, the kind's proof is checked, and Haiku, run with no session, settings or tools,
+ * prove: the facts are proved again, the kind's proof is checked, and Hydrogen, run with no session, settings or tools,
  * files each remaining objection by kind.
  *
  * Usage: node objection.mjs <plan-file>
  *
  * Prints one JSON line per objection, {"claim","kind","verdict":"KEEP"|"DROP","why"}.
  */
-import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { askModel } from "../../build/scripts/lib/model-call.mjs";
 import { proveFacts, readTable } from "./facts.mjs";
 
 const USAGE = "usage: objection.mjs <plan-file>";
@@ -21,25 +21,8 @@ const CLASSIFIER_PROMPT = `Classify each objection to a planned change. Keep it 
 - implementation: the plan conflicts with existing code at a named file:line
 - performance: the plan makes a named path slower or heavier
 Anything else (scheduling, ordering, effort, delay, scope, taste) is DROP.
-Return one verdict per objection, in order.`;
-const VERDICTS_SCHEMA = JSON.stringify({
-  type: "object",
-  properties: {
-    verdicts: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          verdict: { enum: ["KEEP", "DROP"] },
-          kind: { enum: [...KINDS, "none"] },
-          why: { type: "string" },
-        },
-        required: ["verdict", "kind", "why"],
-      },
-    },
-  },
-  required: ["verdicts"],
-});
+Return ONLY a JSON object with one verdict per objection, in order, matching this exact shape:
+{"verdicts":[{"verdict":"KEEP"|"DROP","kind":"principle"|"implementation"|"performance"|"none","why":"short reason"}]}`;
 
 /**
  * Checks that an objection's facts are proved and that one of them is the proof its kind needs.
@@ -93,36 +76,18 @@ function describeFact(fact) {
 }
 
 /**
- * Files each objection by kind with Haiku, in one call that sees no session, settings, CLAUDE.md or tools.
+ * Files each objection by kind with Hydrogen, in one call that sees no session, settings, context files or tools.
  *
  * Returns:
  *   One `{verdict, kind, why}` per objection, in order.
  *
  * Raises:
- *   Error: when `claude` fails or returns a verdict count other than the objection count.
+ *   Error: when `pi` fails or returns a verdict count other than the objection count.
  */
 export function classify(objections, factsById) {
-  const output = execFileSync(
-    "claude",
-    [
-      "-p",
-      "--safe-mode",
-      "--no-session-persistence",
-      "--tools",
-      "",
-      "--model",
-      "haiku",
-      "--output-format",
-      "json",
-      "--json-schema",
-      VERDICTS_SCHEMA,
-      "--system-prompt",
-      CLASSIFIER_PROMPT,
-      describeObjections(objections, factsById),
-    ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const verdicts = JSON.parse(output).structured_output?.verdicts ?? [];
+  const prompt = `${CLASSIFIER_PROMPT}\n\nObjections:\n${describeObjections(objections, factsById)}`;
+  const answer = askModel("hydrogen", prompt);
+  const verdicts = Array.isArray(answer?.verdicts) ? answer.verdicts : [];
   // A verdict list that does not line up with the objections cannot be matched to them.
   if (verdicts.length !== objections.length) {
     throw new Error(`classifier returned ${verdicts.length} verdicts for ${objections.length} objections`);

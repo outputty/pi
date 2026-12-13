@@ -8,7 +8,7 @@
  * ticket is "done", "blocked", "outdated" or "overlap". Send an "outdated" ticket back
  * to planning; the others wait or are already finished.
  *
- * Why it exists: two Sonnet agents read the queue and the branch for every ticket and cost a turn each; a closed
+ * Why it exists: two subagents read the queue and the branch for every ticket and cost a turn each; a closed
  * ticket, an open blocker, a gone path and a shared path are facts a script reads.
  */
 import { execFileSync } from "node:child_process";

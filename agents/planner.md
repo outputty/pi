@@ -1,7 +1,7 @@
 ---
 name: planner
 description: Plans one ticket that was sent back to planning without the user, in the plan skill's auto mode, and returns one line, PLANNED #<n> or NEEDS USER #<n>. Started only by a build coordinator, with the task "ticket <n>, auto, Why: <why>, What: <what>".
-model: claude-bridge/claude-opus-5-5
+model: antigravity-acp/gemini-4-neon
 thinking: medium
 systemPromptMode: append
 inheritProjectContext: true

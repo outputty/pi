@@ -18,8 +18,8 @@ The PR and the document's path (step 7).
 ## Steps
 
 1. **Grill the user with `ask`, one call per question and a `parent` for each follow-up.** Ask what the document must let `/plan` decide, what is already known, what is out of scope. Go on until every branch of the topic has an answer.
-2. **Split the topic into questions, one researcher each.** Start one read-only `subagent({ agent: "researcher", model: "claude-bridge/claude-sonnet-5-5", task })` per question (`claude-bridge/claude-haiku-5-5` for a lookup), briefed with its question, the sources it may read and the check that proves a finding. Run them in parallel in the background. Each agent returns its findings with the source of each.
-3. **Sort the findings into categories.** Use one `subagent({ agent: "delegate", model: "claude-bridge/claude-haiku-5-5", task })`.
+2. **Split the topic into questions, one researcher each.** Start one read-only `subagent({ agent: "researcher", model: "antigravity-acp/gemini-4-hydrogen", task })` per question, briefed with its question, the sources it may read and the check that proves a finding. Run them in parallel in the background. Each agent returns its findings with the source of each.
+3. **Sort the findings into categories.** Use one `subagent({ agent: "delegate", model: "antigravity-acp/gemini-4-hydrogen", task })`.
 4. **Validate each finding against its source yourself.** Redo, with a fresh agent, each question whose finding fails or cannot be validated. Run an agent on a finding only with its source.
 5. **Ask the user each question the findings raise, per step 1, and research the answers.**
 6. **Write `docs/research/<slug>.md`.** The topic, then each category with its findings, each with its source and how to validate it, then what stays unknown. Write into the document only findings that passed validation, and keep it to current findings; history stays in the PR.
@@ -27,7 +27,7 @@ The PR and the document's path (step 7).
 
 ## Guardrails
 
-- Run on `claude-bridge/claude-opus-5-5` with `--thinking high`.
+- Run on `antigravity-acp/gemini-4-neon` with `--thinking high`.
 - Name the source of every finding.
 
 ## Glossary

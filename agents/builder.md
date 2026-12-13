@@ -1,15 +1,15 @@
 ---
 name: builder
 description: Builds one ticket, or one layer of a stack ticket, to a reviewed PR, posts its report on the PR, and returns one verdict line. Started only by a build coordinator, with the task "ticket <n>, base <branch>, feature <branch>, complexity <rating>[, layer <k> of <m>: <title>][, below <branch>][, review from <branch>][, earlier <pr>,<pr>]", the layer part only for a stack. It merges its own PR once everything passes.
-model: antigravity-acp/gemini-4-neon
+model: antigravity-acp/gemini-4-hydrogen
 thinking: medium
 systemPromptMode: append
 inheritProjectContext: true
 inheritGlobalContext: false
 inheritSkills: false
 skills: ticket, typescript
-# Only the tools a builder calls, so Neon reads no definition of a tool it never uses.
-tools: read, bash, edit, write, lsp, subagent, bg_wait, contact_supervisor
+# Only the tools a builder calls, so Hydrogen reads no definition of a tool it never uses.
+tools: read, bash, edit, write, lsp, codemode, subagent, bg_wait, contact_supervisor
 allowNestedSubagents: true
 allowedAgents: review, oracle
 # Children load every ambient extension; only the coordinator asks the user.

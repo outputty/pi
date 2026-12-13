@@ -132,7 +132,7 @@ test("subagent model strings give thinking as provider/id:effort, the suffix pi-
   for (const name of ["build"]) {
     const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+@(low|medium|high)/, name);
-    assert.match(text, /claude-bridge\/claude-[a-z0-9.-]+:(low|medium|high)/, name);
+    assert.match(text, /antigravity-acp\/gemini-[a-z0-9.-]+:(low|medium|high)/, name);
   }
 });
 
@@ -178,13 +178,12 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     );
     // pi-subagents stops a run at 30 minutes unless its agent says otherwise; four neon builders died there mid-review.
     assert.equal(field("builder", "timeoutMs"), "5400000");
-    assert.equal(field("builder", "model"), "antigravity-acp/gemini-4-neon");
+    assert.equal(field("builder", "model"), "antigravity-acp/gemini-4-hydrogen");
     assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
-    // Blocker rulings run on Fable high and fall back to Neon high when Fable fails or returns no ruling.
+    // Blocker rulings run on Neon high with no Claude fallback.
     const buildSkill = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
-    assert.match(buildSkill, /claude-bridge\/claude-fable-5-2:high/);
-    assert.match(buildSkill, /run it again once with `antigravity-acp\/gemini-4-neon:high`/);
-    assert.doesNotMatch(buildSkill, /gemini-4-carbon/);
+    assert.match(buildSkill, /antigravity-acp\/gemini-4-neon:high/);
+    assert.doesNotMatch(buildSkill, /claude-bridge|gemini-4-carbon/);
     // A builder ran format and lint in checks.mjs, again in the push hook and again in its own gate: the push hook
     // and the merge gate now run them once each.
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
@@ -193,8 +192,12 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.doesNotMatch(ticket, /checks\.mjs|gate\.mjs/);
     assert.equal(field("review", "thinking"), "medium");
     assert.equal(field("builder", "thinking"), "medium");
-    // Neon read the definitions of tools a builder never calls; it gets only the ones it does.
-    assert.equal(field("builder", "tools"), "read, bash, edit, write, lsp, subagent, bg_wait, contact_supervisor");
+    // Hydrogen gets only the tools a builder calls, including codemode to batch reads/checks cleanly.
+    assert.equal(
+      field("builder", "tools"),
+      "read, bash, edit, write, lsp, codemode, subagent, bg_wait, contact_supervisor",
+    );
+    assert.equal(field("review", "tools"), "read, bash, lsp, codemode");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
     // Only the builder reports to the build session.
     assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
@@ -202,7 +205,7 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
 
   test("a ticket sent back is planned headless first, and only a run that needs the user becomes a plan tab forked from it", () => {
     // The planner asks the user nothing and starts only the plan skill's own scouts and oracle.
-    assert.equal(field("planner", "model"), "claude-bridge/claude-opus-5-5");
+    assert.equal(field("planner", "model"), "antigravity-acp/gemini-4-neon");
     assert.equal(field("planner", "excludeTools"), "ask, contact_supervisor, intercom");
     assert.equal(field("planner", "allowedAgents"), "scout, oracle");
     const plan = readFileSync(join(ROOT, "skills/plan/SKILL.md"), "utf8");
@@ -441,7 +444,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
     // The review only reads, so it carries no edit tools.
-    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, lsp$/m);
+    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, lsp, codemode$/m);
     for (const [name, text] of [
       ["ticket", ticket],
       ["build", readFileSync(join(SKILLS, "build/SKILL.md"), "utf8")],
@@ -489,12 +492,14 @@ describe("the skills name pi's tools, not another harness's", () => {
     // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
     assert.match(read("ticket"), /`VERDICT: HALT`: change no code before a ruling\. Your next call starts an oracle/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-hydrogen/);
+    assert.match(read("build"), /antigravity-acp\/gemini-4-hydrogen:medium/);
     assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
-    assert.match(read("build"), /claude-bridge\/claude-fable-5-2:high/);
+    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:high/);
     // 9 todo calls in 131 builder runs: the line was never followed.
     assert.doesNotMatch(read("ticket"), /todo/);
-    // The ticket is claimed once, by the coordinator; 29 of 131 builders claimed it.
-    assert.match(read("build"), /Claim it with `tickets\.mjs claim <n>`/);
+    // The ticket is claimed once, by the coordinator (via unwrap.mjs); 29 of 131 builders claimed it.
+    assert.match(read("build"), /unwrap\.mjs <n> --base/);
+    assert.match(read("build"), /tickets\.mjs claim <n>/);
     assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
     assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
   });
@@ -507,34 +512,50 @@ describe("the skills name pi's tools, not another harness's", () => {
       read("build/SKILL.md"),
       /`#<n>` for a ticket of one layer, and `#<n> L<k> of <m>` only for layer `k` of a stack/,
     );
-    assert.match(read("build/SKILL.md"), /\.worktrees\/ticket-<n> origin\/<start>/);
+    assert.match(read("build/SKILL.md"), /\.worktrees\/ticket-<n>` from `origin\/<start>`/);
     assert.match(read("ticket/references/build-layer.md"), /`<type>\(<scope>\): <title> \(#<n>\)`/);
     // Every line a run shows or returns goes through <run>, so none writes a layer for a ticket of one layer.
     for (const path of ["build/SKILL.md", "ticket/SKILL.md", "ticket/references/report.md"])
       assert.doesNotMatch(read(path), /#<n> L<k> (PR|review)|label: "#<n> L<k>/, path);
   });
 
-  test("building and review run on Neon at medium effort, sessions on Hydrogen, and blocker rulings on Fable with Neon fallback", () => {
+  test("every agent, skill, and script runs on Gemini with no Claude model calls", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
     assert.match(build, /\*\*Build session & orchestrator\*\*: `antigravity-acp\/gemini-4-hydrogen`/);
     assert.match(
       build,
-      /`antigravity-acp\/gemini-4-neon:medium`, for every layer, a `high` one included; pass no `model` to a builder/,
+      /`antigravity-acp\/gemini-4-hydrogen:medium`, for every layer, a `high` one included; pass no `model` to a builder/,
     );
     assert.match(
       build,
       /`antigravity-acp\/gemini-4-neon:medium`, which the builder starts; it finds, and the builder fixes\./,
     );
-    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
+    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-hydrogen$/m);
     assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
-    // The ticket skill names one model: the review's retry on Neon at high effort.
-    // Beyond that retry, the builder's blocked.md names the oracle's primary Fable model and its Neon fallback.
-    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)|gemini-4-carbon/);
-    assert.match(blocked, /model: "claude-bridge\/claude-fable-5-2:high"/);
-    assert.match(blocked, /run it again once with `model: "antigravity-acp\/gemini-4-neon:high"`/);
+    assert.match(readFileSync(join(ROOT, "agents/planner.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
+    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet|haiku)|gemini-4-carbon/);
+    assert.match(blocked, /model: "antigravity-acp\/gemini-4-neon:high"/);
     assert.match(ticket, /runs again once with `model: "antigravity-acp\/gemini-4-neon:high"`\./);
+
+    const walk = (dir) => {
+      const files = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (full === join(SKILLS, "init")) continue;
+          files.push(...walk(full));
+        } else if (/\.(md|mjs|ts|js)$/.test(entry.name)) {
+          files.push(full);
+        }
+      }
+      return files;
+    };
+    const CLAUDE_CALL = /claude-bridge\/|claude-(opus|sonnet|haiku|fable)|execFileSync\(\s*["']claude["']/;
+    for (const file of [...walk(join(ROOT, "agents")), ...walk(SKILLS)]) {
+      assert.doesNotMatch(readFileSync(file, "utf8"), CLAUDE_CALL, file);
+    }
   });
 
   test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {
