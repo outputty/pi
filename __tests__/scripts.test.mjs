@@ -169,6 +169,31 @@ describe("the build scripts read state and do only what is missing", () => {
     );
   });
 
+  test("a PR body in the template's shape passes, and one missing a part is refused by name before anything is pushed", async () => {
+    const prBody = await load(join(BUILD, "lib/pr-body.mjs"));
+    assert.deepEqual(prBody.missingParts(readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8")), []);
+    // #2336's body, as a builder wrote it.
+    const short = "Closes #2315\n\n## Solution\nEach engine subpath exports its settings type.";
+    assert.deepEqual(prBody.missingParts(short), [
+      "## Problem",
+      "## Assumptions",
+      "How to verify:",
+      "## Attempted",
+      "## Next",
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), "pr-body-"));
+    writeFileSync(join(dir, "pr.md"), short);
+    assert.throws(
+      () =>
+        node(
+          join(BUILD, "layer.mjs"),
+          ["publish", "--base", "main", "--title", "t", "--body-file", join(dir, "pr.md")],
+          { cwd: dir },
+        ),
+      /lacks ## Problem, ## Assumptions, How to verify:, ## Attempted, ## Next/,
+    );
+  });
+
   test("a merge only merges: it links a stack first, merges it once and closes every ticket its PRs close", () => {
     const layer = readFileSync(join(BUILD, "layer.mjs"), "utf8");
     // The builder typechecked and tested its branch and the review passed it; a gate at merge took 2-13 minutes a PR.
