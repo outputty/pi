@@ -377,7 +377,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /Self-check before the review/);
     assert.match(ticket, /are your whole bar: add no check, gate or scope above them/);
     // Builders ran the whole suite about 300 times in one build: each edit runs only the tests it reaches.
-    assert.match(ticket, /after each edit, run only the tests it reaches: the test file you changed/);
+    assert.match(ticket, /After each edit, run only the tests it reaches: the test file you changed/);
     assert.match(ticket, /Run no typecheck, format, lint, whole suite or gate while editing/);
     // Code is typechecked, tested and reviewed before its merge, so the merge only merges.
     assert.match(ticket, /It merges and closes your ticket; it runs no checks/);
@@ -396,7 +396,7 @@ describe("the skills name pi's tools, not another harness's", () => {
       /the first check runs the Solution's program as the user would/,
     );
     // A review per layer stays: 6 of the 9 HALTs in one build came from reviews of intermediate stack layers.
-    assert.match(ticket, /\*\*Review\*\*, once, with the repo's own `review` skill in `\.pi\/skills\/review\/`/);
+    assert.match(ticket, /\*\*Review once, with the repo's own `review` skill in `\.pi\/skills\/review\/`\.\*\*/);
     // A simple layer below the top skips its review: none of the 9 HALTs of one build fell on a simple layer.
     assert.match(ticket, /When your task rates the layer `complexity simple` and it is not the top layer/);
     assert.match(ticket, /\[, earlier <pr>,<pr>\]/);
@@ -512,10 +512,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(report, /Return exactly one line and nothing else: `VERDICT: MERGED <run> PR <pr> - /);
     // PASS PRs waited on the coordinator to merge them: a builder started with `merge` merges its own PR through the gate.
     const ticketSkill = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
-    assert.match(
-      ticketSkill,
-      /\*\*Merge\*\*, once the review passed.*`node \.\.\/build\/scripts\/layer\.mjs merge <pr>`/,
-    );
+    assert.match(ticketSkill, /\*\*Merge once the review passed.*`node \.\.\/build\/scripts\/layer\.mjs merge <pr>`/);
     const coordinator = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     // The coordinator never merges: each builder merges its own PR.
     assert.match(coordinator, /you never merge a PR: each builder merges its own, into the feature branch only/);

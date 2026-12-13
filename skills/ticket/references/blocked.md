@@ -1,6 +1,8 @@
 # When the build cannot go on
 
-## Settle a ruling
+What a builder does when the ticket leaves a ruling open, a principles finding stands, a premise breaks or a question comes up.
+
+## 1. Settle a ruling
 
 A ruling the ticket leaves open is settled from a source, in this order:
 
@@ -15,7 +17,7 @@ Take the answer a source states, and record `Inferred: <ruling> - <source>` in t
 
 When no source and no trial settles it, take the simpler shape and defer the rest per Amend or defer.
 
-## Amend or defer
+## 2. Amend or defer
 
 The builder decides a ticket's scope itself: it chooses between amending, folding in and filing a new ticket on its own judgement.
 
@@ -24,17 +26,17 @@ The builder decides a ticket's scope itself: it chooses between amending, foldin
 - File every ticket with `tickets.mjs file` in the template's whole shape: a part whose outcome is decided is `ready`; a part with an undecided outcome lists its open questions under **Assumptions**, which files it `needs-planning`.
 - A finding on `principles.md` is ruled and fixed in the build, per Principles halt; it goes to planning only on `ASK USER` or `REACHES`.
 
-## Principles halt
+## 3. Principles halt
 
 When a finding on `principles.md` stands, from a review's `VERDICT: HALT` or your own reading, get a ruling before you change code and keep building: ask the coordinator with `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the principle line, or the rule the review names> at <file:line>; options: <each fix>; recommend: <one>" })`. On `ANSWER: <ruling>`, apply it on the same branch, run the Done when checks again, and record it on the ticket: add `<ruling> - <source>` under **Decisions** with `gh issue edit`, and `Amended: <ruling> - <source>` in the PR's Assumptions and your return. Send the ticket back per Send a ticket back, and return `HALT <n>`, only on `ASK USER` or `REACHES <tickets>`: a ruling the user must make, or a fix that changes merged code or another open ticket.
 
 The planner and the reviews judge each ruling, ticket and change against `principles.md`.
 
-## Send a ticket back
+## 4. Send a ticket back
 
 Send a ticket back, cut or halted with `tickets.mjs send-back <n> --why "<the premise, ruling or constraint that stops the build, with the ticket line or `file:line`>" --what "<what the ticket now needs: the work left, the choice planning must make, the tickets it touches>"`, which posts the `needs-planning:` comment, and return `HALT <n>` to the coordinator, which tells the user; the coordinator re-plans it with a headless planner, and opens a plan session for the user only when that planner needs them. The script takes a send-back or a plan prompt that carries a Why and a What. Return to the coordinator.
 
-## Blocked mid-build
+## 5. Blocked mid-build
 
 When the code differs from what the plan assumed, such as a change that did not exist at plan time, read the kept plan file (Settle a ruling, 4) for why the plan assumed it, compare the difference with the ticket's Done when checks and decide between going on and pushing back.
 
@@ -43,7 +45,7 @@ When the code differs from what the plan assumed, such as a change that did not 
 - When nothing can ship: halt the ticket. Commit and push the work so far, comment the state and the blocker on the ticket, label it `needs-planning`, and return to the coordinator.
 - On a false premise that nothing severs: comment the findings, close the ticket's PR (a `stack` ticket closes its layer PRs), send the ticket back, and return.
 
-## Questions
+## 6. Questions
 
 Before any question to the user, read the open, unparked tickets that follow this one (the tickets it blocks, the others in its stack, any that names its files or terms) and answer it from their bodies. Work a following ticket's Done when checks carry stays with that ticket: close this one with the comment `left to #<m>: <the part>`. A gate such as a budget that those checks state is the gate.
 
