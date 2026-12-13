@@ -1,67 +1,82 @@
-/** Which of the listed tickets the build starts now, and why each other one waits or goes back. */
+/** Which of the listed tickets the build starts now, in which batches, and why each other one waits or goes back. */
+
+/** Tickets one builder builds in one session, one stacked PR each. */
+export const BATCH_SIZE = 3;
 
 /**
- * Splits tickets into the ones to start now and the ones to skip, each with its reason.
+ * Splits tickets into batches to build now and the ones to skip, each with its reason.
  *
- * The first ticket that can be built is taken, and so is each later one that shares no path with a ticket already
- * taken, because two tickets that edit one path cannot run in parallel.
+ * Tickets that edit a shared path go into one batch, built in order by one builder as the layers of one stack, so
+ * they never conflict; a ticket that shares no path starts its own batch. A batch holds at most `BATCH_SIZE`
+ * tickets, and a `stack` ticket, already several layers, is a batch alone; a ticket that would join a full batch or a
+ * stack waits.
  *
  * Args:
- *   infos: the tickets in build order, each { number, closed, onFeature, openBlockers, gone, paths }.
+ *   infos: the tickets in build order, each { number, closed, onFeature, openBlockers, gone, paths, stack }.
  *
  * Returns:
- *   { take: number[], skip: { ticket, reason, why }[] }; reason is "done", "blocked", "outdated" or "overlap".
+ *   { batches: number[][], take: number[], skip: { ticket, reason, why }[] }; take lists every batched ticket in
+ *   order; reason is "done", "blocked", "outdated" or "overlap".
  *
  * Examples:
- *   orchestratePick([{ number: 1, closed: false, onFeature: false, openBlockers: [], gone: [], paths: ["a.ts"] }])
- *   // { take: [1], skip: [] }
+ *   orchestratePick([ticket 1 on a.ts, ticket 2 on a.ts, ticket 3 on b.ts])
+ *   // { batches: [[1, 2], [3]], take: [1, 2, 3], skip: [] }
  */
 export function orchestratePick(infos) {
-  const decisions = decideTickets(infos);
-  return { take: takenNumbers(decisions), skip: skippedEntries(decisions) };
+  const { batches, skip } = placeTickets(infos);
+  return {
+    batches: batches.map((batch) => batch.map((info) => info.number)),
+    take: batches.flat().map((info) => info.number),
+    skip,
+  };
 }
 
-/** Decides each ticket in order against the tickets taken before it. */
-function decideTickets(infos) {
-  const decisions = [];
+/** Places each ticket in order: into a batch it shares a path with, into a new batch, or into the skip list. */
+function placeTickets(infos) {
+  const batches = [];
+  const skip = [];
   for (const info of infos) {
-    const takenBefore = decisions.filter((decision) => !decision.rejection).map((decision) => decision.info);
-    decisions.push({ info, rejection: findRejection(info, takenBefore) });
+    const rejection = findRejection(info) ?? placementRejection(info, batches);
+    if (rejection) skip.push({ ticket: info.number, ...rejection });
   }
-  return decisions;
+  return { batches, skip };
 }
 
-/** The numbers of the tickets with no rejection. */
-function takenNumbers(decisions) {
-  return decisions.filter((decision) => !decision.rejection).map((decision) => decision.info.number);
-}
-
-/** One entry per rejected ticket, with its reason and why. */
-function skippedEntries(decisions) {
-  return decisions
-    .filter((decision) => decision.rejection)
-    .map((decision) => ({ ticket: decision.info.number, ...decision.rejection }));
-}
-
-/** The reason a ticket cannot start now, or null when it can. */
-function findRejection(info, takenBefore) {
+/** The reason a ticket cannot start at all, or null when it can. */
+function findRejection(info) {
   // A closed ticket, or one a merged PR on the feature branch closes, has nothing left to build.
   if (info.closed || info.onFeature) return { reason: "done", why: "closed, or its PR merged into the feature branch" };
   // An open blocker means the ticket is not buildable yet, so it waits.
   if (info.openBlockers.length) return { reason: "blocked", why: "open blockers " + listNumbers(info.openBlockers) };
   // A path the plan read that is gone from the feature branch breaks a premise, so planning decides.
   if (info.gone.length) return { reason: "outdated", why: info.gone.join(", ") + " gone from the feature branch" };
-  const overlap = findOverlap(info, takenBefore);
-  // Two tickets that edit one path cannot run in parallel without a merge conflict, so the later one waits.
-  if (overlap) return { reason: "overlap", why: overlap.path + " is also in #" + overlap.ticket };
   return null;
 }
 
-/** The first path the ticket shares with an earlier taken ticket, and that ticket's number; null when none. */
-function findOverlap(info, takenBefore) {
-  for (const other of takenBefore) {
-    const path = info.paths.find((candidate) => other.paths.includes(candidate));
-    if (path) return { path, ticket: other.number };
+/** Adds the ticket to the batch it shares a path with, or to a new one; returns why it waits when it cannot join. */
+function placementRejection(info, batches) {
+  const shared = findOverlap(info, batches);
+  if (!shared) {
+    batches.push([info]);
+    return null;
+  }
+  // A stack ticket is several layers already, and a full batch is as long as one session builds well.
+  if (info.stack || shared.batch.some((other) => other.stack) || shared.batch.length >= BATCH_SIZE)
+    return {
+      reason: "overlap",
+      why: shared.path + " is also in #" + shared.ticket + ", whose batch is full or a stack",
+    };
+  shared.batch.push(info);
+  return null;
+}
+
+/** The first batch holding a ticket that shares a path with this one, with that path and ticket; null when none. */
+function findOverlap(info, batches) {
+  for (const batch of batches) {
+    for (const other of batch) {
+      const path = info.paths.find((candidate) => other.paths.includes(candidate));
+      if (path) return { batch, path, ticket: other.number };
+    }
   }
   return null;
 }

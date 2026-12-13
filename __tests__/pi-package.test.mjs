@@ -437,7 +437,11 @@ describe("the skills name pi's tools, not another harness's", () => {
 
   test("build, ticket and review run on the todo list", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
-    assert.match(read("build"), /Unwrap a ticket when its todo starts/);
+    assert.match(read("build"), /Unwrap a batch when it starts/);
+    // Parallel builders on overlapping tickets resolved each other's conflicts: one builder builds a batch as one stack.
+    assert.match(read("build"), /with the task `batch <a>,<b>,<c>, base <base>, feature <branch>`/);
+    assert.match(read("build"), /with `<k>` 1 unless the first message names `builders <k>`/);
+    assert.match(read("ticket"), /When your task names `batch <a>,<b>,…`, those tickets share files/);
     // The user's todo list holds the tickets alone, each showing its builder's latest line.
     assert.match(read("build"), /one todo per ticket, its subject `#<n> <ticket title>`/);
     assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
@@ -501,8 +505,12 @@ describe("the skills name pi's tools, not another harness's", () => {
       /`claude-bridge\/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet/,
     );
     assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: claude-bridge\/claude-sonnet-5-5$/m);
-    // The ticket skill, which the Sonnet builder follows, names no other model: a review that fails runs again as it was.
-    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)|gemini/);
+    // The ticket skill names one model: the review's fallback when Opus is unavailable, Neon at high effort.
+    assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet)/);
+    assert.match(
+      ticket,
+      /runs again once with `model: "antigravity-acp\/gemini-4-neon:high"`: when Opus is unavailable/,
+    );
   });
 
   test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {
