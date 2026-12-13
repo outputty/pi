@@ -11,7 +11,7 @@ skills: ticket, typescript
 allowNestedSubagents: true
 allowedAgents: review
 # Children load every ambient extension; only the coordinator asks the user.
-excludeTools: ask, intercom, ask_advisor
+excludeTools: ask, intercom, ask_advisor, bg_run, bg_run_pi_attested, bg_status, bg_logs, bg_kill
 timeoutMs: 5400000
 ---
 
