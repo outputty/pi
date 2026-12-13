@@ -362,7 +362,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /after each edit, run only the tests it reaches: the test file you changed/);
     assert.match(ticket, /Run no typecheck, format, lint, whole suite or gate while editing/);
     // PR #2258 merged with its head failing a doc example: the merge gates the head itself.
-    assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /runs the repo's whole gate at the PR's head/);
+    assert.match(ticket, /It runs the repo's whole gate at your head, merges, and closes your ticket/);
     assert.match(ticket, /Hold for a failing test only when it is new at your head/);
     // The review proves the fact the change is safe because of, where a reference search stops.
     assert.match(review, /Name the one fact the change is safe because of and prove it with a run/);
@@ -448,8 +448,8 @@ describe("the skills name pi's tools, not another harness's", () => {
     // A foreground review child loads no extension tools, so 47 of 74 first launches failed on todo or lsp.
     assert.doesNotMatch(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /\btodo\b/);
     assert.match(
-      readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
-      /layer\.mjs merge <top PR> --stack --into <branch>/,
+      readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8"),
+      /layer\.mjs merge <top PR> --stack --into <feature>/,
     );
     // Format and lint run in the push hook and the whole gate at the merge; the review runs neither.
     assert.match(read("ticket"), /Run no typecheck, format, lint, whole suite or gate while editing/);
@@ -514,11 +514,13 @@ describe("the skills name pi's tools, not another harness's", () => {
     const ticketSkill = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     assert.match(
       ticketSkill,
-      /\*\*Merge\*\*, only when your task names `merge`.*`node \.\.\/build\/scripts\/layer\.mjs merge <pr>`/,
+      /\*\*Merge\*\*, once the review passed.*`node \.\.\/build\/scripts\/layer\.mjs merge <pr>`/,
     );
     const coordinator = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
-    assert.match(coordinator, /\[, earlier <pr>,<pr>\]\[, merge\]"/);
-    assert.match(coordinator, /On `MERGED` the builder merged its PR and closed its ticket/);
+    // The coordinator never merges: each builder merges its own PR.
+    assert.match(coordinator, /you never merge a PR: each builder merges its own through the gate/);
+    assert.doesNotMatch(coordinator, /layer\.mjs merge/);
+    assert.match(coordinator, /On `MERGED` the builder merged its PR through the gate and closed its ticket/);
     assert.match(build, /never read a builder's output with `subagent_result`;/);
     // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
     assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
