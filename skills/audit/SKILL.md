@@ -1,7 +1,6 @@
 ---
 name: audit
 description: 'Audits code against the code rules, read-only, and produces one report: findings with file:line, questions and a refactor plan. Use for /skill:audit, "audit this", or when the user names folders or files to check against the rules.'
-argument-hint: "[<folder or file> ...]"
 ---
 
 # Audit code against the rules

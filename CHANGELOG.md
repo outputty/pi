@@ -1,5 +1,13 @@
 # @outputty/pi
 
+## 0.38.0
+
+- Slim `system/rules.md`, drop the `Other:` contradiction with `@outputty/piqa`, and stop duplicating tool guidelines already registered by `file-changes.ts` and `lsp.ts`.
+- Set `inheritGlobalContext: false` on `builder`, `planner`, and `review` subagents so interactive reply formatting (`## Recap`, `**Objection:**`, `## Questions`) stays out of subagent runs, while inlining minimal security, principles, and code rules.
+- Drop the redundant `templates/rules/typescript.md` path rule (agents already load the `typescript` skill) and stop loading repo `.claude/rules` from `templates/rules.json`.
+- Fix `extensions/file-changes.ts` so `=>`/`>=`/`->` inside `bash` commands are not mistaken for file redirects, and treat absolute `.../tmp/` paths and `.../outputty-builders` as scratch.
+- Remove non-standard `argument-hint` frontmatter from `audit`, `prototype`, and `research` skills, and enforce Pi Agent Skills frontmatter validation in `__tests__/pi-package.test.mjs`.
+
 ## 0.37.0
 
 - A ticket's Done when names no repo-wide gate such as `pnpm check`; a builder meets a leftover gate line with its typecheck and related tests.

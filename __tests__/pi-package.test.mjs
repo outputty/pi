@@ -56,13 +56,26 @@ describe("outputty loads as a pi package", () => {
       );
   });
 
-  test("every skill's frontmatter names its folder and describes it", () => {
+  test("every skill's frontmatter names its folder, describes it, and uses only Agent Skills spec fields", () => {
+    const ALLOWED = new Set([
+      "name",
+      "description",
+      "license",
+      "compatibility",
+      "metadata",
+      "allowed-tools",
+      "disable-model-invocation",
+    ]);
     assert.equal(skillNames.length, 12);
     for (const name of skillNames) {
       const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
       const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
       assert.match(frontmatter, new RegExp("^name: " + name + "$", "m"), name);
       assert.match(frontmatter, /^description: .{20,1024}$/m, name);
+      for (const line of frontmatter.split("\n")) {
+        const key = /^([a-z0-9-]+):/.exec(line)?.[1];
+        if (key) assert.ok(ALLOWED.has(key), `${name}: non-standard frontmatter key "${key}"`);
+      }
     }
   });
 
@@ -82,14 +95,14 @@ describe("outputty loads as a pi package", () => {
       assert.match(rules, new RegExp("\\*\\*" + habit + "\\*\\*"), habit);
   });
 
-  test("the rules name the tool for each job: edit to change a file, read to read one, parallel calls, codemode for a chain", () => {
+  test("the rules keep tool usage concise without contradicting piqa or duplicating extension promptGuidelines", () => {
     const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
-    assert.match(rules, /\*\*Change a file with `edit`\*\*: put every change to one file in one `edit` call's `edits`/);
-    assert.match(rules, /Never change a file through `bash`/);
-    assert.match(rules, /\*\*Read a file with `read`\*\*/);
-    assert.match(rules, /make them all as parallel tool calls in the same reply/);
-    assert.match(rules, /\*\*Plan the edits, then apply them in one go\*\*/);
-    assert.match(rules, /run them as one `codemode` script: only the script's output reaches your context/);
+    assert.match(rules, /\*\*Read once with `read`\*\*/);
+    assert.match(rules, /never read files through `bash`/);
+    assert.match(rules, /one `edit` call/);
+    assert.match(rules, /`codemode`/);
+    assert.doesNotMatch(rules, /End every question's options with `Other:/);
+    assert.match(rules, /leave out an `Other` option/);
   });
 
   test("the tracker is a template init copies into each repo's .agents/skills, and build and ticket read the repo's copy", () => {
@@ -105,15 +118,12 @@ describe("outputty loads as a pi package", () => {
       );
   });
 
-  test("the typescript rule loads the typescript skill for TypeScript files, and init links it with a rules.json that drops Claude's user rules", () => {
-    const rule = readFileSync(join(ROOT, "templates/rules/typescript.md"), "utf8");
-    assert.match(rule, /^paths: \[.*"\*\*\/\*\.ts".*"\*\*\/tsconfig\*\.json".*\]$/m);
-    assert.match(rule, /^skills: typescript$/m);
+  test("rules.json drops both user and repo Claude rules, and init links AGENTS.md and rules.json without duplicate typescript rule", () => {
     const config = JSON.parse(readFileSync(join(ROOT, "templates/rules.json"), "utf8"));
-    assert.ok(!config.sources.some((source) => source.scope === "user" && source.kind === "claude"));
+    assert.ok(!config.sources.some((source) => source.kind === "claude"));
     const init = readFileSync(join(SKILLS, "init/SKILL.md"), "utf8");
-    assert.match(init, /ln -s <root>\/templates\/rules\/typescript\.md ~\/\.pi\/agent\/rules\/typescript\.md/);
     assert.match(init, /ln -s <root>\/templates\/rules\.json ~\/\.pi\/agent\/rules\.json/);
+    assert.doesNotMatch(init, /rules\/typescript\.md/);
   });
 });
 
@@ -140,19 +150,20 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.ok("pi-subagents" in pkg.dependencies && "pi-intercom" in pkg.dependencies);
   });
 
-  test("each agent names its file, reads the global rules, and gets its own skills and TypeScript", () => {
+  test("each agent names its file, skips global interactive rules, and gets its own skills and TypeScript", () => {
     assert.deepEqual(readdirSync(AGENTS).sort(), ["builder.md", "planner.md", "review.md"]);
     for (const [name, skill] of [
       ["builder", "ticket"],
       ["planner", "plan"],
     ]) {
       assert.equal(field(name, "name"), name);
-      assert.equal(field(name, "inheritGlobalContext"), "true", name);
+      assert.equal(field(name, "inheritGlobalContext"), "false", name);
       const skills = field(name, "skills").split(", ");
       assert.ok(skills.includes(skill) && skills.includes("typescript"), name);
       // The review agent's review skill is the repo's own, in .pi/skills/review/, written by create-review-skill.
       for (const skill of skills.filter((each) => each !== "review")) assert.ok(skillNames.includes(skill), skill);
     }
+    assert.equal(field("review", "inheritGlobalContext"), "false", "review");
   });
 
   test("the builder starts only review agents and never asks the user; the review agent starts none", () => {
@@ -278,11 +289,9 @@ describe("the skills name pi's tools, not another harness's", () => {
       );
   });
 
-  test("every session looks code up through its language's server, and the skills' navigation steps name it", () => {
-    assert.match(
-      readFileSync(join(ROOT, "system/rules.md"), "utf8"),
-      /\*\*Language server first\*\*: before searching code, find the language server for its language: the `lsp` tool covers TypeScript and JavaScript/,
-    );
+  test("the lsp extension guides TypeScript lookups and the skills' navigation steps name it", () => {
+    const lsp = readFileSync(join(ROOT, "extensions/lsp.ts"), "utf8");
+    assert.match(lsp, /Use lsp, not rg or grep/);
     const read = (path) => readFileSync(join(SKILLS, path), "utf8");
     assert.match(
       read("ticket/SKILL.md"),

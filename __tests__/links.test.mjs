@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
@@ -19,12 +19,12 @@ function startPi(agentDir) {
 }
 
 describe("pi links outputty's rules into its agent folder when it loads the package", () => {
-  test("a fresh agent folder gets AGENTS.md, rules/typescript.md and rules.json linked into the package", () => {
+  test("a fresh agent folder gets AGENTS.md and rules.json linked into the package, without duplicate rules/typescript.md", () => {
     const agentDir = mkdtempSync(join(tmpdir(), "outputty-links-"));
     startPi(agentDir);
     assert.equal(readlinkSync(join(agentDir, "AGENTS.md")), join(ROOT, "system/rules.md"));
-    assert.equal(readlinkSync(join(agentDir, "rules/typescript.md")), join(ROOT, "templates/rules/typescript.md"));
     assert.equal(readlinkSync(join(agentDir, "rules.json")), join(ROOT, "templates/rules.json"));
+    assert.equal(existsSync(join(agentDir, "rules/typescript.md")), false);
   });
 
   test("an AGENTS.md the user wrote stays as it is, and the other links are still made", () => {

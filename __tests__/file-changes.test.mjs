@@ -76,6 +76,13 @@ test("a bash command that writes a file outside tmp/ is refused with the edit ca
   );
   assert.equal(await run('rg -n "a > b" src | head; sed -n 1,40p src/a.ts; git fetch -q 2>/dev/null'), undefined);
   assert.equal(await run("pnpm exec prettier --write src/a.ts"), undefined);
+  // JS arrow functions / comparisons and absolute repo tmp/ or outputty-builders cap files run as sent.
+  assert.equal(await run("node -e 'const ok = (x) => x >= 1 && x => !x.clean; console.log(ok(2))'"), undefined);
+  assert.equal(await run("node tmp/a.mjs > /Users/me/repo/tmp/out.txt"), undefined);
+  assert.equal(
+    await run('printf 2 > "$(git rev-parse --path-format=absolute --git-common-dir)/outputty-builders"'),
+    undefined,
+  );
   // Only bash is checked: edit and write are the routes this sends changes to.
   assert.equal(await handlers.tool_call({ toolName: "write", input: { path: "src/a.ts" } }), undefined);
 });

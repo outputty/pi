@@ -1,7 +1,6 @@
 ---
 name: prototype
 description: 'Prototypes an idea or a ticket on a prototype branch: tests first, existing patterns, anything new stubbed. Use for /skill:prototype, "prototype this", or when the user wants to see an idea working before it is planned.'
-argument-hint: "<idea> | <ticket#>"
 ---
 
 # Prototype an idea on a branch
