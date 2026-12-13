@@ -27,6 +27,7 @@ describe("outputty loads as a pi package", () => {
       "./extensions/links.ts",
       "./extensions/subagents.ts",
       "./extensions/builder-runs.ts",
+      "./extensions/gate-priority.ts",
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",
