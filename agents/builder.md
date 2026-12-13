@@ -8,6 +8,8 @@ inheritProjectContext: true
 inheritGlobalContext: true
 inheritSkills: false
 skills: ticket, typescript
+# Only the tools a builder calls, so Neon reads no definition of a tool it never uses.
+tools: read, bash, edit, write, lsp, subagent, bg_wait, contact_supervisor
 allowNestedSubagents: true
 allowedAgents: review
 # Children load every ambient extension; only the coordinator asks the user.
