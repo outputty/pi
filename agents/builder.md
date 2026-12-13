@@ -1,8 +1,8 @@
 ---
 name: builder
 description: Builds one ticket, or one layer of a stack ticket, to a reviewed PR, posts its report on the PR, and returns one verdict line. Started only by a build coordinator, with the task "ticket <n>, base <branch>, feature <branch>, complexity <rating>[, layer <k> of <m>: <title>][, below <branch>][, review from <branch>][, earlier <pr>,<pr>]", the layer part only for a stack, or "batch <a>,<b>,…, base <branch>, feature <branch>" for tickets that share files, built in order as one stack. It merges its own PR once everything passes.
-model: claude-bridge/claude-sonnet-5-5
-thinking: low
+model: antigravity-acp/gemini-4-neon
+thinking: medium
 systemPromptMode: append
 inheritProjectContext: true
 inheritGlobalContext: true
