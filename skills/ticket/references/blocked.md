@@ -53,4 +53,4 @@ When no following ticket settles it, start an oracle as in Principles halt, nami
 
 - a fix fails twice after a real diagnosis (give both diagnoses).
 
-Apply its ruling where it changes a step; on `ASK USER`, ask the coordinator as in Principles halt. When the coordinator's reply does not come, finish every todo the question does not touch, then return `BLOCKED: <question>`; the coordinator restarts you with the answer.
+Apply its ruling where it changes a step; on `ASK USER`, ask the coordinator as in Principles halt. When the coordinator's reply does not come, finish every part the question does not touch, then return `BLOCKED: <question>`; the coordinator restarts you with the answer.

@@ -439,16 +439,16 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
   });
 
-  test("build, ticket and review run on the todo list", () => {
+  test("build, ticket and review run without a todo list: GitHub shows each ticket's state", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.match(read("build"), /Unwrap a batch when it starts/);
     // Parallel builders on overlapping tickets resolved each other's conflicts: one builder builds a batch as one stack.
     assert.match(read("build"), /with the task `batch <a>,<b>,<c>, base <base>, feature <branch>`/);
     assert.match(read("build"), /with `<k>` 1 unless the first message names `builders <k>`/);
     assert.match(read("ticket"), /When your task names `batch <a>,<b>,…`, those tickets share files/);
-    // The user's todo list holds the tickets alone, each showing its builder's latest line.
-    assert.match(read("build"), /one todo per ticket, its subject `#<n> <ticket title>`/);
-    assert.match(read("build"), /Layers, reviews, merges, fixes and blockers are never todos of their own/);
+    // Neon reaches pi's tools through the Antigravity bridge, which carries no `todo`: the coordinator made 0 todo calls.
+    assert.doesNotMatch(read("build"), /todo|activeForm/);
+    assert.match(read("build"), /A ticket still to start is open and unassigned/);
     assert.match(read("ticket"), /You alone report to the coordinator/);
     // A run's status row names its ticket.
     assert.match(read("build"), /label: "<run>"/);
@@ -499,7 +499,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     assert.match(
       build,
-      /`claude-bridge\/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes on Sonnet/,
+      /`claude-bridge\/claude-opus-5-5:medium`, which the builder starts; it finds, and the builder fixes\./,
     );
     assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
     // The ticket skill names one model: the review's fallback when Opus is unavailable, Neon at high effort.
@@ -530,16 +530,13 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.doesNotMatch(coordinator, /layer\.mjs merge/);
     assert.match(coordinator, /On `MERGED` the builder merged its PR and closed its ticket/);
     assert.match(build, /never read a builder's output with `subagent_result`;/);
-    // The coordinator unblocks builders first and shows progress in the todo list, not in replies.
-    assert.match(build, /you unblock builders quickly and show the user the progress through the todo list/);
-    assert.match(
-      build,
-      /show progress through the todo list alone: write text to the user only to answer a question they asked/,
-    );
+    // The coordinator unblocks builders first; GitHub shows progress, and the user hears only questions that need them.
+    assert.match(build, /GitHub shows the progress: a claimed ticket is assigned, a merged one is closed with its PR/);
+    assert.match(build, /write text to the user only to answer a question they asked or to ask one that needs them/);
     assert.match(build, /Answer a builder's `contact_supervisor` question before any other step/);
     assert.match(
       readFileSync(join(ROOT, "system/rules.md"), "utf8"),
-      /a build coordinator, which shows progress in its todo list, or a subagent whose skill fixes its last line - with `## Recap`/,
+      /a build coordinator, which writes only to answer or ask a question, or a subagent whose skill fixes its last line - with `## Recap`/,
     );
   });
 });
