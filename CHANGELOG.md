@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.30.0
+
+- A merge only merges: `layer.mjs merge` links a stack, merges it and closes its tickets, with no gate and no lock. The builder runs the typecheck once and the tests related to its changed files before its review, and runs no knip and no full `pnpm check`. `gate-priority.ts` is removed.
+- Every ticket carries a `feature:<slug>` label for the feature branch it targets: `tickets.mjs file` requires `--feature`, `tickets.mjs tag` labels an existing ticket, `tickets.mjs list --feature` filters, and a build with no ticket numbers takes its feature's tickets alone. The project board and `board.mjs` are removed.
+- `layer.mjs publish` and `merge` refuse a PR body that lacks a part of `.github/PULL_REQUEST_TEMPLATE.md`.
+
 ## 0.29.0
 
 ### Minor Changes
