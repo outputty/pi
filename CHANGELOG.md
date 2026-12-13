@@ -1,5 +1,9 @@
 # @outputty/pi
 
+## 0.31.0
+
+- "Show me tickets" lists the features with a buildable ticket now: `tickets.mjs features` prints each with its buildable, blocked and needs-planning counts, the most buildable first.
+
 ## 0.30.0
 
 - A merge only merges: `layer.mjs merge` links a stack, merges it and closes its tickets, with no gate and no lock. The builder runs the typecheck once and the tests related to its changed files before its review, and runs no knip and no full `pnpm check`. `gate-priority.ts` is removed.
