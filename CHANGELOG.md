@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.26.0
+
+### Minor Changes
+
+- Under `GO-AHEAD` the build coordinator starts each builder with `merge`. After its review and fixes, the builder runs `layer.mjs merge`, which gates its head, merges and closes the ticket, and returns `VERDICT: MERGED`. The coordinator keeps READY, the ledger and reconcile.
+
 ## 0.25.0
 
 ### Minor Changes

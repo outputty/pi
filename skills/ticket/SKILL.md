@@ -24,11 +24,12 @@ Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, po
   - `VERDICT: HALT`: your next call is `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the principle line, or the rule the review names> at <file:line>; options: <each fix>; recommend: <one>" })`; change no code before its answer. Apply the ruling per [references/blocked.md](references/blocked.md#principles-halt), then fix the other findings as on `PASS`.
   - `VERDICT: PASS`: fix every finding it reports, one commit per axis that names the findings it fixes. Ask the coordinator about each finding that `needs a ruling`, and apply the ruling yourself.
   - After the fixes, run the tests of the files you touched, push, and rewrite the PR body from the code. No re-review follows.
-- [ ] 9. Report per [references/report.md](references/report.md): post the full report as a PR comment, then return one line and nothing else, `VERDICT: PASS <run> PR <pr> - <what shipped>` or `HALT <n> - <why>`.
+- [ ] 9. **Merge**, only when your task names `merge` and the review passed (or its ruling is applied) and its fixes are pushed: `node ../build/scripts/layer.mjs merge <pr>`, or `layer.mjs merge <top PR> --stack --into <feature>` on a stack's top layer. It runs the repo's whole gate at your head, merges, and closes your ticket. On `gate failed`, fix the new failures it names, push, and run it again; on a merge conflict, merge `origin/<feature>`, run the tests of the files it touched, push, and run it again.
+- [ ] 10. Report per [references/report.md](references/report.md): post the full report as a PR comment, then return one line and nothing else, `VERDICT: MERGED <run> PR <pr> - <what shipped>` after step 9, else `VERDICT: PASS <run> PR <pr> - <what shipped>` or `HALT <n> - <why>`.
 
 ## Do
 
-- Leave claiming, merging and `READY` handoffs to the coordinator.
+- Leave claiming and `READY` handoffs to the coordinator, and merging too unless your task names `merge`.
 - Hold for a failing test only when it is new at your head: a test the base already fails gets one line of your report and its own ticket.
 - You alone report to the coordinator, with your verdict line; your review agent reports only to you.
 - When you cannot go on, ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` per [references/blocked.md](references/blocked.md#questions); its reply is `ANSWER: <ruling>`.
