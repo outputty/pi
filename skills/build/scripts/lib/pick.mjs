@@ -1,45 +1,36 @@
-/** Which of the listed tickets the build starts now, in which batches, and why each other one waits or goes back. */
-
-/** Tickets one builder builds in one session, one stacked PR each. */
-export const BATCH_SIZE = 3;
+/** Which of the listed tickets the build starts now, and why each other one waits or goes back. */
 
 /**
- * Splits tickets into batches to build now and the ones to skip, each with its reason.
+ * Splits tickets into the ones to start now and the ones to skip, each with its reason.
  *
- * Tickets that edit a shared path go into one batch, built in order by one builder as the layers of one stack, so
- * they never conflict; a ticket that shares no path starts its own batch. A batch holds at most `BATCH_SIZE`
- * tickets, and a `stack` ticket, already several layers, is a batch alone; a ticket that would join a full batch or a
- * stack waits.
+ * Each ticket is one builder and one PR. A ticket that shares a path with one started before it waits for that
+ * one's merge, so two builders never edit the same file.
  *
  * Args:
- *   infos: the tickets in build order, each { number, closed, onFeature, openBlockers, gone, paths, stack }.
+ *   infos: the tickets in build order, each { number, closed, onFeature, openBlockers, gone, paths }.
  *
  * Returns:
- *   { batches: number[][], take: number[], skip: { ticket, reason, why }[] }; take lists every batched ticket in
- *   order; reason is "done", "blocked", "outdated" or "overlap".
+ *   { take: number[], skip: { ticket, reason, why }[] }; reason is "done", "blocked", "outdated" or "overlap".
  *
  * Examples:
  *   orchestratePick([ticket 1 on a.ts, ticket 2 on a.ts, ticket 3 on b.ts])
- *   // { batches: [[1, 2], [3]], take: [1, 2, 3], skip: [] }
+ *   // { take: [1, 3], skip: [{ ticket: 2, reason: "overlap", why: "a.ts is also in #1, which starts first" }] }
  */
 export function orchestratePick(infos) {
-  const { batches, skip } = placeTickets(infos);
-  return {
-    batches: batches.map((batch) => batch.map((info) => info.number)),
-    take: batches.flat().map((info) => info.number),
-    skip,
-  };
+  const { taken, skip } = placeTickets(infos);
+  return { take: taken.map((info) => info.number), skip };
 }
 
-/** Places each ticket in order: into a batch it shares a path with, into a new batch, or into the skip list. */
+/** Takes each ticket in order unless it cannot start or shares a path with one taken before it. */
 function placeTickets(infos) {
-  const batches = [];
+  const taken = [];
   const skip = [];
   for (const info of infos) {
-    const rejection = findRejection(info) ?? placementRejection(info, batches);
+    const rejection = findRejection(info) ?? findOverlap(info, taken);
     if (rejection) skip.push({ ticket: info.number, ...rejection });
+    else taken.push(info);
   }
-  return { batches, skip };
+  return { taken, skip };
 }
 
 /** The reason a ticket cannot start at all, or null when it can. */
@@ -53,30 +44,12 @@ function findRejection(info) {
   return null;
 }
 
-/** Adds the ticket to the batch it shares a path with, or to a new one; returns why it waits when it cannot join. */
-function placementRejection(info, batches) {
-  const shared = findOverlap(info, batches);
-  if (!shared) {
-    batches.push([info]);
-    return null;
-  }
-  // A stack ticket is several layers already, and a full batch is as long as one session builds well.
-  if (info.stack || shared.batch.some((other) => other.stack) || shared.batch.length >= BATCH_SIZE)
-    return {
-      reason: "overlap",
-      why: shared.path + " is also in #" + shared.ticket + ", whose batch is full or a stack",
-    };
-  shared.batch.push(info);
-  return null;
-}
-
-/** The first batch holding a ticket that shares a path with this one, with that path and ticket; null when none. */
-function findOverlap(info, batches) {
-  for (const batch of batches) {
-    for (const other of batch) {
-      const path = info.paths.find((candidate) => other.paths.includes(candidate));
-      if (path) return { batch, path, ticket: other.number };
-    }
+/** Why a ticket waits for one taken before it that shares a path, or null when it shares none. */
+function findOverlap(info, taken) {
+  for (const other of taken) {
+    const path = info.paths.find((candidate) => other.paths.includes(candidate));
+    // Two builders on one file resolve each other's conflicts, so the later ticket waits for the earlier merge.
+    if (path) return { reason: "overlap", why: path + " is also in #" + other.number + ", which starts first" };
   }
   return null;
 }

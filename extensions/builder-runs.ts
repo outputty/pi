@@ -100,7 +100,7 @@ export function buildersAtCap(cap: number): string {
   return (
     "Refused: " +
     cap +
-    " builder(s) already run in this repo, the build's cap. Start the next batch when a builder returns its verdict."
+    " builder(s) already run in this repo, the build's cap. Start the next ticket when a builder returns its verdict."
   );
 }
 

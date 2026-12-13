@@ -4,8 +4,8 @@
  *
  * Usage: node pick.mjs --feature <branch> <ticket> [<ticket> ...]
  *
- * Give the tickets in build order. Prints { batches, take, skip }: each batch is built by one builder, its tickets in
- * order as one stack; each skipped ticket is "done", "blocked", "outdated" or "overlap". Send an "outdated" ticket back
+ * Give the tickets in build order. Prints { take, skip }: each taken ticket is one builder and one PR; each skipped
+ * ticket is "done", "blocked", "outdated" or "overlap". Send an "outdated" ticket back
  * to planning; the others wait or are already finished.
  *
  * Why it exists: two Sonnet agents read the queue and the branch for every ticket and cost a turn each; a closed
@@ -47,7 +47,7 @@ function parseArguments(argv) {
 
 /** Reads a ticket's body and state. */
 function readIssue(ticket) {
-  return JSON.parse(runGh("issue", "view", String(ticket), "--json", "body,state,labels"));
+  return JSON.parse(runGh("issue", "view", String(ticket), "--json", "body,state"));
 }
 
 /** Reads the numbers of the open tickets that block this one. */
@@ -89,7 +89,6 @@ function orchestrateTicketFacts(ticket, feature, mergedBodies) {
     openBlockers: readOpenBlockers(ticket),
     gone: readGonePaths(ticket, feature),
     paths: pathsIn(issue.body),
-    stack: issue.labels.some((label) => label.name === "stack"),
   };
 }
 

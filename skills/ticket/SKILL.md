@@ -7,8 +7,6 @@ description: 'Builds one ticket, or one layer of a stack ticket, to a reviewed P
 
 Builds ticket `#<n>` (or `layer <k>` of a `stack` ticket) into a reviewed PR, posts its report on the PR and returns one line to the coordinator. The coordinator re-reads every word it receives, so the full report lives on the PR. Your task names `layer <k> of <m>` only for a stack, with `: <what the layer builds>` after it: `<run>` is `#<n>` without it and `#<n> L<k> of <m>` with it, so a ticket of one layer names no layer anywhere. `layer.mjs` lives in `../build/scripts/`; `tickets.mjs` lives in the main checkout's tracker skill, `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agents/skills/tracker/references/"`, since a worktree on an older base may lack it.
 
-When your task names `batch <a>,<b>,…`, those tickets share files, so you build them in that order as the layers of one stack in your one worktree, ticket k as layer k: run steps 1-8 for each ticket in turn, its branch from the base for the first and from the branch below for each later one (`layer.mjs publish --stack --layer <k> --below <branch below>`), its own PR naming `Closes #<ticket>`, its own review with `earlier <pr>,…` of the tickets below, and its own report on its PR. Then run step 9 once, from the top PR with `--stack --into <feature>`, which merges the stack and closes every ticket, and return `VERDICT: MERGED #<a>,#<b>,… PR <top pr> - <what shipped>`. When a ticket halts, stop the batch and return `HALT <n> - <why>; not built: #<…>`.
-
 ## Outcomes
 
 Return one line and nothing else (step 10):
