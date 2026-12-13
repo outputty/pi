@@ -20,7 +20,7 @@ Return one line and nothing else (step 10):
 ## Edit scope
 
 - Leave the user docs (`README.md`, `docs/`) as they are: no ticket covers them, and no check, gate or review runs against them.
-- Start no subagent other than the `review` agent, never ask the user directly, and never start a session of your own.
+- Start no subagent other than the `review` agent and the `oracle` that rules for you, never ask the user directly, and never start a session of your own.
 - Leave claiming and `READY` handoffs to the coordinator; you merge your own PR, and the coordinator never does.
 
 ## Steps
@@ -37,8 +37,8 @@ Return one line and nothing else (step 10):
    - Hold for a failing test only when it is new at your head: a test the base already fails gets one line of your report and its own ticket.
 7. **Self-check before the review.** For each name the diff renames or removes, `git grep -n "<old name>"` prints nothing outside the CHANGELOG and the user docs, and the PR body is rewritten from the code in the whole shape of `.github/PULL_REQUEST_TEMPLATE.md`, so it never describes an earlier design; `layer.mjs` refuses to publish or merge a body that lacks one of its parts.
 8. **Review once, with the repo's own `review` skill in `.pi/skills/review/`.** Start `subagent({ agent: "review", task: "PR <pr>, ticket <n>[, from <branch>][, earlier <pr>,<pr>]", label: "<run> review", async: true })`, with `from <branch>` when your task names `review from <branch>` and `earlier <pr>,<pr>` when it names the earlier layers' PRs, then `bg_wait` for it. When your task rates the layer `complexity simple` and it is not the top layer (`layer <k> of <m>` with k below m), skip the review: the next layer's review reads this layer's diff, and your report says `Review: skipped (simple)`. A review child that ends `failed`, or whose output has no `VERDICT:` line (such as a usage-limit reply), runs again once with `model: "antigravity-acp/gemini-4-neon:high"`: when Opus is unavailable, the review runs on Neon at high effort. Read its last line:
-   - `VERDICT: HALT`: your next call is `contact_supervisor({ reason: "need_decision", message: "PRINCIPLES <the principle line, or the rule the review names> at <file:line>; options: <each fix>; recommend: <one>" })`; change no code before its answer. Apply the ruling per [references/blocked.md](references/blocked.md#3-principles-halt), then fix the other findings as on `PASS`.
-   - `VERDICT: PASS`: fix every finding it reports, one commit per axis that names the findings it fixes. Ask the coordinator about each finding that `needs a ruling`, and apply the ruling yourself.
+   - `VERDICT: HALT`: change no code before a ruling. Your next call starts an oracle per [references/blocked.md](references/blocked.md#3-principles-halt); apply its ruling, then fix the other findings as on `PASS`.
+   - `VERDICT: PASS`: fix every finding it reports, one commit per axis that names the findings it fixes. Get a ruling from an oracle the same way for each finding that `needs a ruling`, and apply it yourself.
    - After the fixes, run the typecheck and the tests related to the files you touched, push, and rewrite the PR body from the code. No re-review follows.
 9. **Merge once the review passed (or its ruling is applied) and its fixes are pushed.** Skip it when the coordinator told you to leave the PR open or your layer is below a stack's top, whose PR the top layer merges. Run `node ../build/scripts/layer.mjs merge <pr>`, or `layer.mjs merge <top PR> --stack --into <feature>` on a stack's top layer. It merges and closes your ticket; it runs no checks. On a merge conflict, merge `origin/<feature>`, run the tests related to the files it touched, push, and run it again.
 10. **Report per [references/report.md](references/report.md).** Post the full report as a PR comment, then return one line and nothing else, as **Outcomes** lists.
@@ -46,5 +46,5 @@ Return one line and nothing else (step 10):
 ## Guardrails
 
 - You alone report to the coordinator, with your verdict line; your review agent reports only to you.
-- When you cannot go on, ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` per [references/blocked.md](references/blocked.md#6-questions); its reply is `ANSWER: <ruling>`.
+- When you cannot go on, get a ruling from an oracle per [references/blocked.md](references/blocked.md#6-questions). Ask the coordinator with `contact_supervisor({ reason: "need_decision", message })` only on an oracle's `ASK USER`: the coordinator surfaces only questions the user must answer. Its reply is `ANSWER: <ruling>`.
 - Ship tests in the PR of the code they cover, never as a layer of their own.
