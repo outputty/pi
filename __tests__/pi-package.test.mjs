@@ -30,6 +30,7 @@ describe("outputty loads as a pi package", () => {
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",
+      "./extensions/bash-output.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
@@ -179,6 +180,8 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.doesNotMatch(ticket, /checks\.mjs|gate\.mjs/);
     assert.equal(field("review", "thinking"), "medium");
     assert.equal(field("builder", "thinking"), "medium");
+    // Neon read the definitions of tools a builder never calls; it gets only the ones it does.
+    assert.equal(field("builder", "tools"), "read, bash, edit, write, lsp, subagent, bg_wait, contact_supervisor");
     assert.doesNotMatch(field("review", "tools"), /subagent/);
     // Only the builder reports to the build session.
     assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
