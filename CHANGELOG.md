@@ -1,5 +1,13 @@
 # @outputty/pi
 
+## 0.29.0
+
+### Minor Changes
+
+- `pick.mjs` groups tickets that share files into batches of up to 3; one builder builds a batch in order as one stack, one PR, review and report per ticket, and merges it once, closing every ticket.
+- One builder runs at a time unless the build's first message names `builders <k>`.
+- A review whose Opus run fails or returns no verdict runs again on `antigravity-acp/gemini-4-neon:high`.
+
 ## 0.28.0
 
 ### Minor Changes
