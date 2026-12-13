@@ -1,8 +1,7 @@
 /** Plans a pi session in Herdr: name, tab, worktree, model, thinking level, and first message. */
 
-export const OPUS = "claude-bridge/claude-opus-5-5";
+export const NEON = "antigravity-acp/gemini-4-neon";
 export const HYDROGEN = "antigravity-acp/gemini-4-hydrogen";
-export const HAIKU = "claude-bridge/claude-haiku-5-5";
 
 /** Collapses runs of whitespace and newlines to a single space. */
 export function flatten(text) {
@@ -104,7 +103,7 @@ const CASES = {
       label: "(research) " + request.slug,
       placement: "tab",
       worktree: "research-" + request.slug,
-      model: OPUS,
+      model: NEON,
       thinking: "high",
       prompt: runSkill("research", flatten(request.topic)),
     };
@@ -119,7 +118,7 @@ const CASES = {
       label: "(plan) " + id,
       placement: "tab",
       worktree: "plan-" + id,
-      model: OPUS,
+      model: NEON,
       thinking: "",
       fork: request.fork ?? "",
       prompt: request.fork ? runSkill("plan", request.ticket + " resume") : planPrompt(request),
@@ -134,7 +133,7 @@ const CASES = {
       label: "(proto) " + id,
       placement: "tab",
       worktree: "proto-" + id,
-      model: HAIKU,
+      model: HYDROGEN,
       thinking: "",
       prompt: runSkill("prototype", subject),
     };

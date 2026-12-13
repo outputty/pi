@@ -12,9 +12,9 @@ const OBJECTION = join(ROOT, "skills/plan/scripts/objection.mjs");
 const SECTIONS = ["Tree", "Settled", "Facts", "Rounds", "Corrections", "Reversals", "Spikes", "Attempted"];
 
 /**
- * Builds a repo folder with a principles.md and a source file, a plan file holding the fact table, and a fake `claude` on PATH that
- * logs each call and prints `verdicts`. The fake stands in for Haiku because a live call needs a login, the network
- * and money on every test run; objection-agreement.mjs measures the live classifier.
+ * Builds a repo folder with a principles.md and a source file, a plan file holding the fact table, and a fake `pi` on PATH that
+ * logs each call and prints `verdicts`. The fake stands in for Hydrogen because a live call needs a login and the network
+ * on every test run; objection-agreement.mjs measures the live classifier.
  */
 function setup({ table, verdicts = [] }) {
   const repo = mkdtempSync(join(tmpdir(), "facts-"));
@@ -29,10 +29,10 @@ function setup({ table, verdicts = [] }) {
   writeFileSync(tablePath, planFile(scoped));
   const bin = join(repo, "bin");
   mkdirSync(bin);
-  const log = join(repo, "claude.log");
-  const output = JSON.stringify({ structured_output: { verdicts } });
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho call >> '${log}'\ncat <<'EOF'\n${output}\nEOF\n`);
-  chmodSync(join(bin, "claude"), 0o755);
+  const log = join(repo, "pi.log");
+  const output = JSON.stringify({ verdicts });
+  writeFileSync(join(bin, "pi"), `#!/bin/sh\necho call >> '${log}'\ncat <<'EOF'\n${output}\nEOF\n`);
+  chmodSync(join(bin, "pi"), 0o755);
   return { repo, tablePath, log, env: { ...process.env, PATH: bin + ":" + process.env.PATH } };
 }
 

@@ -29,7 +29,7 @@ function tempRepo() {
 describe("the herdr session script starts each case by its rules", () => {
   const session = (args) => JSON.parse(node(join(HERDR, "session.mjs"), [...args, "--dry-run", "--repo", "shop"]));
 
-  test("a plan session for a ticket starts pi on Opus and sends /skill:plan with its Why and What", () => {
+  test("a plan session for a ticket starts pi on Neon and sends /skill:plan with its Why and What", () => {
     const started = session([
       "plan",
       "--ticket",
@@ -44,7 +44,7 @@ describe("the herdr session script starts each case by its rules", () => {
     assert.equal(started.kind, "pi");
     assert.equal(started.name, "plan-1769");
     assert.equal(started.worktree, "plan-1769");
-    assert.deepEqual(started.args, ["--name", "plan-1769", "--model", "claude-bridge/claude-opus-5-5"]);
+    assert.deepEqual(started.args, ["--name", "plan-1769", "--model", "antigravity-acp/gemini-4-neon"]);
     assert.equal(started.prompt, "/skill:plan 1769 Why: a ruling is open. What: decide it.");
     // A ticket with neither a send-back comment nor a Problem line has no reason to give.
     const dir = mkdtempSync(join(tmpdir(), "empty-ticket-"));
@@ -88,7 +88,7 @@ describe("the herdr session script starts each case by its rules", () => {
       "--name",
       "plan-2145",
       "--model",
-      "claude-bridge/claude-opus-5-5",
+      "antigravity-acp/gemini-4-neon",
       "--fork",
       "/runs/planner/session.jsonl",
     ]);
@@ -130,6 +130,20 @@ describe("the herdr session script starts each case by its rules", () => {
     const started = session(["orchestrator", "--agents", "x"]);
     assert.equal(started.name, "shop-orchestrator");
     assert.deepEqual(started.args, ["--name", "shop-orchestrator", "--model", "antigravity-acp/gemini-4-hydrogen"]);
+  });
+
+  test("research starts on Neon at high thinking and proto starts on Hydrogen", () => {
+    const research = session(["research", "--slug", "cache", "--topic", "query caching", "--agents", "x"]);
+    assert.deepEqual(research.args, [
+      "--name",
+      "research-cache",
+      "--model",
+      "antigravity-acp/gemini-4-neon",
+      "--thinking",
+      "high",
+    ]);
+    const proto = session(["proto", "--slug", "export", "--idea", "csv export", "--agents", "x"]);
+    assert.deepEqual(proto.args, ["--name", "proto-export", "--model", "antigravity-acp/gemini-4-hydrogen"]);
   });
 
   test("a build loop names no ticket, so the build takes every buildable one, and it needs its feature branch", () => {
@@ -544,11 +558,76 @@ describe("the build classifies a ticket", () => {
     );
   });
 
-  test("a reply's JSON is read through prose", async () => {
+  test("a reply's JSON is read through prose, and model-call exposes only Gemini models", async () => {
     const call = await load(join(BUILD, "lib/model-call.mjs"));
     assert.deepEqual(call.parseAnswer('Sure:\n```json\n{"verdict":"PASS","findings":[]}\n```'), {
       verdict: "PASS",
       findings: [],
     });
+    assert.deepEqual(call.MODELS, {
+      hydrogen: "antigravity-acp/gemini-4-hydrogen",
+      neon: "antigravity-acp/gemini-4-neon",
+    });
+  });
+
+  test("unwrap stops on stale drift and otherwise classifies and creates the ticket worktree", () => {
+    const origin = mkdtempSync(join(tmpdir(), "unwrap-origin-"));
+    const dir = mkdtempSync(join(tmpdir(), "unwrap-work-"));
+    const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    git(origin, "init", "-q", "--bare");
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "config", "user.email", "t@example.com");
+    git(dir, "config", "user.name", "t");
+    git(dir, "remote", "add", "origin", origin);
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/app.ts"), "export const v = 1;\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    const drafted = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "push", "-q", "origin", "main");
+
+    writeFileSync(
+      join(dir, "ticket.md"),
+      `- Base: \`main\`\n- Drafted against: \`${drafted}\`\n\n## Files\n\n- \`src/app.ts\`\n`,
+    );
+    writeFileSync(
+      join(dir, "class.json"),
+      JSON.stringify({
+        stack: false,
+        lines: 120,
+        layers: [{ title: "whole ticket", complexity: "standard" }],
+        reason: "small change",
+      }),
+    );
+
+    const unwrapped = JSON.parse(
+      node(
+        join(BUILD, "unwrap.mjs"),
+        [
+          "42",
+          "--base",
+          "main",
+          "--no-claim",
+          "--body-file",
+          join(dir, "ticket.md"),
+          "--classification-file",
+          join(dir, "class.json"),
+        ],
+        { cwd: dir },
+      ),
+    );
+    assert.equal(unwrapped.stale, false);
+    assert.equal(unwrapped.classification.stack, false);
+    assert.ok(existsSync(unwrapped.worktree));
+    assert.match(unwrapped.worktree, /\.worktrees\/ticket-42$/);
+
+    writeFileSync(join(dir, "stale.md"), "- Base: main\n\n## Files\n\n- `src/app.ts`\n");
+    const stale = JSON.parse(
+      node(join(BUILD, "unwrap.mjs"), ["43", "--base", "main", "--no-claim", "--body-file", join(dir, "stale.md")], {
+        cwd: dir,
+      }),
+    );
+    assert.equal(stale.stale, true);
+    assert.equal(stale.worktree, undefined);
   });
 });

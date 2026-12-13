@@ -11,38 +11,44 @@
  * line; --body-file reads the body from a file in place of GitHub.
  */
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { baseOf, classifyPath, draftedAgainst, pathsIn, staleReasons } from "./lib/ticket-body.mjs";
 import { print, run } from "./lib/shell.mjs";
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: { base: { type: "string" }, "body-file": { type: "string" } },
-});
-const [ticket] = positionals;
-if (!ticket) throw new Error("usage: drift.mjs <ticket> [--base <branch>]");
-const body = values["body-file"]
-  ? readFileSync(values["body-file"], "utf8")
-  : JSON.parse(run("gh", ["issue", "view", ticket, "--json", "body"])).body;
-const base = values.base || baseOf(body);
-const drafted = draftedAgainst(body);
-// Without a draft commit there is nothing to compare against, so the build reads the ticket's paths itself.
-if (!drafted) {
-  print({ ticket: Number(ticket), drafted: "", paths: [], stale: true, reasons: ["no Drafted against line"] });
-} else {
-  run("git", ["fetch", "origin", base]);
-  const exists = (path) => {
+/**
+ * Checks whether a ticket's draft commit and referenced paths are still valid on `base`.
+ *
+ * @example
+ * checkDrift({ ticket: 42, body: "- Base: main\n- Drafted against: abc123", base: "main" })
+ */
+export function checkDrift({ ticket, body, base }) {
+  const targetBase = base || baseOf(body);
+  const drafted = draftedAgainst(body);
+  // Without a draft commit there is nothing to compare against, so the build reads the ticket's paths itself.
+  if (!drafted) {
+    return {
+      ticket: Number(ticket),
+      drafted: "",
+      base: targetBase,
+      paths: [],
+      stale: true,
+      reasons: ["no Drafted against line"],
+    };
+  }
+  run("git", ["fetch", "origin", targetBase]);
+  const exists = (filePath) => {
     try {
-      run("git", ["cat-file", "-e", "origin/" + base + ":" + path]);
+      run("git", ["cat-file", "-e", "origin/" + targetBase + ":" + filePath]);
       return true;
     } catch {
       return false;
     }
   };
   // Only a path the plan could read at its draft commit is a premise; a branch, an API name or a bare file name is not.
-  const existedAtDraft = (path) => {
+  const existedAtDraft = (filePath) => {
     try {
-      run("git", ["cat-file", "-e", drafted + ":" + path]);
+      run("git", ["cat-file", "-e", drafted + ":" + filePath]);
       return true;
     } catch {
       return false;
@@ -50,18 +56,34 @@ if (!drafted) {
   };
   const paths = pathsIn(body)
     .filter(existedAtDraft)
-    .map((path) => ({
-      path,
-      state: classifyPath(exists(path), run("git", ["diff", "--stat", drafted + "..origin/" + base, "--", path])),
+    .map((filePath) => ({
+      path: filePath,
+      state: classifyPath(
+        exists(filePath),
+        run("git", ["diff", "--stat", drafted + "..origin/" + targetBase, "--", filePath]),
+      ),
     }));
   const onBase = (() => {
     try {
-      run("git", ["merge-base", "--is-ancestor", drafted, "origin/" + base]);
+      run("git", ["merge-base", "--is-ancestor", drafted, "origin/" + targetBase]);
       return true;
     } catch {
       return false;
     }
   })();
   const reasons = staleReasons(onBase, paths);
-  print({ ticket: Number(ticket), drafted, base, paths, stale: reasons.length > 0, reasons });
+  return { ticket: Number(ticket), drafted, base: targetBase, paths, stale: reasons.length > 0, reasons };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: { base: { type: "string" }, "body-file": { type: "string" } },
+  });
+  const [ticket] = positionals;
+  if (!ticket) throw new Error("usage: drift.mjs <ticket> [--base <branch>]");
+  const body = values["body-file"]
+    ? readFileSync(values["body-file"], "utf8")
+    : JSON.parse(run("gh", ["issue", "view", ticket, "--json", "body"])).body;
+  print(checkDrift({ ticket, body, base: values.base }));
 }

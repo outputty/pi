@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.40.0
+
+### Minor Changes
+
+- Replace all remaining Claude model calls with Gemini (`antigravity-acp/gemini-4-neon` for planner, plan/research sessions, and blocker oracle rulings; `antigravity-acp/gemini-4-hydrogen` for builders, classifiers, objection checks, audit scouts, research subagents, and prototype sessions), add single-call `unwrap.mjs` ticket unwrapping, and cap `bash`/`read`/`bg_wait` outputs inline below Antigravity's truncation cutoff.
+
 ## 0.39.0
 
 ### Minor Changes

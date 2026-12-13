@@ -1,17 +1,36 @@
-/** Runs one prompt through a Claude model with no session and returns its JSON answer, for the classifier. */
+/** Runs one prompt through a Gemini model with no session and returns its JSON answer, for classifiers. */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+const PROVIDER_ENTRY = join("pi-antigravity-acp-provider", "extensions", "index.ts");
 
 export const MODELS = {
-  haiku: "claude-bridge/claude-haiku-5-5",
+  hydrogen: "antigravity-acp/gemini-4-hydrogen",
+  neon: "antigravity-acp/gemini-4-neon",
 };
-const TIMEOUT_MS = 15 * 60 * 1000;
-// Only the provider loads, so no skill, rule, tool or context file of the session changes the answer.
-const BRIDGE = join(homedir(), ".pi", "agent", "npm", "node_modules", "pi-claude-bridge");
 
-/** The first JSON object in a model's reply, which may wrap it in prose or a fence. */
+const TIMEOUT_MS = 15 * 60 * 1000;
+
+/** Finds the installed Antigravity ACP provider extension across local, hoisted, and global pi npm directories. */
+function resolveProviderExtension() {
+  const candidates = [
+    join(PACKAGE_ROOT, "node_modules", PROVIDER_ENTRY),
+    join(PACKAGE_ROOT, "..", "..", PROVIDER_ENTRY),
+    join(homedir(), ".pi", "agent", "npm", "node_modules", PROVIDER_ENTRY),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? candidates.at(-1);
+}
+
+/**
+ * Extracts the first JSON object from a model's reply, which may wrap it in prose or a code fence.
+ *
+ * @example
+ * parseAnswer('```json\n{"ok":true}\n```') // { ok: true }
+ */
 export function parseAnswer(reply) {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
@@ -20,8 +39,16 @@ export function parseAnswer(reply) {
   return JSON.parse(reply.slice(start, end + 1));
 }
 
-/** Asks the named model the prompt and returns its parsed JSON answer; throws when pi fails or times out. */
+/**
+ * Asks the named Gemini model the prompt without session, tools, skills, or extra extensions, and returns its parsed
+ * JSON answer.
+ *
+ * @example
+ * askModel("hydrogen", "Classify this ticket as JSON.")
+ */
 export function askModel(name, prompt) {
+  const model = MODELS[name];
+  if (!model) throw new Error("unknown model name: " + name);
   const promptFile = join(mkdtempSync(join(tmpdir(), "outputty-ask-")), "prompt.md");
   writeFileSync(promptFile, prompt);
   // Only the provider loads, so no skill, rule, tool or context file of the session changes the answer.
@@ -33,9 +60,9 @@ export function askModel(name, prompt) {
     "--no-context-files",
     "--no-extensions",
     "-e",
-    BRIDGE,
+    resolveProviderExtension(),
   ];
-  const reply = execFileSync("pi", [...args, "--model", MODELS[name], "@" + promptFile, "Answer as the file says."], {
+  const reply = execFileSync("pi", [...args, "--model", model, "@" + promptFile, "Answer as the file says."], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: TIMEOUT_MS,

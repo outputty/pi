@@ -4,7 +4,7 @@
  *
  * Usage: node classify.mjs --ticket <n>
  *
- * A ticket is one PR unless the change is large: Haiku estimates the lines it changes outside tests and docs, from the
+ * A ticket is one PR unless the change is large: Hydrogen estimates the lines it changes outside tests and docs, from the
  * fixed prompt in `classify/prompt.md`, and only an estimate above STACK_ABOVE_LINES stacks, in the fewest layers of
  * about LAYER_LINES each. The labels `stack`, `no-stack` and `high` win over both. The answer is checked against the
  * shape below before it prints: `{"stack":bool,"lines":n,"layers":[{"title","complexity"}],"reason","source"}`.
@@ -107,20 +107,29 @@ export function applyLabels(answer, labels) {
   return result;
 }
 
+/**
+ * Classifies one already-fetched GitHub issue, applies size and label overrides, records the rating in
+ * `outputty-feed/classify.jsonl`, and returns the classification.
+ *
+ * @example
+ * classifyIssue({ ticket: 42, issue: { title: "Fix bug", body: "...", labels: [] }, commonDir: "/repo/.git" })
+ */
+export function classifyIssue({ ticket, issue, commonDir }) {
+  const prompt = [readFileSync(PROMPT, "utf8"), "## Ticket " + ticket + ": " + issue.title, issue.body].join("\n\n");
+  const answer = askModel("hydrogen", prompt);
+  assertClassification(answer);
+  const result = applyLabels(applySize(answer, issue.labels ?? []), issue.labels ?? []);
+  recordClassification(commonDir, ticket, result, new Date().toISOString());
+  return result;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { ticket: { type: "string" } } });
   const issue = JSON.parse(
     execFileSync("gh", ["issue", "view", values.ticket, "--json", "title,body,labels"], { encoding: "utf8" }),
   );
-  const prompt = [readFileSync(PROMPT, "utf8"), "## Ticket " + values.ticket + ": " + issue.title, issue.body].join(
-    "\n\n",
-  );
-  const answer = askModel("haiku", prompt);
-  assertClassification(answer);
-  const result = applyLabels(applySize(answer, issue.labels), issue.labels);
   const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     encoding: "utf8",
   }).trim();
-  recordClassification(common, values.ticket, result, new Date().toISOString());
-  console.log(JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(classifyIssue({ ticket: values.ticket, issue, commonDir: common }), null, 2));
 }
