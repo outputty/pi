@@ -13,7 +13,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-/** Builders a repo runs at once unless its build records another number: six at once slowed every gate 2-7 times. */
+/** Builders a repo runs at once unless its build records another number: six at once slowed every test run 2-7 times. */
 export const DEFAULT_BUILDERS = 1;
 /** The file in the git common directory where a build records how many builders it runs at once. */
 export const BUILDERS_FILE = "outputty-builders";
