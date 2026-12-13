@@ -1,5 +1,10 @@
 # @outputty/pi
 
+## 0.32.0
+
+- Each repo writes its own review skill with `/skill:create-review-skill`, which asks the user how a review should go first and stores it in `.pi/skills/review/`; the review agent reads it, and a build starts no builder without it. The package's `review` skill is removed.
+- Every skill is written in the pstack format: a sentence-case title, a why paragraph, numbered steps that open with a bold sentence, and Outcomes, Edit scope and What to hand back sections.
+
 ## 0.31.0
 
 - "Show me tickets" lists the features with a buildable ticket now: `tickets.mjs features` prints each with its buildable, blocked and needs-planning counts, the most buildable first.
