@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import orchestrateBuilderRuns from "../extensions/builder-runs.ts";
 
 // pi has no way to run one tool call without a model, so this stands in for pi's extension API and keeps the handler.
-function loaded() {
+function loaded(runsDir = mkdtempSync(join(tmpdir(), "runs-")), cwd = process.cwd()) {
   const handlers = {};
-  orchestrateBuilderRuns({ on: (event, handler) => (handlers[event] = handler) });
-  return (input, toolName = "subagent") => handlers.tool_call({ toolName, input });
+  orchestrateBuilderRuns({ on: (event, handler) => (handlers[event] = handler) }, runsDir);
+  return (input, toolName = "subagent") => handlers.tool_call({ toolName, input }, { cwd });
 }
 
 test("builders started as one parallel workflow are refused with the call per builder", async () => {
@@ -63,4 +67,36 @@ test("one builder per call, and workflows of other agents, run as sent", async (
     undefined,
   );
   assert.equal(await call({ command: "ls" }, "bash"), undefined);
+});
+
+test("a fourth builder in a repo waits until one of three running returns", async () => {
+  // A repo with three builders running in its worktrees, one finished, and a planner running.
+  // git names the repo by its real path, as a worktree's cwd does outside a temp folder.
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "repo-")));
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const runsDir = mkdtempSync(join(tmpdir(), "runs-"));
+  const run = (id, state, agent, cwd) => {
+    mkdirSync(join(runsDir, id));
+    writeFileSync(join(runsDir, id, "status.json"), JSON.stringify({ state, cwd, steps: [{ agent }] }));
+  };
+  run("a", "running", "builder", join(repo, ".worktrees/ticket-1"));
+  run("b", "running", "builder", join(repo, ".worktrees/ticket-2"));
+  run("c", "complete", "builder", join(repo, ".worktrees/ticket-3"));
+  run("d", "running", "planner", repo);
+  const call = loaded(runsDir, repo);
+  const builder = {
+    agent: "builder",
+    task: "ticket 5, base main",
+    cwd: join(repo, ".worktrees/ticket-5"),
+    label: "#5",
+  };
+
+  // Six builders at once slowed every test run and merge gate 2-7 times.
+  assert.equal(await call(builder), undefined);
+  run("e", "running", "builder", join(repo, ".worktrees/ticket-4"));
+  const refused = await call(builder);
+  assert.equal(refused.block, true);
+  assert.match(refused.reason, /3 builders already run in this repo/);
+  assert.equal(await call({ action: "steer", id: "a", message: "go on" }), undefined);
+  assert.equal(await call({ agent: "review", task: "PR 1, ticket 1" }), undefined);
 });
