@@ -441,11 +441,9 @@ describe("the skills name pi's tools, not another harness's", () => {
 
   test("build, ticket and review run without a todo list: GitHub shows each ticket's state", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
-    assert.match(read("build"), /Unwrap a batch when it starts/);
-    // Parallel builders on overlapping tickets resolved each other's conflicts: one builder builds a batch as one stack.
-    assert.match(read("build"), /with the task `batch <a>,<b>,<c>, base <base>, feature <branch>`/);
-    assert.match(read("build"), /with `<k>` 1 unless the first message names `builders <k>`/);
-    assert.match(read("ticket"), /When your task names `batch <a>,<b>,…`, those tickets share files/);
+    assert.match(read("build"), /Unwrap a ticket when it starts/);
+    // One ticket is one builder and one PR: three tickets built as one stack took one session and three reviews in a row.
+    assert.doesNotMatch(read("build") + read("ticket"), /batch/i);
     // Neon reaches pi's tools through the Antigravity bridge, which carries no `todo`: the coordinator made 0 todo calls.
     assert.doesNotMatch(read("build"), /todo|activeForm/);
     assert.match(read("build"), /A ticket still to start is open and unassigned/);

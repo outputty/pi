@@ -114,10 +114,8 @@ function merge(number, flags) {
   if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
   if (flags.stack) gh("stack", "merge", String(number), "--yes");
   else gh("pr", "merge", String(number), "--merge");
-  // Each ticket of a batch has its own PR in the stack, and GitHub closes none of them on a feature branch.
-  const tickets = flags.stack
-    ? chainFrom(prs, top.headRefName, target).map((pr) => ticketClosedBy(pr.body))
-    : [ticketClosedBy(top.body)];
+  // GitHub closes no ticket when a PR merges into a feature branch, so the merge closes the one the top PR names.
+  const tickets = [ticketClosedBy(top.body)];
   const closed = tickets.map((each) => closeTicket(each, number, target)).filter(Boolean);
   return { merged: Number(number), into: target, closed };
 }

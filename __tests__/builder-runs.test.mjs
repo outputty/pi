@@ -85,9 +85,9 @@ test("a builder past the build's cap waits: one by default, or the number the bu
   const call = loaded(runsDir, repo);
   const builder = {
     agent: "builder",
-    task: "batch 5,6, base main, feature feature/x",
+    task: "ticket 5, base main, feature feature/x",
     cwd: join(repo, ".worktrees/ticket-5"),
-    label: "#5 #6",
+    label: "#5",
   };
 
   // Six builders at once slowed every test run and merge gate 2-7 times, so one runs by default.

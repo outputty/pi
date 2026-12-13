@@ -194,14 +194,14 @@ describe("the build scripts read state and do only what is missing", () => {
     );
   });
 
-  test("a merge only merges: it links a stack first, merges it once and closes every ticket its PRs close", () => {
+  test("a merge only merges: it links a stack first, merges it once and closes the ticket its top PR names", () => {
     const layer = readFileSync(join(BUILD, "layer.mjs"), "utf8");
     // The builder typechecked and tested its branch and the review passed it; a gate at merge took 2-13 minutes a PR.
     assert.doesNotMatch(layer, /gate/i);
     // #2277's stack merge refused layers a bare `gh pr create` opened: the merge links the chain first.
     assert.match(layer, /if \(flags\.stack\) linkStack\(chainFrom\(prs, top\.headRefName, target\), target\);/);
-    // A batch's stack closes every ticket its PRs close, which GitHub leaves open on a feature branch.
-    assert.match(layer, /chainFrom\(prs, top\.headRefName, target\)\.map\(\(pr\) => ticketClosedBy\(pr\.body\)\)/);
+    // GitHub leaves a ticket open when its PR merges into a feature branch, so the merge closes the one the top PR names.
+    assert.match(layer, /const tickets = \[ticketClosedBy\(top\.body\)\];/);
     assert.doesNotMatch(
       readFileSync(join(BUILD, "../../ticket/references/branches-and-prs.md"), "utf8"),
       /gh pr create/,
@@ -398,7 +398,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
 });
 
 describe("the build picks tickets by facts a script reads", () => {
-  test("tickets that share a path go into one batch of at most 3, others start their own, and it says why it skips the rest", async () => {
+  test("each ticket is one builder; one sharing a path with a ticket started before it waits, and it says why it skips the rest", async () => {
     const { orchestratePick } = await load(join(BUILD, "lib/pick.mjs"));
     const ticket = (number, over = {}) => ({
       number,
@@ -407,7 +407,6 @@ describe("the build picks tickets by facts a script reads", () => {
       openBlockers: [],
       gone: [],
       paths: ["src/" + number + ".ts"],
-      stack: false,
       ...over,
     });
     // Parallel builders on tickets sharing src/kernel files spent their runs resolving each other's conflicts.
@@ -419,22 +418,17 @@ describe("the build picks tickets by facts a script reads", () => {
       ticket(5, { gone: ["src/save.ts"] }),
       ticket(6, { onFeature: true }),
       ticket(7),
-      ticket(8, { paths: ["src/8.ts", "src/1.ts"] }),
-      ticket(9, { paths: ["src/1.ts"] }),
-      ticket(10, { stack: true }),
-      ticket(11, { paths: ["src/10.ts"] }),
     ]);
-    assert.deepEqual(picked.batches, [[1, 2, 8], [7], [10]]);
-    assert.deepEqual(picked.take, [1, 2, 8, 7, 10]);
+    assert.deepEqual(picked.take, [1, 7]);
+    assert.equal(picked.batches, undefined);
     assert.deepEqual(
-      picked.skip.map((entry) => [entry.ticket, entry.reason]),
+      picked.skip.map((entry) => [entry.ticket, entry.reason, entry.why]),
       [
-        [3, "done"],
-        [4, "blocked"],
-        [5, "outdated"],
-        [6, "done"],
-        [9, "overlap"],
-        [11, "overlap"],
+        [2, "overlap", "src/1.ts is also in #1, which starts first"],
+        [3, "done", "closed, or its PR merged into the feature branch"],
+        [4, "blocked", "open blockers #9"],
+        [5, "outdated", "src/save.ts gone from the feature branch"],
+        [6, "done", "closed, or its PR merged into the feature branch"],
       ],
     );
   });
