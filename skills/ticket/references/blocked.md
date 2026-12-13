@@ -51,4 +51,4 @@ When no following ticket settles it, ask the coordinator with `contact_superviso
 
 - a fix fails twice after a real diagnosis (give both diagnoses).
 
-Its reply is `ANSWER: <ruling>`; apply it where it changes a step. When no reply comes, finish every todo the question does not touch, then return `BLOCKED: <question>`; the coordinator resumes this run with the answer.
+Its reply is `ANSWER: <ruling>`; apply it where it changes a step. When no reply comes, finish every todo the question does not touch, then return `BLOCKED: <question>`; the coordinator restarts you with the answer.
