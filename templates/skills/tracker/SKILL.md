@@ -1,19 +1,20 @@
 ---
 name: tracker
-description: Use before filing, reading or closing a ticket, moving a board item, and before any gh issue or gh project command; and on "what's next" or "list tickets", when it lists the open tickets with blockers and priority, and hands a pick to its own session. It parks a ticket, lists the parked ones, and holds the exact commands.
+description: Use before filing, reading or closing a ticket, and before any gh issue command; and on "what's next" or "list tickets", when it lists the open tickets with blockers and priority, and hands a pick to its own session. It parks a ticket, lists the parked ones, and holds the exact commands.
 ---
 
 # tracker
 
-Board ids (project number, project id, Status field id, option ids) live in the repo's `AGENTS.md` (or `CLAUDE.md`) under **This repo**; read them there. Requires `gh` 2.94 or later, and `gh auth refresh -s project` for the Board commands.
+Requires `gh` 2.94 or later. Tickets are GitHub issues; there is no project board.
 
 ## Tickets
 
 ### Do
 
 - Follow `.github/ISSUE_TEMPLATE/task.md` for a ticket body, one paragraph per line.
-- List the open, unparked tickets in build order: `node references/tickets.mjs list` (from this skill's folder). Read one with its comments, open blockers, base and draft commit: `tickets.mjs read <n>`.
-- File: `node references/tickets.mjs file --title "<title>" --body-file tmp/issue.md [--blocked-by <n>,<m>] [--stack]`, with the body in the template's whole shape. It labels the ticket `ready` when nothing is left under **Assumptions**, `needs-planning` when its open questions are listed there, and refuses a stub: a settled ticket needs its **Done when** checks. Never file with `gh issue create` directly. `--stack` only for a ticket the user opted into a stack.
+- List the open, unparked tickets in build order: `node references/tickets.mjs list` (from this skill's folder), and one feature's alone with `--feature feature/<slug>`. Read one with its comments, open blockers, base and draft commit: `tickets.mjs read <n>`.
+- File: `node references/tickets.mjs file --title "<title>" --body-file tmp/issue.md --feature feature/<slug> [--blocked-by <n>,<m>] [--stack]`, with the body in the template's whole shape and `--feature` the feature branch the ticket targets: it labels the ticket `feature:<slug>`, so `gh issue list --label feature:<slug>` filters by it. It labels the ticket `ready` when nothing is left under **Assumptions**, `needs-planning` when its open questions are listed there, and refuses a stub: a settled ticket needs its **Done when** checks. Never file with `gh issue create` directly. `--stack` only for a ticket the user opted into a stack.
+- Label an existing ticket with its feature: `tickets.mjs tag <n> --feature feature/<slug>`.
 - Set dependencies with `--blocked-by` and `--blocking` (50 per issue), or on an existing ticket `gh issue edit <n> --add-blocked-by <m>` and `--remove-blocked-by <m>`.
 - List open blockers: `gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by --jq '.[] | select(.state == "open") | .number'`
 - Claim: `tickets.mjs claim <n>`. Release: `gh issue edit <n> --remove-assignee @me`.
@@ -23,15 +24,6 @@ Board ids (project number, project id, Status field id, option ids) live in the 
 - Set `stack` on an existing ticket only on the user's say: `gh issue edit <n> --add-label stack`, or `--remove-label stack`.
 
 - Call a ticket buildable only when every blocker is closed, whatever its label.
-
-## Board
-
-### Do
-
-- Put a ticket on the board, and move it: `node references/board.mjs add <n>`, `board.mjs move <n> "todo"|"in progress"`, which read the board ids from the repo's `AGENTS.md` (or `CLAUDE.md`); both are safe to run again.
-- Read ids for a new repo: `gh project list --owner <org> --format json --jq '.projects[] | [.number, .id, .title] | @tsv'`, then `gh project field-list <board#> --owner <org> --format json --jq '.fields[] | select(.name == "Status") | [.id, (.options[] | [.id, .name] | join("="))] | join(" ")'`
-
-- An item reaches `Done` when its ticket closes or its PR merges.
 
 ## Picking the next ticket
 
@@ -47,6 +39,7 @@ On "what's next" or "list tickets":
 ## Glossary
 
 - **Base** - the ticket's line naming the branch the build starts from: `main`, or a prototype branch.
+- **Feature label** - `feature:<slug>`, the label every ticket carries for the branch `feature/<slug>` it targets.
 - **Buildable** - labelled `ready` and not `parked`, with no assignee and every blocker closed.
 - **Parked** - a ticket the user keeps for later, labelled `parked`, which no list, pick, build or review shows.
 - **Tier** - a priority group: `priority:high`, unlabelled, `priority:low`.

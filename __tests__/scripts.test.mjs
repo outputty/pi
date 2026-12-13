@@ -268,7 +268,7 @@ describe("the build scripts read state and do only what is missing", () => {
   });
 });
 
-describe("the tracker scripts order tickets, refuse a blank send-back and read the board", () => {
+describe("the tracker scripts order tickets, refuse a blank send-back and label each ticket with its feature", () => {
   const ticket = (number, extra) => ({
     number,
     title: "t" + number,
@@ -340,30 +340,15 @@ describe("the tracker scripts order tickets, refuse a blank send-back and read t
     );
   });
 
-  test("the board is read from a one-line Board entry and from a bullet-per-id layout", async () => {
-    const board = await load(join(TRACKER, "lib/board.mjs"));
-    // A one-line Board entry, as a repo's AGENTS.md writes it under **This repo**.
-    const parsed = board.parseBoard(
-      "- **Board**: `outputty/4` (project id `PVT_kwDOB5XC3c4BhcFm`) · Status field `PVTSSF_lADOB5XC3c4BhcFmzhgX0zk`: Todo `f75ad846` · In Progress `47fc9ee4` · Done `98236657`.",
+  test("a ticket is labelled with the feature it targets, and filing refuses one without it", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.mjs"));
+    assert.equal(ticket.featureLabel("feature/consistency-pass"), "feature:consistency-pass");
+    assert.throws(() => ticket.featureLabel("feature/"), /needs the feature it targets/);
+    // A ticket filed with no feature would show in no feature's list, so the script refuses it before any gh call.
+    assert.throws(
+      () => node(join(TRACKER, "tickets.mjs"), ["file", "--title", "t", "--body-file", "issue.md"]),
+      /file --title <t> --body-file <f> --feature <branch>/,
     );
-    assert.equal(parsed.org, "outputty");
-    assert.equal(parsed.number, "4");
-    assert.equal(board.optionFor(parsed, "in progress"), "47fc9ee4");
-    assert.throws(() => board.optionFor(parsed, "done"), /closing the ticket/);
-    // Another repo lists the same ids as one bullet each.
-    const bullets = [
-      "- Owner / repo: `outputty/laygo` (org `outputty`).",
-      "- Board: project number `3` (`https://github.com/orgs/outputty/projects/3`), project id `PVT_kwDOB5XC3c4BgwWB`.",
-      "- Status field id: `PVTSSF_lADOB5XC3c4BgwWBzhfur8I`.",
-      "- Status option ids: Todo `f75ad846`, In Progress `47fc9ee4`, Done `98236657`.",
-    ].join("\n");
-    const other = board.parseBoard(bullets);
-    assert.deepEqual(
-      [other.org, other.number, other.projectId, other.fieldId],
-      ["outputty", "3", "PVT_kwDOB5XC3c4BgwWB", "PVTSSF_lADOB5XC3c4BgwWBzhfur8I"],
-    );
-    assert.equal(board.optionFor(other, "todo"), "f75ad846");
-    assert.throws(() => board.parseBoard("no board here"), /does not give the board/);
   });
 });
 

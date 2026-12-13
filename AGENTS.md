@@ -5,7 +5,7 @@ The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared un
 ## Where things live
 
 - Everything a user reads - the flow, the install, the sessions: `README.md`.
-- What is open: the tickets on the board, per the `tracker` skill.
+- What is open: the open tickets, each labelled `feature:<slug>`, per the `tracker` skill.
 - Behaviour: `__tests__/`.
 - Scratch: `tmp/` at the repo root, gitignored.
 
