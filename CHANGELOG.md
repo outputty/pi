@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.23.2
+
+### Patch Changes
+
+- The `builder` agent has no `ask_advisor`, so pi-advisor-flow no longer tells it to consult the advisor before a plan or before declaring success. A review finding it cannot address goes to the coordinator's ruling through `contact_supervisor`, as before.
+
 ## 0.23.1
 
 ### Patch Changes
