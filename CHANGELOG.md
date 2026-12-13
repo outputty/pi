@@ -1,5 +1,9 @@
 # @outputty/pi
 
+## 0.33.0
+
+- Builders run on `antigravity-acp/gemini-4-neon` at medium effort; the review stays on Opus 5.5.
+
 ## 0.32.0
 
 - Each repo writes its own review skill with `/skill:create-review-skill`, which asks the user how a review should go first and stores it in `.pi/skills/review/`; the review agent reads it, and a build starts no builder without it. The package's `review` skill is removed.
