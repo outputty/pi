@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -201,6 +201,8 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.equal(gateAt({ root: dir, sha: base, base, command }).reused, true);
     assert.equal(gateAt({ root: dir, sha: head, base, command }).verdict, "fail");
     assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /gateAt\(\{ root, sha: headRefOid/);
+    // One merge gate at a time across every worktree of the repo.
+    assert.match(readFileSync(join(BUILD, "layer.mjs"), "utf8"), /withLock\(lock, \(\) => gateAndMerge\(/);
     // #2277's stack merge refused layers a bare `gh pr create` opened: the merge links the chain first.
     assert.match(
       readFileSync(join(BUILD, "layer.mjs"), "utf8"),
@@ -210,6 +212,42 @@ describe("the build scripts read state and do only what is missing", () => {
       readFileSync(join(BUILD, "../../ticket/references/branches-and-prs.md"), "utf8"),
       /gh pr create/,
     );
+  });
+
+  test("merge gates run one at a time across worktrees, and a lock its dead holder left is taken", async () => {
+    const { withLock } = await load(join(BUILD, "lib/lock.mjs"));
+    const dir = join(mkdtempSync(join(tmpdir(), "merge-lock-")), "outputty-merge.lock");
+    // Six builders gating at once took 4-13 minutes a gate and failed 3-24 test files under load.
+    const holder = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { withLock } from ${JSON.stringify(join(BUILD, "lib/lock.mjs"))}; withLock(${JSON.stringify(dir)}, () => { const end = Date.now() + 1500; while (Date.now() < end); })`,
+      ],
+      { stdio: "ignore" },
+    );
+    while (!existsSync(join(dir, "pid"))) await new Promise((resolve) => setTimeout(resolve, 20));
+    const waitedFor = [];
+    const started = Date.now();
+    const order = withLock(
+      dir,
+      () => "second",
+      (pid) => waitedFor.push(pid),
+    );
+    assert.equal(order, "second");
+    assert.deepEqual(waitedFor, [holder.pid]);
+    assert.ok(Date.now() - started >= 1000, "it waited for the running holder");
+    // A holder that died leaves its lock; the next merge takes it at once.
+    mkdirSync(dir);
+    writeFileSync(join(dir, "pid"), "999999");
+    const quick = Date.now();
+    assert.equal(
+      withLock(dir, () => "taken"),
+      "taken",
+    );
+    assert.ok(Date.now() - quick < 1000);
+    assert.equal(existsSync(dir), false);
   });
 
   test("an error is told from the fork point, so a fix the base gained later makes no error new", async () => {

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.27.1
+
+### Patch Changes
+
+- `layer.mjs merge` runs one merge gate at a time across the repo's worktrees, through a lock in the git common directory; several gates at once on one machine slowed each from about 2 minutes to 4-13 and failed tests under load.
+
 ## 0.27.0
 
 ### Minor Changes
