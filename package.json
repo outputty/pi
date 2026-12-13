@@ -59,6 +59,7 @@
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",
       "./extensions/bash-output.ts",
+      "./extensions/one-edit-per-file.ts",
       "../../@outputty/piqa/extensions/index.ts",
       "node_modules/@outputty/piqa/extensions/index.ts",
       "../../@tigorhutasuhut/pi-rules/dist/index.js",
