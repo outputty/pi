@@ -12,13 +12,39 @@ export function draftedAgainst(body) {
   return match ? match[1] : "";
 }
 
-/** The file paths a body names in backticks, without a trailing :line, in the order first named. */
+const KNOWN_FILE_EXTENSION =
+  /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|json|md|yml|yaml|toml|sql|css|scss|html|sh|bash|zsh|py|go|rs|rb|java|kt|swift|c|h|cpp|hpp|txt|env|lock|xml|svg|csv|ini|cfg)$/i;
+const BRANCH_PREFIX = /^(feature|prototype|spike|origin|refs)\//;
+const SCOPED_PACKAGE = /^@[\w-]+\/[\w.-]+$/;
+const BASE_LINE = /^-\s+Base:\s*`[^`]+`/gm;
+
+/** Returns whether `candidate` looks like a repository file path rather than a branch ref, scoped package, or API name. */
+function isLikelyRepoPath(candidate) {
+  if (candidate.includes("/")) {
+    if (!/^[\w.@-]+(\/[\w.@-]+)+$/.test(candidate)) return false;
+    if (!KNOWN_FILE_EXTENSION.test(candidate) && (BRANCH_PREFIX.test(candidate) || SCOPED_PACKAGE.test(candidate))) {
+      return false;
+    }
+    return true;
+  }
+  return /^[\w.-]+\.[a-z0-9]{1,5}$/i.test(candidate) && KNOWN_FILE_EXTENSION.test(candidate);
+}
+
+/**
+ * Returns the file paths a ticket body names in backticks, without trailing `:line`, in the order first named.
+ *
+ * Ignores `- Base:` lines, branch refs (`feature/...`, `origin/...`), bare `@scope/pkg` names, and dotted API
+ * identifiers such as `layer.query` so `pick.mjs` does not falsely serialize unrelated tickets.
+ *
+ * @example
+ * pathsIn("- Base: `feature/x`\nSee `src/a.ts:12`, `layer.query`, and `README.md`.") // ["src/a.ts", "README.md"]
+ */
 export function pathsIn(body) {
   const found = [];
-  for (const [, token] of body.matchAll(/`([^`\s]+)`/g)) {
+  const withoutBase = body.replace(BASE_LINE, "");
+  for (const [, token] of withoutBase.matchAll(/`([^`\s]+)`/g)) {
     const path = token.replace(/:\d+(-\d+)?$/, "");
-    // A path has a directory or an extension; a bare word or a flag is not one.
-    if (!/^[\w.@-]+(\/[\w.@-]+)+$|^[\w-]+\.[a-z]{1,5}$/.test(path)) continue;
+    if (!isLikelyRepoPath(path)) continue;
     if (!found.includes(path)) found.push(path);
   }
   return found;

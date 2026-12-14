@@ -311,9 +311,11 @@ describe("the build scripts read state and do only what is missing", () => {
 
   test("drift reads the draft commit and the paths a ticket names, and classifies each", async () => {
     const body = await load(join(BUILD, "lib/ticket-body.mjs"));
-    const text = "- Drafted against: `abc1234`\nSee `src/a.ts:12`, `src/a.ts`, `README.md` and `--flag`.";
+    const text =
+      "- Drafted against: `abc1234`\nSee `src/a.ts:12`, `src/a.ts`, `README.md`, `layer.query`, `@outputty/pi`, `origin/main`, `prototype/x` and `--flag`.";
     assert.equal(body.draftedAgainst(text), "abc1234");
     assert.deepEqual(body.pathsIn(text), ["src/a.ts", "README.md"]);
+    assert.deepEqual(body.pathsIn("- Base: `feature/kernel`\nSee `src/a.ts`."), ["src/a.ts"]);
     assert.equal(body.classifyPath(false, ""), "gone");
     assert.equal(body.classifyPath(true, " a | 2 +-"), "changed");
     assert.equal(body.classifyPath(true, ""), "unchanged");
@@ -451,9 +453,10 @@ describe("the build picks tickets by facts a script reads", () => {
       ticket(4, { openBlockers: [9] }),
       ticket(5, { gone: ["src/save.ts"] }),
       ticket(6, { onFeature: true }),
-      ticket(7),
+      ticket(7, { paths: ["src/7.ts", "principles.md", "README.md", "docs/spec.md"] }),
+      ticket(8, { paths: ["src/8.ts", "principles.md", "README.md", "docs/spec.md"] }),
     ]);
-    assert.deepEqual(picked.take, [1, 7]);
+    assert.deepEqual(picked.take, [1, 7, 8]);
     assert.equal(picked.batches, undefined);
     assert.deepEqual(
       picked.skip.map((entry) => [entry.ticket, entry.reason, entry.why]),
