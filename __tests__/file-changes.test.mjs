@@ -5,9 +5,9 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const { default: orchestrateFileChanges, fileWriteIn } = await import(join(ROOT, "extensions/file-changes.ts"));
+const { default: orchestrateFileChanges } = await import(join(ROOT, "extensions/file-changes.ts"));
 
-// The extension as pi loads it: the tool it registers and the tool_call handler it adds.
+// The extension as pi loads it: the tools it registers and any event handlers it adds.
 function loaded() {
   const loaded = { tools: {}, handlers: {} };
   orchestrateFileChanges({
@@ -51,38 +51,15 @@ test("edit replaces every occurrence with replaceAll, and a block named by from 
   assert.equal(readFileSync(join(cwd, "a.ts"), "utf8"), "x as any;\ny as any;\nkeep\n");
 });
 
-test("a bash command that writes a file outside tmp/ is refused with the edit call to use", async () => {
-  const { handlers } = loaded();
-  const run = (command) => handlers.tool_call({ toolName: "bash", input: { command } });
-  // Commands builders sent in #2250 L1 and #2260 L4.
-  const refused = await run("python3 - <<'EOF'\np='src/kernel/engine.ts'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF");
-  assert.equal(refused.block, true);
-  assert.match(refused.reason, /writes src\/kernel\/engine\.ts through bash/);
-  assert.match(refused.reason, /replaceAll: true/);
-  assert.equal(fileWriteIn("cat >> src/kernel/exact-json.ts <<'EOF'\nx\nEOF"), "src/kernel/exact-json.ts");
-  assert.equal(fileWriteIn("sed -i '' 's/a/b/' src/a.ts"), "src/a.ts");
-  assert.equal(fileWriteIn("sed -i 's/a/b/' tmp/pr.md src/a.ts"), "src/a.ts");
-  assert.equal(fileWriteIn("perl -pi -e 's/a/b/' src/a.ts"), "src/a.ts");
-  assert.equal(fileWriteIn("node -e \"require('fs').writeFileSync('src/a.ts','x')\""), "src/a.ts");
-  assert.equal(fileWriteIn("echo x | tee -a src/a.ts"), "src/a.ts");
-  // Logs, PR bodies and reads run as sent.
-  assert.equal(await run("pnpm vitest run --project laygo > tmp/vitest.log 2>&1; rg FAIL tmp/vitest.log"), undefined);
-  assert.equal(await run("cat > tmp/pr.md <<'EOF'\nsrc/a.ts > b\nEOF"), undefined);
-  // The #2250 L2 builder's PR body fix, refused before.
-  assert.equal(await run("sed -i 's/(15 and 16 tests pass)/(15 and 15 tests pass)/' tmp/pr.md"), undefined);
-  assert.equal(
-    await run("python3 - <<'EOF'\ns=open('tmp/pr.md').read()\nopen('tmp/pr.md','w').write(s)\nEOF"),
-    undefined,
-  );
-  assert.equal(await run('rg -n "a > b" src | head; sed -n 1,40p src/a.ts; git fetch -q 2>/dev/null'), undefined);
-  assert.equal(await run("pnpm exec prettier --write src/a.ts"), undefined);
-  // JS arrow functions / comparisons and absolute repo tmp/ or outputty-builders cap files run as sent.
-  assert.equal(await run("node -e 'const ok = (x) => x >= 1 && x => !x.clean; console.log(ok(2))'"), undefined);
-  assert.equal(await run("node tmp/a.mjs > /Users/me/repo/tmp/out.txt"), undefined);
-  assert.equal(
-    await run('printf 2 > "$(git rev-parse --path-format=absolute --git-common-dir)/outputty-builders"'),
-    undefined,
-  );
-  // Only bash is checked: edit and write are the routes this sends changes to.
-  assert.equal(await handlers.tool_call({ toolName: "write", input: { path: "src/a.ts" } }), undefined);
+test("file-changes does not block bash file writes and strips built-in read/write/edit prompt guidelines", async () => {
+  const { tools, handlers } = loaded();
+  assert.equal(handlers.tool_call, undefined);
+  assert.deepEqual(tools.read.promptGuidelines, []);
+  assert.deepEqual(tools.write.promptGuidelines, []);
+  assert.deepEqual(tools.edit.promptGuidelines, []);
+  // Overridden read and write still operate against ctx.cwd.
+  const cwd = mkdtempSync(join(tmpdir(), "file-changes-rw-"));
+  await tools.write.execute("call-w", { path: "note.txt", content: "hello\n" }, undefined, undefined, { cwd });
+  const readResult = await tools.read.execute("call-r", { path: "note.txt" }, undefined, undefined, { cwd });
+  assert.match(readResult.content[0].text, /hello/);
 });

@@ -47,8 +47,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Tools
 
-- **Read once with `read`** (using `offset`/`limit` on large files); never read files through `bash` (`cat`, `sed -n`, `head`, `nl`).
-- **Plan edits, then apply in one go**: put every change to a file in one `edit` call, and batch independent tool calls in parallel or in one `codemode` script so only the output you need enters context.
+- **Batch independent tool calls**: run independent calls in parallel or in one `codemode` script so only the output you need enters context.
 - **Filter `bash` output**: pipe long command output (`| tail -40`, `| rg FAIL`) so only needed lines enter context.
 
 ## Code

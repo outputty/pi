@@ -31,7 +31,6 @@ describe("outputty loads as a pi package", () => {
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",
       "./extensions/bash-output.ts",
-      "./extensions/one-edit-per-file.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
@@ -95,11 +94,10 @@ describe("outputty loads as a pi package", () => {
       assert.match(rules, new RegExp("\\*\\*" + habit + "\\*\\*"), habit);
   });
 
-  test("the rules keep tool usage concise without contradicting piqa or duplicating extension promptGuidelines", () => {
+  test("the rules keep tool usage concise without enforcing read/write/edit or contradicting piqa", () => {
     const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
-    assert.match(rules, /\*\*Read once with `read`\*\*/);
-    assert.match(rules, /never read files through `bash`/);
-    assert.match(rules, /one `edit` call/);
+    assert.doesNotMatch(rules, /never read files through `bash`/);
+    assert.doesNotMatch(rules, /one `edit` call/);
     assert.match(rules, /`codemode`/);
     assert.doesNotMatch(rules, /End every question's options with `Other:/);
     assert.match(rules, /leave out an `Other` option/);
