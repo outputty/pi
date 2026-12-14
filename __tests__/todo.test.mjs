@@ -10,7 +10,7 @@ import {
   renderRespondResult,
   RESPOND_TOOL_NAME,
 } from "../extensions/todo-bridge.ts";
-import { TodoModalComponent } from "../extensions/todo-modal.ts";
+import { TodoModalComponent, truncateLine, visibleLength } from "../extensions/todo-modal.ts";
 import {
   formatTodosCommandOutput,
   renderTodoCall,
@@ -27,10 +27,13 @@ import {
   emptyTaskState,
   formatTaskForEditor,
   hasAncestorCycle,
+  parseGitHubRepoWebUrl,
   parseTaskFromEditor,
   replayFromBranch,
+  resolveTaskPrUrl,
   sanitizeTerminalText,
   STATE_ENTRY_TYPE,
+  supportsTerminalHyperlinks,
   TOOL_NAME,
   validateCodeExample,
 } from "../extensions/todo-state.ts";
@@ -884,5 +887,160 @@ describe("todo extension lifecycle and real Pi RPC loading", () => {
     } finally {
       clearTodoBridgeForTest();
     }
+  });
+});
+
+describe("todo overlay keeps active subtasks grouped and renders clickable PR URLs instead of [layer]", () => {
+  test("keeps active ticket layers and completed subtasks under their parent instead of dumping them into root overflow", () => {
+    let state = run(emptyTaskState(), {
+      action: "create",
+      tasks: [
+        {
+          subject: "#2399 Kernel cleanup, typed meta, and schema contract",
+          kind: "ticket",
+          subtasks: [
+            {
+              subject: "L1 of 5: Split src/kernel/engine.ts (PR #2410)",
+              kind: "layer",
+              url: "https://github.com/outputty/laygo/pull/2410",
+            },
+            {
+              subject: "L2 of 5: Remove VariantExtras (PR #2411)",
+              kind: "layer",
+            },
+            {
+              subject: "L3 of 5: Standard Schema v1 configs (PR #2413)",
+              kind: "layer",
+            },
+            {
+              subject: "L4 of 5: Add typed meta slot and context-first adds",
+              kind: "layer",
+              subtasks: [
+                { subject: "Add typed meta slot on Registry", kind: "step" },
+                { subject: "Strip hardcoded plugin fields from registry.ts", kind: "step" },
+                { subject: "Switch adds to context-first", kind: "step" },
+                { subject: "Update affected tests and pass checks", kind: "step" },
+                { subject: "Publish L4 PR and run review", kind: "review" },
+              ],
+            },
+            { subject: "L5 of 5: Enforce uniform 0-arg next()", kind: "layer" },
+          ],
+        },
+        { subject: "#2400 Kysely-native SQL engine bridge", kind: "ticket" },
+        { subject: "#2401 Slim sql hooks", kind: "ticket" },
+        { subject: "#2402 Migrate sql raw strings", kind: "ticket" },
+        { subject: "#2403 Migrate engine SQL strings", kind: "ticket" },
+        { subject: "#2404 Consolidate micro-plugins", kind: "ticket" },
+        { subject: "#2405 Ship Rung-1 plugin factories", kind: "ticket" },
+        { subject: "#2406 Eliminate WeakMap side-channels", kind: "ticket" },
+        { subject: "#2407 Prune duplicate public API surface", kind: "ticket" },
+      ],
+    }).state;
+
+    // Complete L1..L3 (#2..#4) and first 3 steps of L4 (#6..#8); activate L4 step 4 (#9).
+    for (const id of [2, 3, 4, 6, 7, 8]) {
+      state = run(state, { action: "update", id, status: "completed", summary: `Finished #${id}` }).state;
+    }
+    state = run(state, {
+      action: "update",
+      id: 9,
+      status: "in_progress",
+      activeForm: "Updating existing tests",
+    }).state;
+
+    const overlay = new TodoOverlay(() => state, undefined, {
+      repoWebUrl: "https://github.com/outputty/laygo",
+      hyperlinks: true,
+    });
+    const rendered = overlay.renderWidget(plainTheme, 180).join("\n");
+
+    // All 3 completed steps of L4 stay visible inside L4's subtree rather than moving to root "+3 more (3 completed)".
+    assert.match(rendered, /│ {2}│ {2}├─ ✓ #6 ~Add typed meta slot on Registry~ \[step\]/);
+    assert.match(rendered, /│ {2}│ {2}├─ ✓ #7 ~Strip hardcoded plugin fields from registry\.ts~ \[step\]/);
+    assert.match(rendered, /│ {2}│ {2}├─ ✓ #8 ~Switch adds to context-first~ \[step\]/);
+    assert.match(rendered, /│ {2}│ {2}├─ ◐ #9 Update affected tests and pass checks \[step\]/);
+    assert.match(rendered, /│ {2}│ {2}└─ ○ #10 Publish L4 PR and run review \[review\]/);
+
+    // Root overflow only hides the 3 tail pending root tickets (#2405..#2407), never completed subtasks of L4.
+    assert.match(rendered, /└─ \+3 more \(3 pending\)$|└─ \+3 more \(3 pending\)\n$/);
+    assert.doesNotMatch(rendered, /3 completed\)/);
+
+    // Completed layers with PR URLs render clickable OSC 8 links instead of [layer]; layers without a PR keep [layer].
+    assert.match(
+      rendered,
+      /✓ #2 ~L1 of 5: Split src\/kernel\/engine\.ts \(PR #2410\)~ \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2410\x1b\\https:\/\/github\.com\/outputty\/laygo\/pull\/2410\x1b\]8;;\x1b\\ · Finished #2/,
+    );
+    assert.match(
+      rendered,
+      /✓ #3 ~L2 of 5: Remove VariantExtras \(PR #2411\)~ \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2411\x1b\\https:\/\/github\.com\/outputty\/laygo\/pull\/2411\x1b\]8;;\x1b\\ · Finished #3/,
+    );
+    assert.doesNotMatch(rendered, /#2[^\n]*\[layer\]/);
+    assert.doesNotMatch(rendered, /#3[^\n]*\[layer\]/);
+    assert.match(rendered, /#5 L4 of 5:[^\n]*\[layer\] \(3\/5\)/);
+    assert.match(rendered, /#11 L5 of 5:[^\n]*\[layer\]/);
+    // Ticket #2399 number is not confused with a PR URL.
+    assert.match(rendered, /#1 #2399 Kernel cleanup[^\n]*\[ticket\]/);
+  });
+
+  test("validates task url mutations, parses GitHub remotes, detects terminal hyperlink support, and closes OSC 8 on truncation", () => {
+    assert.equal(parseGitHubRepoWebUrl("git@github.com:outputty/laygo.git"), "https://github.com/outputty/laygo");
+    assert.equal(parseGitHubRepoWebUrl("https://github.com/outputty/laygo.git"), "https://github.com/outputty/laygo");
+    assert.equal(parseGitHubRepoWebUrl("ssh://git@github.com/outputty/pi.git"), "https://github.com/outputty/pi");
+
+    assert.equal(supportsTerminalHyperlinks({ HERDR_ENV: "1" }), true);
+    assert.equal(supportsTerminalHyperlinks({ TERM_PROGRAM: "ghostty" }), true);
+    assert.equal(supportsTerminalHyperlinks({ TMUX: "/tmp/tmux-1000/default", TERM: "tmux-256color" }), false);
+    assert.equal(supportsTerminalHyperlinks({ PI_HYPERLINKS: "0", HERDR_ENV: "1" }), false);
+
+    // Invalid URLs are rejected; valid URLs persist, display in `get`, and can be cleared with null.
+    const invalid = run(emptyTaskState(), {
+      action: "create",
+      subject: "L1",
+      kind: "layer",
+      url: "ftp://example.com/pr/1",
+    });
+    assert.match(invalid.error ?? "", /http:\/\/ or https:\/\//);
+
+    let state = run(emptyTaskState(), {
+      action: "create",
+      subject: "L1",
+      kind: "layer",
+      url: "https://github.com/outputty/pi/pull/101",
+    }).state;
+    const got = run(state, { action: "get", id: 1 });
+    assert.match(got.text, /url: https:\/\/github\.com\/outputty\/pi\/pull\/101/);
+    assert.equal(
+      resolveTaskPrUrl(state.tasks[0], "https://github.com/outputty/other"),
+      "https://github.com/outputty/pi/pull/101",
+    );
+
+    // `/todos` command output and modal list view also swap [layer] for the PR URL.
+    const cmdOut = formatTodosCommandOutput(state);
+    assert.match(cmdOut, /#1 L1 https:\/\/github\.com\/outputty\/pi\/pull\/101$/);
+    assert.doesNotMatch(cmdOut, /\[layer\]/);
+
+    const modal = new TodoModalComponent({
+      getState: () => state,
+      tui: { requestRender: () => {}, terminal: { rows: 30 } },
+      theme: plainTheme,
+      hyperlinks: true,
+      done: () => {},
+    });
+    const detailLines = modal.render(120).join("\n");
+    assert.match(
+      detailLines,
+      /\x1b\]8;;https:\/\/github\.com\/outputty\/pi\/pull\/101\x1b\\https:\/\/github\.com\/outputty\/pi\/pull\/101\x1b\]8;;\x1b\\/,
+    );
+    assert.doesNotMatch(detailLines, /\[layer\]/);
+
+    state = run(state, { action: "update", id: 1, url: null }).state;
+    assert.equal(state.tasks[0].url, undefined);
+
+    // Truncating mid-OSC 8 hyperlink closes the hyperlink cleanly so it cannot bleed onto later rows.
+    const linked =
+      "PR \x1b]8;;https://github.com/outputty/pi/pull/101\x1b\\https://github.com/outputty/pi/pull/101\x1b]8;;\x1b\\ done";
+    const clipped = truncateLine(linked, 18);
+    assert.equal(visibleLength(clipped), 18);
+    assert.ok(clipped.endsWith("…\x1b]8;;\x1b\\"), `expected closed OSC 8 in ${JSON.stringify(clipped)}`);
   });
 });

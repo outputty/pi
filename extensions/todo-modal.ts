@@ -11,15 +11,19 @@ import {
   buildTaskForest,
   deriveBlocks,
   firstLinePreview,
+  formatTerminalHyperlink,
+  resolveTaskPrUrl,
   sanitizeMultilineTerminalText,
   sanitizeTerminalText,
   selectTodoCounts,
+  supportsTerminalHyperlinks,
   type Task,
   type TaskState,
   type TaskStatus,
 } from "./todo-state.ts";
 
 const ANSI_ESCAPE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const OSC8_CLOSE = /^\x1b\]8;[^;]*;(?:\x07|\x1b\\)$/;
 
 /** Result emitted when the user closes or invokes an edit/delete action from the todo modal. */
 export type TodoModalResult =
@@ -39,13 +43,19 @@ export function truncateLine(line: string, width: number): string {
   let out = "";
   let index = 0;
   let sawAnsi = false;
+  let inHyperlink = false;
   while (index < line.length && visible < limit) {
     if (line[index] === "\x1b") {
       ANSI_ESCAPE.lastIndex = index;
       const match = ANSI_ESCAPE.exec(line);
       if (match && match.index === index) {
-        out += match[0];
-        index += match[0].length;
+        const sequence = match[0];
+        out += sequence;
+        index += sequence.length;
+        if (sequence.startsWith("\x1b]8;")) {
+          inHyperlink = !OSC8_CLOSE.test(sequence);
+          continue;
+        }
         sawAnsi = true;
         continue;
       }
@@ -56,7 +66,9 @@ export function truncateLine(line: string, width: number): string {
     index += ch.length;
     visible += 1;
   }
-  return `${out}…${sawAnsi ? "\x1b[0m" : ""}`;
+  const closeLink = inHyperlink ? "\x1b]8;;\x1b\\" : "";
+  const resetStyle = sawAnsi ? "\x1b[0m" : "";
+  return `${out}…${closeLink}${resetStyle}`;
 }
 
 /** Pads or truncates a possibly ANSI-styled string to exactly `width` visible columns. */
@@ -165,6 +177,8 @@ export class TodoModalComponent implements Component {
   private readonly theme: Theme;
   private readonly keybindings: KeybindingsManager | undefined;
   private readonly done: (result: TodoModalResult) => void;
+  private readonly repoWebUrl: string | undefined;
+  private readonly hyperlinks: boolean;
   private viewMode: "detail" | "list";
   private activeTaskId: number | undefined;
   private listSelectionIndex = 0;
@@ -182,6 +196,8 @@ export class TodoModalComponent implements Component {
     theme: Theme;
     keybindings?: KeybindingsManager;
     initialTaskId?: number;
+    repoWebUrl?: string;
+    hyperlinks?: boolean;
     done: (result: TodoModalResult) => void;
   }) {
     this.getState = options.getState;
@@ -189,9 +205,22 @@ export class TodoModalComponent implements Component {
     this.theme = options.theme;
     this.keybindings = options.keybindings;
     this.done = options.done;
+    this.repoWebUrl = options.repoWebUrl;
+    this.hyperlinks = options.hyperlinks ?? supportsTerminalHyperlinks();
     this.activeTaskId = options.initialTaskId;
     this.viewMode = options.initialTaskId !== undefined ? "detail" : "list";
     this.syncSelectionToActive();
+  }
+
+  private formatKindAndUrl(task: Task): string {
+    const theme = this.theme;
+    const prUrl = resolveTaskPrUrl(task, this.repoWebUrl);
+    if (prUrl && task.kind === "layer") {
+      return ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, this.hyperlinks)}`;
+    }
+    const kindTag = task.kind ? ` ${theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`)}` : "";
+    const urlTag = prUrl ? ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, this.hyperlinks)}` : "";
+    return `${kindTag}${urlTag}`;
   }
 
   /** Re-renders the modal when live todo state updates while the modal is open. */
@@ -260,8 +289,14 @@ export class TodoModalComponent implements Component {
     const rows: BodyRow[] = [];
 
     // Status + breadcrumb metadata
+    const prUrl = resolveTaskPrUrl(task, this.repoWebUrl);
     const metaParts: string[] = [theme.fg(statusColor(task.status), task.status.replace("_", " "))];
-    if (task.kind) metaParts.push(theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`));
+    if (task.kind && !(task.kind === "layer" && prUrl)) {
+      metaParts.push(theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`));
+    }
+    if (prUrl) {
+      metaParts.push(formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, this.hyperlinks));
+    }
     if (task.owner) metaParts.push(theme.fg("dim", `by ${sanitizeTerminalText(task.owner)}`));
     if (task.steeredByUser) metaParts.push(theme.fg("warning", "✎ user-steered"));
     if (task.status === "in_progress" && task.activeForm) {
@@ -344,13 +379,13 @@ export class TodoModalComponent implements Component {
       });
       for (const child of children) {
         const glyph = statusGlyph(child.status, theme);
-        const kind = child.kind ? ` ${theme.fg("dim", `[${sanitizeTerminalText(child.kind)}]`)}` : "";
+        const kindAndUrl = this.formatKindAndUrl(child);
         const diffMark = child.codeExample ? ` ${theme.fg("success", "±")}` : "";
         const steerMark = child.steeredByUser ? ` ${theme.fg("warning", "✎")}` : "";
         const excerptSource = child.summary ?? (child.status === "in_progress" ? child.activeForm : child.plan);
         const excerpt = excerptSource ? ` ${theme.fg("muted", `· ${firstLinePreview(excerptSource, 56)}`)}` : "";
         rows.push({
-          text: `  ${glyph} ${theme.fg("dim", `#${child.id}`)} ${theme.fg("text", sanitizeTerminalText(child.subject))}${kind}${steerMark}${diffMark}${excerpt}`,
+          text: `  ${glyph} ${theme.fg("dim", `#${child.id}`)} ${theme.fg("text", sanitizeTerminalText(child.subject))}${kindAndUrl}${steerMark}${diffMark}${excerpt}`,
           taskId: child.id,
         });
       }
@@ -374,7 +409,7 @@ export class TodoModalComponent implements Component {
       const subject = selected
         ? theme.fg("accent", theme.bold(sanitizeTerminalText(task.subject)))
         : theme.fg(task.status === "completed" ? "muted" : "text", sanitizeTerminalText(task.subject));
-      const kind = task.kind ? ` ${theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`)}` : "";
+      const kindAndUrl = this.formatKindAndUrl(task);
       const progress =
         descendants.total > 0 ? ` ${theme.fg("muted", `(${descendants.completed}/${descendants.total})`)}` : "";
       const diffMark = task.codeExample ? ` ${theme.fg("success", "±")}` : "";
@@ -384,7 +419,7 @@ export class TodoModalComponent implements Component {
           ? ` ${theme.fg("muted", `· ${firstLinePreview(task.summary, 48)}`)}`
           : "";
       return {
-        text: `${pointer}${indent}${glyph} ${theme.fg("dim", `#${task.id}`)} ${subject}${kind}${progress}${steerMark}${diffMark}${preview}`,
+        text: `${pointer}${indent}${glyph} ${theme.fg("dim", `#${task.id}`)} ${subject}${kindAndUrl}${progress}${steerMark}${diffMark}${preview}`,
         taskId: task.id,
       };
     });

@@ -24,7 +24,7 @@ const git = (...args) => run("git", args).trim();
 
 function openPrs() {
   return JSON.parse(
-    gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,baseRefName,body"),
+    gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,baseRefName,body,url"),
   );
 }
 
@@ -34,31 +34,29 @@ function publish(flags) {
   git("push", "-u", "origin", "HEAD");
   const existing = openPrs().find((pr) => pr.headRefName === branch);
   const created = !existing;
-  const number = existing
-    ? existing.number
-    : Number(
-        gh(
-          "pr",
-          "create",
-          "--base",
-          flags.below || flags.base,
-          "--head",
-          branch,
-          "--title",
-          flags.title,
-          "--body-file",
-          flags["body-file"],
-        )
-          .split("/")
-          .pop(),
+  const createdUrl = existing
+    ? null
+    : gh(
+        "pr",
+        "create",
+        "--base",
+        flags.below || flags.base,
+        "--head",
+        branch,
+        "--title",
+        flags.title,
+        "--body-file",
+        flags["body-file"],
       );
+  const url = existing ? existing.url : createdUrl;
+  const number = existing ? existing.number : Number(createdUrl.split("/").pop());
   const linked = [];
   if (flags.stack) {
     const chain = chainFrom(openPrs(), branch, flags.base);
     if (flags.layer) requireLayerOnChain(chain, Number(flags.layer));
     linked.push(...linkStack(chain, flags.base));
   }
-  return { branch, pr: number, created, linked };
+  return { branch, pr: number, url, created, linked };
 }
 
 /** Links a chain of layer PRs as one stack on GitHub, which creates the stack or updates it, and returns the PRs linked. */

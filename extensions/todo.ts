@@ -31,6 +31,7 @@ import {
   renderTodoCall,
   renderTodoResult,
   resolveCollapseKey,
+  resolveRepoWebUrl,
   TodoOverlay,
 } from "./todo-overlay.ts";
 import {
@@ -85,6 +86,9 @@ function makeTaskItemSchema(subtasksSchema?: TSchema) {
     kind: Type.Optional(
       Type.String({ description: "Optional badge tag, e.g. ticket, layer, plan, review, fix, ruling, research, step" }),
     ),
+    url: Type.Optional(
+      Type.String({ description: "Optional HTTP(S) URL for this item (for example, a layer or ticket PR URL)" }),
+    ),
     parentId: Type.Optional(Type.Integer({ description: "Existing parent task id to attach this subtask under" })),
     blockedBy: Type.Optional(Type.Array(Type.Integer(), { description: "Existing task ids that block this task" })),
     owner: Type.Optional(Type.String({ description: "Agent or owner handling this task" })),
@@ -134,6 +138,12 @@ export const TodoParamsSchema = Type.Object({
       description: "Optional badge tag (ticket, layer, plan, review, fix, ruling, research, step); null clears",
     }),
   ),
+  url: Type.Optional(
+    Type.Union([Type.String(), Type.Null()], {
+      description:
+        "Optional HTTP(S) URL for this item (for example, a layer or ticket PR URL; rendered as a clickable link in place of [layer]); null clears",
+    }),
+  ),
   parentId: Type.Optional(
     Type.Union([Type.Integer(), Type.Null()], {
       description: "Parent task id to nest under (create/update/list); null or 0 promotes to root on update",
@@ -175,7 +185,7 @@ export const TODO_PROMPT_SNIPPET =
 export const TODO_PROMPT_GUIDELINES: string[] = [
   "Always start with high-level stages (each ticket, each layer, or major phase) as distinct high-level `todo` items using `kind` (`ticket`, `layer`, `plan`, `review`, `fix`, `ruling`, `research`, `step`).",
   "Generate and record a `plan` on each todo item as work actually starts on it (mark `in_progress` with `plan` and `activeForm`, and break active work into small subtasks under the stage); keep distant future stages high-level until reached.",
-  "Provide a live progress report by marking each small subtask `completed` immediately when done with a maximally concise one-paragraph `summary` (why this subtask was done + what was done) and, when production code changed, a granular PR-style before/after `codeExample` (`// path:line` + `- old` / `+ new`). NEVER include test or documentation changes in `codeExample`; omit `codeExample` if no production code changed.",
+  "Provide a live progress report by marking each small subtask `completed` immediately when done with a maximally concise one-paragraph `summary` (why this subtask was done + what was done) and, when production code changed, a granular PR-style before/after `codeExample` (`// path:line` + `- old` / `+ new`). NEVER include test or documentation changes in `codeExample`; omit `codeExample` if no production code changed. When a `layer` or `ticket` opens a PR, record its `url` on that todo item so the overlay shows the clickable PR URL.",
   "Finished tasks should freely influence subsequent todo items: add newly discovered tasks/subtasks, delete unneeded ones, or edit pending items (`subject`, `plan`, `description`, `blockedBy`) based on what was learned.",
   "Parallel subtasks (such as parallel specialist reviewers or scouts) may be `in_progress` concurrently under their shared parent; reviewers can also add todo items directly onto the live todo tree for proven findings.",
   "Users can click any todo item to inspect its outcome modal or edit a pending item to steer you — follow user-edited plans (`steeredByUser`) and adjust affected downstream todo items.",
@@ -281,10 +291,14 @@ export default function orchestrateTodo(pi: ExtensionAPI): void {
     if (!uiCtx) return;
     const hasVisible = getRenderState().tasks.some((task) => task.status !== "deleted");
     if (!overlay && !hasVisible) return;
-    overlay ??= new TodoOverlay(getRenderState, (taskId) => {
-      if (!activeCtx) return;
-      void openTodoModal(activeCtx, taskId);
-    });
+    overlay ??= new TodoOverlay(
+      getRenderState,
+      (taskId) => {
+        if (!activeCtx) return;
+        void openTodoModal(activeCtx, taskId);
+      },
+      { getRepoCwd: () => activeCtx?.cwd ?? process.cwd() },
+    );
     overlay.setUICtx(uiCtx);
     overlay.update();
   };
@@ -387,13 +401,17 @@ export default function orchestrateTodo(pi: ExtensionAPI): void {
       return;
     }
     if (ctx.mode !== "tui" || typeof ctx.ui.custom !== "function") {
-      ctx.ui.notify(formatTodosCommandOutput(getState(sessionId)), "info");
+      ctx.ui.notify(
+        formatTodosCommandOutput(getState(sessionId), { repoWebUrl: resolveRepoWebUrl(ctx.cwd ?? process.cwd()) }),
+        "info",
+      );
       return;
     }
 
     modalOpen = true;
     let result: TodoModalResult = { action: "close" };
     try {
+      const repoWebUrl = resolveRepoWebUrl(ctx.cwd ?? process.cwd());
       result = await ctx.ui.custom<TodoModalResult>(
         (tui, theme, keybindings, done) => {
           const modal = new TodoModalComponent({
@@ -402,6 +420,7 @@ export default function orchestrateTodo(pi: ExtensionAPI): void {
             theme,
             keybindings,
             initialTaskId,
+            repoWebUrl,
             done,
           });
           activeModal = modal;
@@ -575,7 +594,12 @@ export default function orchestrateTodo(pi: ExtensionAPI): void {
           await openTodoModal(ctx, requestedId);
           return;
         }
-        ctx.ui.notify(formatTodosCommandOutput(getState(sessionIdOf(ctx))), "info");
+        ctx.ui.notify(
+          formatTodosCommandOutput(getState(sessionIdOf(ctx)), {
+            repoWebUrl: resolveRepoWebUrl(ctx.cwd ?? process.cwd()),
+          }),
+          "info",
+        );
       },
     });
   }

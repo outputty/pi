@@ -38,6 +38,8 @@ export interface Task {
   steeredByUser?: boolean;
   activeForm?: string;
   kind?: string;
+  /** Optional HTTP(S) URL associated with this item (such as a layer or ticket PR URL). */
+  url?: string;
   status: TaskStatus;
   parentId?: number;
   blockedBy?: number[];
@@ -54,6 +56,7 @@ export interface CreateTaskInput {
   codeExample?: string;
   activeForm?: string;
   kind?: string;
+  url?: string;
   parentId?: number;
   blockedBy?: number[];
   owner?: string;
@@ -72,6 +75,7 @@ export interface TaskMutationParams {
   steeredByUser?: boolean;
   activeForm?: string;
   kind?: string | null;
+  url?: string | null;
   parentId?: number | null;
   blockedBy?: number[];
   addBlockedBy?: number[];
@@ -140,6 +144,124 @@ export function sanitizeTerminalText(text: string): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+const MAX_HYPERLINK_URL_LENGTH = 8192;
+const PR_URL_IN_TEXT = /https?:\/\/[^\s)\]>]+?\/pull\/\d+(?:\/[^\s)\]>]*)?/i;
+const PR_REF_IN_TEXT = /\bPR\s*#(\d+)\b|\bPR\s+(\d+)\b/i;
+
+/**
+ * Normalizes an optional `http(s)://` URL so stored task links cannot inject terminal escapes or invalid schemes.
+ *
+ * @example
+ * normalizeOptionalUrl(" https://github.com/outputty/pi/pull/99 ") // "https://github.com/outputty/pi/pull/99"
+ */
+export function normalizeOptionalUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || /[\s\x00-\x1f\x7f]/.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Converts a GitHub git remote URL into its browser base URL so `PR #n` references resolve to clickable PR links.
+ *
+ * @example
+ * parseGitHubRepoWebUrl("git@github.com:outputty/laygo.git") // "https://github.com/outputty/laygo"
+ */
+export function parseGitHubRepoWebUrl(remoteUrl: string): string | undefined {
+  const trimmed = remoteUrl.trim();
+  if (!trimmed) return undefined;
+  const sshScp = /^(?:ssh:\/\/)?git@([^/:]+)[:/](.+?)(?:\.git)?\/?$/i.exec(trimmed);
+  if (sshScp) return `https://${sshScp[1]}/${sshScp[2]}`;
+  const httpMatch = /^(https?):\/\/(?:[^/@]+@)?([^/]+)\/(.+?)(?:\.git)?\/?$/i.exec(trimmed);
+  if (httpMatch) return `${httpMatch[1].toLowerCase()}://${httpMatch[2]}/${httpMatch[3]}`;
+  return undefined;
+}
+
+/**
+ * Resolves the clickable PR or task URL from explicit fields (`url`, `metadata.prUrl`) or `PR #n` references.
+ *
+ * @example
+ * resolveTaskPrUrl({ id: 2, subject: "L1 (PR #2410)", kind: "layer", status: "completed" }, "https://github.com/outputty/laygo")
+ */
+export function resolveTaskPrUrl(task: Task, repoWebUrl?: string): string | undefined {
+  const explicit = normalizeOptionalUrl(task.url);
+  if (explicit) return explicit;
+  const metaPr = normalizeOptionalUrl(task.metadata?.prUrl);
+  if (metaPr) return metaPr;
+  const metaUrl = normalizeOptionalUrl(task.metadata?.url);
+  if (metaUrl) return metaUrl;
+
+  const subjectUrl = PR_URL_IN_TEXT.exec(task.subject)?.[0];
+  if (subjectUrl) return normalizeOptionalUrl(subjectUrl);
+  const summaryUrl = task.summary ? PR_URL_IN_TEXT.exec(task.summary)?.[0] : undefined;
+  if (summaryUrl) return normalizeOptionalUrl(summaryUrl);
+
+  if (!repoWebUrl) return undefined;
+  const refMatch = PR_REF_IN_TEXT.exec(task.subject) ?? (task.summary ? PR_REF_IN_TEXT.exec(task.summary) : null);
+  const prNumber = refMatch?.[1] ?? refMatch?.[2];
+  if (!prNumber) return undefined;
+  return normalizeOptionalUrl(`${repoWebUrl.replace(/\/+$/, "")}/pull/${prNumber}`);
+}
+
+const HYPERLINK_TERM_PROGRAMS = new Set([
+  "herdr",
+  "rex",
+  "ghostty",
+  "wezterm",
+  "warpterminal",
+  "iterm.app",
+  "vscode",
+  "zed",
+  "kitty",
+  "alacritty",
+]);
+
+/**
+ * Detects whether the active terminal supports OSC 8 clickable hyperlinks so fallback terminals keep plain URLs.
+ *
+ * @example
+ * supportsTerminalHyperlinks({ HERDR_ENV: "1" }) // true
+ */
+export function supportsTerminalHyperlinks(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.PI_HYPERLINKS === "1") return true;
+  if (env.PI_HYPERLINKS === "0") return false;
+  const termProgram = env.TERM_PROGRAM?.toLowerCase() ?? "";
+  const term = env.TERM?.toLowerCase() ?? "";
+  if (env.HERDR_ENV === "1" || termProgram === "herdr") return true;
+  if (env.TMUX || term.startsWith("tmux") || term.startsWith("screen")) return false;
+  if (HYPERLINK_TERM_PROGRAMS.has(termProgram)) return true;
+  if (
+    env.KITTY_WINDOW_ID ||
+    env.GHOSTTY_RESOURCES_DIR ||
+    env.WEZTERM_PANE ||
+    env.ITERM_SESSION_ID ||
+    env.WT_SESSION ||
+    env.ALACRITTY_WINDOW_ID ||
+    env.WARP_SESSION_ID ||
+    env.WARP_TERMINAL_SESSION_UUID
+  ) {
+    return true;
+  }
+  return term.includes("ghostty") || term.startsWith("alacritty");
+}
+
+/**
+ * Wraps visible link text in an OSC 8 terminal hyperlink escape sequence when supported.
+ *
+ * @example
+ * formatTerminalHyperlink("https://github.com/outputty/pi/pull/99", "https://github.com/outputty/pi/pull/99", true)
+ */
+export function formatTerminalHyperlink(label: string, url: string, hyperlinks = supportsTerminalHyperlinks()): string {
+  if (!hyperlinks || url.length > MAX_HYPERLINK_URL_LENGTH) return label;
+  return `\x1b]8;;${url}\x1b\\${label}\x1b]8;;\x1b\\`;
 }
 
 /** Strips ANSI escapes and non-newline control characters while preserving newlines and indentation for modals. */
@@ -527,6 +649,14 @@ function validateBlockedBy(
   return null;
 }
 
+function validateTaskUrl(url: unknown, label: string): string | null {
+  if (url === undefined || url === null) return null;
+  if (typeof url !== "string") return `${label}: url must be a string`;
+  if (!url.trim()) return null;
+  if (!normalizeOptionalUrl(url)) return `${label}: url must be an http:// or https:// URL`;
+  return null;
+}
+
 function validateCreateTree(
   item: CreateTaskInput,
   existingTasks: readonly Task[],
@@ -548,6 +678,8 @@ function validateCreateTree(
   if (blockedErr) return blockedErr;
   const codeErr = validateCodeExample(normalizeOptionalMultiline(item.codeExample));
   if (codeErr) return `${pathLabel}: ${codeErr}`;
+  const urlErr = validateTaskUrl(item.url, pathLabel);
+  if (urlErr) return urlErr;
   if (item.subtasks !== undefined) {
     if (!Array.isArray(item.subtasks)) return `${pathLabel}: subtasks must be an array`;
     for (let index = 0; index < item.subtasks.length; index += 1) {
@@ -578,6 +710,7 @@ function appendCreateTree(
   const plan = normalizeOptionalMultiline(item.plan);
   const summary = normalizeOptionalMultiline(item.summary);
   const codeExample = normalizeOptionalMultiline(item.codeExample);
+  const url = normalizeOptionalUrl(item.url);
   const task: Task = {
     id,
     subject: item.subject.trim(),
@@ -588,6 +721,7 @@ function appendCreateTree(
     ...(codeExample ? { codeExample } : {}),
     ...(normalizeOptionalString(item.activeForm) ? { activeForm: item.activeForm!.trim() } : {}),
     ...(normalizeOptionalString(item.kind) ? { kind: item.kind!.trim().toLowerCase() } : {}),
+    ...(url ? { url } : {}),
     ...(parentId !== undefined ? { parentId } : {}),
     ...(normalizeIdArray(item.blockedBy) ? { blockedBy: normalizeIdArray(item.blockedBy) } : {}),
     ...(normalizeOptionalString(item.owner) ? { owner: item.owner!.trim() } : {}),
@@ -619,6 +753,7 @@ function handleCreate(state: TaskState, params: TaskMutationParams): MutationRes
         "summary",
         "codeExample",
         "activeForm",
+        "url",
         "blockedBy",
         "owner",
         "metadata",
@@ -649,6 +784,7 @@ function handleCreate(state: TaskState, params: TaskMutationParams): MutationRes
       codeExample: params.codeExample ?? undefined,
       activeForm: params.activeForm,
       kind: params.kind ?? undefined,
+      url: params.url ?? undefined,
       parentId: params.parentId ?? undefined,
       blockedBy: params.blockedBy,
       owner: params.owner,
@@ -682,6 +818,7 @@ function handleUpdate(state: TaskState, params: TaskMutationParams): MutationRes
     params.steeredByUser !== undefined ||
     params.activeForm !== undefined ||
     params.kind !== undefined ||
+    params.url !== undefined ||
     params.parentId !== undefined ||
     params.status !== undefined ||
     params.owner !== undefined ||
@@ -707,6 +844,8 @@ function handleUpdate(state: TaskState, params: TaskMutationParams): MutationRes
     const codeErr = validateCodeExample(normalizeOptionalMultiline(params.codeExample));
     if (codeErr) return errorResult(state, codeErr);
   }
+  const urlErr = validateTaskUrl(params.url, "update");
+  if (urlErr) return errorResult(state, urlErr);
 
   if (params.parentId !== undefined && params.parentId !== null && params.parentId !== 0) {
     if (params.parentId === existing.id) return errorResult(state, `cannot set #${existing.id} as its own parent`);
@@ -792,6 +931,14 @@ function handleUpdate(state: TaskState, params: TaskMutationParams): MutationRes
     if (normalized !== target.kind) {
       if (normalized === undefined) delete target.kind;
       else target.kind = normalized;
+      changed = true;
+    }
+  }
+  if (params.url !== undefined) {
+    const normalized = params.url === null ? undefined : normalizeOptionalUrl(params.url);
+    if (normalized !== target.url) {
+      if (normalized === undefined) delete target.url;
+      else target.url = normalized;
       changed = true;
     }
   }
@@ -957,6 +1104,7 @@ function handleGet(state: TaskState, params: TaskMutationParams): MutationResult
 
   const lines: string[] = [`#${task.id} ${task.subject} [${task.status}]`];
   if (task.kind) lines.push(`kind: ${task.kind}`);
+  if (task.url) lines.push(`url: ${task.url}`);
   if (task.steeredByUser) lines.push("steeredByUser: true");
   if (task.parentId !== undefined) {
     const parent = state.tasks.find((entry) => entry.id === task.parentId);
@@ -1032,6 +1180,7 @@ function isTask(value: unknown): value is Task {
     optional(record.steeredByUser, isBoolean) &&
     optional(record.activeForm, isString) &&
     optional(record.kind, isString) &&
+    optional(record.url, isString) &&
     optional(record.parentId, (id) => Number.isSafeInteger(id)) &&
     optional(record.owner, isString) &&
     optional(record.blockedBy, (list) => Array.isArray(list) && list.every((id) => Number.isSafeInteger(id))) &&
