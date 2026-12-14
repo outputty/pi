@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.41.1
+
+### Patch Changes
+
+- Update `skills/init/scripts/check.mjs` to keep thinking visible (`hideThinkingBlock: false`) and hide tool activity (`hideToolActivity: true`) in `~/.pi/agent/settings.json`.
+
 ## 0.41.0
 
 ### Minor Changes
