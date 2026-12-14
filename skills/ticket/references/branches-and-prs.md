@@ -1,6 +1,6 @@
 # Branches and PRs
 
-The commands a builder starts its branch, opens its PR and closes its ticket with. `layer.mjs` opens and links every PR, so the stack shows on GitHub.
+The commands the build session starts its branch, opens its PR, and closes its ticket with. `layer.mjs` opens and links every PR, so the stack shows on GitHub.
 
 - Start the build branch from the base your task names: `git fetch origin <base>`, then `git switch -c feature/<slug>-<ticket#> origin/<base>`.
 - Open each PR with `node ../build/scripts/layer.mjs publish --base <feature branch> --title "<title>" --body-file tmp/pr.md`, adding `--stack --layer <k>` when your task names a layer and `--below <the task's below branch>` from layer 2: it pushes, opens the PR once (a layer's PR on the layer below) and links the stack on GitHub. It refuses a layer that does not sit on the layer below. Follow `.github/PULL_REQUEST_TEMPLATE.md` for the body, one paragraph per line.

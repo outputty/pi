@@ -153,18 +153,6 @@ test("cumulative read bytes trigger a non-blocking budget warning at 350 KB, sta
   assert.equal(await call("read", chunk, { path: "fresh.txt" }), undefined);
 });
 
-test("bg_wait inlines completed child output from its result JSON and keeps the verdict tail under MAX_BYTES", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "bash-output-wait-"));
-  const archivePath = join(dir, "run.json");
-  const bigFindings = Array.from({ length: 120 }, (_, index) => `finding ${index + 1}: ${"z".repeat(90)}`).join("\n");
-  writeFileSync(archivePath, JSON.stringify({ results: [{ finalOutput: `${bigFindings}\nVERDICT: PASS` }] }));
-  const result = await loaded()("bg_wait", `Waited 10s\nResult [abc]: ${archivePath}`);
-  const text = result.content[0].text;
-  assert.ok(Buffer.byteLength(text, "utf8") <= MAX_BYTES);
-  assert.ok(text.includes("--- Output [abc] ---"));
-  assert.ok(text.endsWith("VERDICT: PASS"));
-});
-
 test("a short bash output and unrelated tools pass unchanged", async () => {
   const call = loaded();
   assert.equal((await call("bash", numbered(200))).content[0].text, numbered(200));

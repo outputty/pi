@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 
@@ -25,17 +27,21 @@ describe("outputty loads as a pi package", () => {
     const ownExtensions = pkg.pi.extensions.filter((path) => path.startsWith("./extensions/"));
     assert.deepEqual(ownExtensions, [
       "./extensions/links.ts",
-      "./extensions/subagents.ts",
       "./extensions/builder-runs.ts",
       "./extensions/context-cap.ts",
       "./extensions/lsp.ts",
       "./extensions/file-changes.ts",
       "./extensions/bash-output.ts",
       "./extensions/tool-activity.ts",
+      "./extensions/todo.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
+    assert.ok(!("@juicesharp/rpiv-todo" in pkg.dependencies), "in-repo extensions/todo.ts replaces it");
     assert.ok("@outputty/piqa" in pkg.dependencies);
+    assert.ok("@tintinweb/pi-subagents" in pkg.dependencies);
+    assert.ok(!("pi-subagents" in pkg.dependencies), "@tintinweb/pi-subagents replaces it");
+    assert.ok(!("pi-intercom" in pkg.dependencies), "intercom is removed");
     assert.ok(!("context-mode" in pkg.dependencies), "codemode keeps large output out of the context");
     const entries = [
       ...pkg.pi.extensions.filter((path) => !path.startsWith("./extensions/")),
@@ -126,8 +132,7 @@ describe("outputty loads as a pi package", () => {
   });
 });
 
-test("subagent model strings give thinking as provider/id:effort, the suffix pi-subagents parses", () => {
-  // The plan names no subagent model since its draft review went: a check that ran is the review.
+test("subagent model strings use Gemini antigravity-acp models without @effort syntax", () => {
   for (const name of ["build"]) {
     const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
     assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+@(low|medium|high)/, name);
@@ -135,91 +140,121 @@ test("subagent model strings give thinking as provider/id:effort, the suffix pi-
   }
 });
 
-describe("the ticket and review agents ship as pi-subagents agent files", () => {
+describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents agent files", () => {
   const AGENTS = join(ROOT, "agents");
   const frontmatterOf = (name) =>
     /^---\n([\s\S]*?)\n---/.exec(readFileSync(join(AGENTS, name + ".md"), "utf8"))?.[1] ?? "";
   const field = (name, key) => new RegExp("^" + key + ": (.*)$", "m").exec(frontmatterOf(name))?.[1];
 
-  test("package.json publishes agents/ and declares it as pi.subagents.agents", () => {
+  test("package.json publishes agents/ and declares it as pi.subagents.agents for @tintinweb/pi-subagents", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
     assert.ok(pkg.files.includes("agents"));
     assert.deepEqual(pkg.pi.subagents.agents, ["./agents"]);
+    assert.ok("@tintinweb/pi-subagents" in pkg.dependencies);
+    assert.ok(!("pi-subagents" in pkg.dependencies));
+    assert.ok(!("pi-intercom" in pkg.dependencies));
     assert.ok(!("pi-better-subagents" in pkg.dependencies));
-    assert.ok("pi-subagents" in pkg.dependencies && "pi-intercom" in pkg.dependencies);
   });
 
-  test("each agent names its file, skips global interactive rules, and gets its own skills and TypeScript", () => {
-    assert.deepEqual(readdirSync(AGENTS).sort(), ["builder.md", "planner.md", "review.md"]);
-    for (const [name, skill] of [
-      ["builder", "ticket"],
-      ["planner", "plan"],
-    ]) {
+  test("each agent names its file, runs in the background with flat depth, and declares only built-in tools", () => {
+    const BUILTIN_TOOLS = new Set(["read", "grep", "find", "ls", "bash", "edit", "write"]);
+    assert.deepEqual(readdirSync(AGENTS).sort(), ["oracle.md", "reviewer.md", "scout.md"]);
+    for (const name of ["oracle", "reviewer", "scout"]) {
       assert.equal(field(name, "name"), name);
-      assert.equal(field(name, "inheritGlobalContext"), "false", name);
-      const skills = field(name, "skills").split(", ");
-      assert.ok(skills.includes(skill) && skills.includes("typescript"), name);
-      // The review agent's review skill is the repo's own, in .pi/skills/review/, written by create-review-skill.
-      for (const skill of skills.filter((each) => each !== "review")) assert.ok(skillNames.includes(skill), skill);
+      assert.equal(field(name, "run_in_background"), "true", name);
+      assert.equal(field(name, "prompt_mode"), "append", name);
+      assert.equal(field(name, "allowed_subagents"), "none", name);
+      const tools = field(name, "tools").split(", ");
+      for (const tool of tools) assert.ok(BUILTIN_TOOLS.has(tool), `${name}: non-builtin tool "${tool}"`);
+      const denied = field(name, "disallowed_tools").split(", ");
+      assert.ok(denied.includes("ask") && denied.includes("compact_session"), name);
+      assert.ok(!denied.includes("respond"), `${name}: must allow live respond`);
+      if (name === "reviewer") {
+        assert.ok(!denied.includes("todo"), "reviewer: must allow adding todo items");
+      } else {
+        assert.ok(denied.includes("todo"), `${name}: should disallow todo`);
+      }
+      // Old pi-subagents frontmatter keys must not reappear.
+      assert.equal(field(name, "inheritGlobalContext"), undefined, name);
+      assert.equal(field(name, "allowNestedSubagents"), undefined, name);
+      assert.equal(field(name, "excludeTools"), undefined, name);
     }
-    assert.equal(field("review", "inheritGlobalContext"), "false", "review");
   });
 
-  test("the builder starts only review and oracle, and the review coordinator fans out only to read-only review skill workers", () => {
-    assert.equal(field("builder", "allowNestedSubagents"), "true");
-    assert.equal(field("builder", "allowedAgents"), "review, oracle");
-    assert.equal(field("review", "allowNestedSubagents"), "true");
-    assert.equal(field("review", "allowedAgents"), "review");
-    // A builder reports through its verdict line alone: 65 milestone lines in 131 runs showed nothing the todo list lacked.
-    // A builder gets advice only through a ruling on a review it cannot address: neon builders asked Fable on every plan.
-    // A builder that started its gate with bg_run ended its turn to wait, which ends a subagent run: 20 runs ended with no PR.
-    assert.equal(
-      field("builder", "excludeTools"),
-      "ask, intercom, ask_advisor, bg_run, bg_run_pi_attested, bg_status, bg_logs, bg_kill",
-    );
-    // pi-subagents stops a run at 30 minutes unless its agent says otherwise; four neon builders died there mid-review.
-    assert.equal(field("builder", "timeoutMs"), "5400000");
-    assert.equal(field("builder", "model"), "antigravity-acp/gemini-4-hydrogen");
-    assert.equal(field("review", "model"), "antigravity-acp/gemini-4-neon");
-    // Blocker rulings run on Neon high with no Claude fallback.
+  test("reviewer and scout are read-only on Hydrogen medium, and oracle is unified Neon high for rulings and auto re-planning", () => {
+    for (const name of ["reviewer", "scout"]) {
+      assert.equal(field(name, "model"), "antigravity-acp/gemini-4-hydrogen", name);
+      assert.equal(field(name, "thinking"), "medium", name);
+      assert.equal(field(name, "tools"), "read, grep, find, ls, bash", name);
+      const denied = field(name, "disallowed_tools").split(", ");
+      assert.ok(denied.includes("edit") && denied.includes("write"), name);
+    }
+    assert.equal(field("oracle", "model"), "antigravity-acp/gemini-4-neon");
+    assert.equal(field("oracle", "thinking"), "high");
+    assert.equal(field("oracle", "persist_session"), "true");
+    assert.equal(field("oracle", "tools"), "read, grep, find, ls, bash, edit, write");
+    const oracleBody = readFileSync(join(AGENTS, "oracle.md"), "utf8");
+    assert.match(oracleBody, /Mode 1: Last-resort blocker or conflict ruling/);
+    assert.match(oracleBody, /Mode 2: Auto re-planning/);
+    assert.match(oracleBody, /Read the `plan` skill \(from `<available_skills>`\) first/);
     const buildSkill = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     assert.match(buildSkill, /antigravity-acp\/gemini-4-neon:high/);
     assert.doesNotMatch(buildSkill, /claude-bridge|gemini-4-carbon/);
-    // A builder ran format and lint in checks.mjs, again in the push hook and again in its own gate: the push hook
-    // and the merge gate now run them once each.
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     assert.match(ticket, /the repo's pre-push hook checks format and lint on the files the push sends/);
     assert.match(ticket, /Run no knip and no full `pnpm check`: knip is a task of its own/);
     assert.doesNotMatch(ticket, /checks\.mjs|gate\.mjs/);
-    assert.equal(field("review", "thinking"), "medium");
-    assert.equal(field("builder", "thinking"), "medium");
-    // Hydrogen gets only the tools a builder calls, including codemode to batch reads/checks cleanly.
-    assert.equal(
-      field("builder", "tools"),
-      "read, bash, edit, write, lsp, codemode, subagent, bg_wait, contact_supervisor",
-    );
-    assert.equal(field("review", "tools"), "read, bash, lsp, codemode, subagent, bg_wait");
-    // Only the builder reports to the build session; review stays strictly read-only in the worktree.
-    assert.equal(
-      field("review", "excludeTools"),
-      "contact_supervisor, intercom, ask, ask_advisor, edit, write, bg_run, bg_run_pi_attested, bg_status, bg_logs, bg_kill",
-    );
   });
 
-  test("a ticket sent back is planned headless first, and only a run that needs the user becomes a plan tab forked from it", () => {
-    // The planner asks the user nothing and starts only the plan skill's own scouts and oracle.
-    assert.equal(field("planner", "model"), "antigravity-acp/gemini-4-neon");
-    assert.equal(field("planner", "excludeTools"), "ask, contact_supervisor, intercom");
-    assert.equal(field("planner", "allowedAgents"), "scout, oracle");
+  test("real pi loads @outputty/pi and @tintinweb/pi-subagents with zero agent-parse warnings and no intercom", () => {
+    const dir = mkdtempSync(join(tmpdir(), "outputty-pi-smoke-"));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages: [ROOT] }));
+    writeFileSync(
+      join(dir, "subagents.json"),
+      JSON.stringify({
+        backgroundByDefault: true,
+        defaultJoinMode: "smart",
+        workflowsEnabled: false,
+        schedulingEnabled: false,
+        maxSubagentDepth: 1,
+        toolDescriptionMode: "compact",
+        fallbackSubagent: "none",
+      }),
+    );
+    const result = spawnSync("pi", ["--mode", "rpc", "--no-session"], {
+      input: JSON.stringify({ type: "get_commands" }) + "\n",
+      encoding: "utf8",
+      env: { ...process.env, PI_CODING_AGENT_DIR: dir },
+      timeout: 20_000,
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.doesNotMatch(result.stderr, /\[pi-subagents\]|Skipping agent file|error/i, result.stderr);
+    const response = result.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line))
+      .find((entry) => entry.type === "response" && entry.command === "get_commands");
+    assert.ok(response?.success, "get_commands succeeded in real pi");
+    const commands = response.data.commands.map((command) => command.name);
+    assert.ok(commands.includes("agents"), "@tintinweb/pi-subagents registers /agents");
+    assert.ok(commands.includes("questions"), "@outputty/piqa registers /questions");
+    assert.ok(commands.includes("todos"), "in-repo extensions/todo.ts registers /todos");
+    assert.ok(!commands.includes("intercom"), "pi-intercom is not loaded");
+  });
+
+  test("a ticket sent back is planned headless first via unified oracle, and only NEEDS USER becomes a plan tab", () => {
     const plan = readFileSync(join(ROOT, "skills/plan/SKILL.md"), "utf8");
     assert.match(plan, /## Auto mode/);
     assert.match(plan, /end with one line, `NEEDS USER #<n>: <each question in one clause>`/);
     assert.match(plan, /end with one line, `PLANNED #<n> - <ticket url>, blocked by <tickets or none>`/);
     assert.match(plan, /When the first message says `resume`, the session is a fork of an auto run/);
     const build = readFileSync(join(ROOT, "skills/build/SKILL.md"), "utf8");
-    assert.match(build, /subagent\(\{ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>"/);
-    assert.match(build, /session\.mjs plan --ticket <n> --base <feature branch> --fork <the run's Session file>/);
-    assert.match(build, /Open no plan session yourself for automatic re-planning unless it ends `NEEDS USER`/);
+    assert.match(
+      build,
+      /Agent\(\{ subagent_type: "oracle", name: "plan-<n>", description: "Auto re-plan #<n>", prompt: "ticket <n>, auto, Why: <why>, What: <what>" \}\)/,
+    );
+    assert.match(build, /session\.mjs plan --ticket <n> --base <feature branch>/);
+    assert.match(build, /Open no plan tab unless it ends `NEEDS USER`/);
     assert.match(
       build,
       /\*\*Dedicated planning session \(separate context\)\*\*.*immediately\*\* launch a Herdr planning session with `node \.\.\/herdr\/scripts\/session\.mjs plan --slug <slug> --base <feature branch>/,
@@ -238,12 +273,6 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     const herdr = readFileSync(join(ROOT, "skills/herdr/SKILL.md"), "utf8");
     assert.match(herdr, /"start a planning session"/);
     assert.match(herdr, /do not investigate first/);
-    // A resumed run lost its #<n> label and kept its first model, so the user could not tell builders apart.
-    assert.match(build, /Never `resume` a builder: a resumed run loses its label and keeps the model it first ran on/);
-    assert.doesNotMatch(build, /action: "resume"/);
-    assert.doesNotMatch(build, /delete its todo with the reason and start no builder/);
-    // Re-planned tickets waited 60-109 min where a ruling fixed in the build took 3-40: auto re-aligns in four steps,
-    // and exits immediately on unplanned stubs with unresolved Assumptions or missing Done when checks.
     assert.match(
       plan,
       /if it already has unresolved \*\*Assumptions\*\* or lacks real runnable \*\*Done when\*\* checks.*stop immediately/,
@@ -254,25 +283,28 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
       /re-align the ticket without the user: run steps 2, 6, 7 and 8 only, `ask` nothing, and start no subagent/,
     );
     assert.match(plan, /update the ticket in place with `gh issue edit` in place of filing a new one/);
-    // A principles HALT is ruled by an oracle the builder starts and fixed in the build; REACHES goes back to planning,
-    // and only ASK USER reaches the coordinator, which surfaces only questions the user must answer.
+    // Clear local principles/HALT findings are fixed directly; oracle is reserved as a rare last resort (at most 1 call per ticket).
     const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
-    assert.match(blocked, /get a ruling before you change code and keep building: start `subagent\(\{ agent: "oracle"/);
-    assert.match(blocked, /answer REACHES <tickets> when the fix changes merged code or another open ticket/);
     assert.match(
       blocked,
-      /On `ASK USER`, a ruling only the user can make, ask the coordinator with `contact_supervisor/,
+      /Fix clear bugs and unambiguous local `principles\.md` violations directly without calling `oracle`/,
     );
-    assert.match(build, /asks you only an oracle's `ASK USER`/);
+    assert.match(
+      blocked,
+      /Escalate to `oracle` \*\*only as a rare last resort\*\*.*start `Agent\(\{ subagent_type: "oracle"/,
+    );
+    assert.match(blocked, /answer REACHES <tickets> when the fix changes merged code or another open ticket/);
+    assert.match(blocked, /\*\*`ASK USER`\*\*: call `ask` directly/);
+    assert.match(build, /On `ASK USER`, call `ask` directly/);
   });
 });
 
-describe("the skills name pi's tools, not another harness's", () => {
+describe("the skills name pi's tools, not another harness's or removed extensions'", () => {
   const OTHER_HARNESS =
-    /AskUserQuestion|ask_question|send_message|manage_subagents|flash_lite|~\/\.claude|~\/\.gemini|CLAUDE_PLUGIN_ROOT|Question session|ANSWER <k>|ask_advisor|review\.mjs/;
+    /AskUserQuestion|ask_question|send_message|manage_subagents|flash_lite|~\/\.claude|~\/\.gemini|CLAUDE_PLUGIN_ROOT|Question session|ANSWER <k>|ask_advisor|review\.mjs|contact_supervisor|subagent_supervisor|pi-intercom|bg_wait|fanout\.js|subagent\(\{/;
 
   for (const name of skillNames)
-    test(name + " names no Claude Code or Antigravity tool", () => {
+    test(name + " names no Claude Code, Antigravity, or removed pi-subagents/pi-intercom tool", () => {
       const files = [join(SKILLS, name, "SKILL.md")];
       const references = join(SKILLS, name, "references");
       if (existsSync(references))
@@ -295,10 +327,9 @@ describe("the skills name pi's tools, not another harness's", () => {
       join(ROOT, "package.json"),
     ];
     for (const file of texts) assert.doesNotMatch(readFileSync(file, "utf8"), GOAL_MODE, file);
-    // A builder's completion message wakes the coordinator, so the build ends its turn while builders run.
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
-      /end the turn with one line naming the running children/,
+      /end the turn with one line naming what is awaited/,
     );
   });
 
@@ -311,7 +342,7 @@ describe("the skills name pi's tools, not another harness's", () => {
 
   test("every question to the user goes through piqa's ask, never a reply's text", () => {
     assert.match(readFileSync(join(ROOT, "system/rules.md"), "utf8"), /Put every question to the user with `ask`/);
-    assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `ASK USER`, ask the user with `ask`/);
+    assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `ASK USER`, call `ask` directly/);
     for (const name of skillNames)
       assert.doesNotMatch(
         readFileSync(join(SKILLS, name, "SKILL.md"), "utf8"),
@@ -326,7 +357,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     const read = (path) => readFileSync(join(SKILLS, path), "utf8");
     assert.match(
       read("ticket/SKILL.md"),
-      /Before you change what a function takes, returns or does, list its callers through the language server/,
+      /Before you change what a function takes, returns,? or does, list its callers through the language server/,
     );
     assert.match(
       read("plan/SKILL.md"),
@@ -398,42 +429,41 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
   });
 
-  test("each repo writes its own parallel review skills: create-review-skill asks the user first, ships hunks.mjs and fanout.js, and keeps the build's contract", () => {
+  test("each repo writes its own direct-fanout review playbook and specialist skills: create-review-skill asks first, ships hunks.mjs only, and keeps the build's contract", () => {
     const create = readFileSync(join(SKILLS, "create-review-skill/SKILL.md"), "utf8");
     assert.ok(!skillNames.includes("review"));
     assert.ok(existsSync(join(SKILLS, "create-review-skill/references/hunks.mjs")));
-    assert.ok(existsSync(join(SKILLS, "create-review-skill/references/fanout.js")));
+    assert.ok(!existsSync(join(SKILLS, "create-review-skill/references/fanout.js")));
     assert.match(create, /## 1\. Ask the user first, before reading the code/);
     assert.match(create, /write `\.pi\/skills\/review\/SKILL\.md` with frontmatter `name: review`/);
     assert.match(create, /\.pi\/skills\/review-<axis>\/SKILL\.md/);
-    assert.match(create, /workflow: "\.\/\.pi\/skills\/review\/scripts\/fanout\.js", async: false/);
+    assert.match(create, /Agent\(\{ subagent_type: "reviewer", name: "review-<axis>"/);
     assert.match(create, /create \*\*no `\.pi\/agents\/` files\*\*/);
-    assert.match(create, /\*\*Never\*\* set `disable-model-invocation: true` on specialist skills/);
-    assert.match(create, /The task is `PR <pr>, ticket <n>\[, from <branch>\]\[, earlier <pr>,<pr>\]`/);
+    assert.match(create, /Never set `disable-model-invocation: true` on specialist skills/);
+    assert.match(create, /The review input is `PR <pr>, ticket <n>\[, from <branch>\]\[, earlier <pr>,<pr>\]`/);
     assert.match(
       create,
-      /the last line is `VERDICT: HALT` when a finding blocks the merge as the brief defines blocking, else `VERDICT: PASS`/,
+      /`VERDICT: HALT` when a surviving finding blocks the merge as the brief defines blocking, else `VERDICT: PASS`/,
     );
-    assert.match(create, /You edit nothing in the repository worktree and ask the user nothing/);
+    assert.match(create, /Specialist `reviewer` subagents edit nothing in the repository worktree/);
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
-      /when `\.pi\/skills\/review\/SKILL\.md` is missing, start no builder/,
+      /when `\.pi\/skills\/review\/SKILL\.md` is missing, start no build/,
     );
     assert.match(
-      readFileSync(join(ROOT, "agents/review.md"), "utf8"),
-      /read the repo's `review` skill, `\.pi\/skills\/review\/SKILL\.md`, first/,
+      readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"),
+      /Read the specialist skill named in your prompt \(`\.pi\/skills\/review-<axis>\/SKILL\.md`\) first/,
     );
   });
 
-  test("a builder checks its own diff, then one review finds and the builder fixes, with no re-review", () => {
+  test("the build session checks its own diff, fans out specialist reviewers directly, validates and fixes findings, with no re-review", () => {
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
+    const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     assert.match(ticket, /Self-check before the review/);
-    assert.match(ticket, /are your whole bar: add no check, gate or scope above them/);
-    // Builders ran the whole suite about 300 times in one build: each edit runs only the tests it reaches.
+    assert.match(ticket, /are your whole bar: add no check, gate, or scope above them/);
     assert.match(ticket, /After each edit, run only the tests it reaches: the test file you changed/);
-    assert.match(ticket, /Run no typecheck, format, lint, whole suite or gate while editing/);
-    // Code is typechecked, tested and reviewed before its merge, so the merge only merges.
-    assert.match(ticket, /It merges and closes your ticket; it runs no checks/);
+    assert.match(ticket, /Run no typecheck, format, lint, whole suite, or gate while editing/);
+    assert.match(ticket, /It merges and closes the ticket; it runs no checks/);
     assert.match(
       ticket,
       /the repo's typecheck once \(`pnpm typecheck`\) and the tests related to every file your branch changes/,
@@ -441,40 +471,34 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /Hold for a failing test only when it is new at your head/);
     assert.match(ticket, /Leave the user docs \(`README.md`, `docs\/`\) as they are: no ticket covers them/);
     assert.doesNotMatch(ticket, /docs layer/);
-    assert.doesNotMatch(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /documentation/);
     assert.match(readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"), /no ticket covers the user docs/);
-    // A ticket's first check runs its own program, not a count of code.
     assert.match(
       readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"),
       /the first check runs the Solution's program as the user would/,
     );
-    // A review per layer stays: 6 of the 9 HALTs in one build came from reviews of intermediate stack layers.
-    assert.match(ticket, /\*\*Review once, with the repo's own `review` skill in `\.pi\/skills\/review\/`\.\*\*/);
-    // A simple layer below the top skips its review: none of the 9 HALTs of one build fell on a simple layer.
-    assert.match(ticket, /When your task rates the layer `complexity simple` and it is not the top layer/);
-    assert.match(ticket, /\[, earlier <pr>,<pr>\]/);
     assert.match(
-      readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
-      /feature <branch>, complexity <rating>\[, layer <k> of <m>: <title>\]/,
+      ticket,
+      /\*\*Review once, directly from this session using the repo's `\.pi\/skills\/review\/SKILL\.md` and `\.pi\/skills\/review-\*\/SKILL\.md`\.\*\*/,
     );
-    // No step-by-step todo plan and no line per step.
+    assert.match(ticket, /When the layer is rated `complexity simple` and is not the top layer/);
+    assert.match(ticket, /Agent\(\{ subagent_type: "reviewer", name: "review-<axis>"/);
+    assert.match(ticket, /never spawn a `review` coordinator subagent/);
+    assert.match(
+      ticket,
+      /fix them directly yourself, one commit per axis naming the findings it fixes — \*\*do not call `oracle`\*\*/,
+    );
+    assert.match(build, /No `builder` or `review` coordinator subagents/);
     assert.doesNotMatch(ticket, /Your todo list is your plan|one per remaining step/);
     assert.doesNotMatch(ticket, /intercom|milestone/);
-    assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
-    assert.match(ticket, /fix every finding it reports, one commit per axis/);
-    // The review coordinator only reads and fans out to read-only review-* specialists, so it carries no edit tools.
-    assert.match(
-      readFileSync(join(ROOT, "agents/review.md"), "utf8"),
-      /^tools: read, bash, lsp, codemode, subagent, bg_wait$/m,
-    );
-    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /use `codemode`/);
-    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /use `codemode`/);
+    assert.match(ticket, /tmp\/ticket-<n>\.md/);
     assert.match(ticket, /Never run `vitest related` over all changed files mid-edit/);
     assert.match(ticket, /--reporter=dot/);
     assert.match(ticket, /never re-run `origin\/<base>\.\.\.HEAD` across the whole branch/);
+    assert.match(readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"), /codemode/);
+    assert.match(readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"), /never poll background tasks/);
     for (const [name, text] of [
       ["ticket", ticket],
-      ["build", readFileSync(join(SKILLS, "build/SKILL.md"), "utf8")],
+      ["build", build],
     ]) {
       assert.doesNotMatch(text, /re-review <|## Re-review|master review|VERDICT: FINDINGS/i, name);
     }
@@ -494,46 +518,41 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
   });
 
-  test("build, ticket and review run without a todo list: GitHub shows each ticket's state", () => {
+  test("build, ticket, plan, research, and audit leverage hierarchical todo tracking and ticket-boundary compaction", () => {
     const read = (name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
-    assert.match(read("build"), /Unwrap a ticket when it starts/);
-    // One ticket is one builder and one PR: three tickets built as one stack took one session and three reviews in a row.
-    assert.doesNotMatch(read("build") + read("ticket"), /batch/i);
-    // Neon reaches pi's tools through the Antigravity bridge, which carries no `todo`: the coordinator made 0 todo calls.
-    assert.doesNotMatch(read("build"), /todo|activeForm/);
-    assert.match(read("build"), /A ticket still to start is open and unassigned/);
-    assert.match(read("ticket"), /You alone report to the coordinator/);
-    // A run's status row names its ticket.
-    assert.match(read("build"), /label: "<run>"/);
-    assert.match(read("build"), /never one workflow for several/);
-    assert.match(read("ticket"), /label: "<run> review", async: true \}\)/);
-    // A foreground review child loads no extension tools, so 47 of 74 first launches failed on todo or lsp.
-    assert.doesNotMatch(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /\btodo\b/);
-    assert.match(
-      readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8"),
-      /layer\.mjs merge <top PR> --stack --into <feature>/,
-    );
-    // The builder typechecks and tests before the review, the push hook formats and lints; the review runs none of them.
-    assert.match(read("ticket"), /Run no typecheck, format, lint, whole suite or gate while editing/);
+    const build = read("build");
+    const ticket = read("ticket");
+    const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
+
+    assert.match(build, /compact_session/);
+    assert.match(build, /never before a subsequent layer `--layer <k>` of the current ticket/);
+    assert.match(build, /kind: "ticket"/);
+    assert.match(build, /kind: "layer"/);
+    assert.match(build, /kind: "plan"/);
+    assert.match(build, /A ticket still to start is open and unassigned/);
+    assert.match(build, /unwrap\.mjs <n> --base/);
+    assert.match(build, /tickets\.mjs claim <n>/);
+    assert.match(ticket, /kind: "review"/);
+    assert.match(ticket, /kind: "fix"/);
+    assert.match(ticket, /layer\.mjs merge <top PR> --stack --into <feature>/);
+    assert.match(ticket, /Run no typecheck, format, lint, whole suite, or gate while editing/);
     assert.doesNotMatch(readFileSync(join(SKILLS, "ticket/references/build-layer.md"), "utf8"), /typecheck/);
-    // A review HALT gets the ruling before any code changes; L1 of #2260 fixed it alone and returned PASS.
-    assert.match(read("ticket"), /`VERDICT: HALT`: change no code before a ruling\. Your next call starts an oracle/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-hydrogen/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-hydrogen:medium/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:medium/);
-    assert.match(read("build"), /antigravity-acp\/gemini-4-neon:high/);
-    // 9 todo calls in 131 builder runs: the line was never followed.
-    assert.doesNotMatch(read("ticket"), /todo/);
-    // The ticket is claimed once, by the coordinator (via unwrap.mjs); 29 of 131 builders claimed it.
-    assert.match(read("build"), /unwrap\.mjs <n> --base/);
-    assert.match(read("build"), /tickets\.mjs claim <n>/);
-    assert.match(read("ticket"), /contact_supervisor\(\{ reason: "need_decision"/);
-    assert.match(read("ticket"), /subagent\(\{ agent: "review"/);
+    assert.match(
+      ticket,
+      /\*\*Rare last-resort `oracle` escalation \(at most 1 batched call per ticket\)\*\*.*add a `kind: "ruling"` subtask in `todo` and start `Agent\(\{ subagent_type: "oracle"/,
+    );
+    assert.match(read("plan"), /kind: "plan"/);
+    assert.match(read("research"), /Agent\(\{ subagent_type: "scout"/);
+    assert.match(read("research"), /kind: "research"/);
+    assert.match(read("audit"), /Agent\(\{ subagent_type: "scout"/);
+    assert.match(read("audit"), /kind: "research"/);
+    assert.match(rules, /\*\*Track active work with `todo`\*\*/);
+    assert.match(rules, /\*\*Compact before a new ticket\*\*/);
   });
 
   test("a ticket of one layer names no layer: its runs, lines, verdict, worktree and commits say #<n> alone", () => {
     const read = (path) => readFileSync(join(SKILLS, path), "utf8");
-    const named = /`<run>` is `#<n>` without it and `#<n> L<k> of <m>` with it/;
+    const named = /`<run>`: `#<n>` for a single-layer ticket and `#<n> L<k> of <m>` only for layer `k` of a stack/;
     assert.match(read("ticket/SKILL.md"), named);
     assert.match(
       read("build/SKILL.md"),
@@ -541,7 +560,6 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     assert.match(read("build/SKILL.md"), /\.worktrees\/ticket-<n>` from `origin\/<start>`/);
     assert.match(read("ticket/references/build-layer.md"), /`<type>\(<scope>\): <title> \(#<n>\)`/);
-    // Every line a run shows or returns goes through <run>, so none writes a layer for a ticket of one layer.
     for (const path of ["build/SKILL.md", "ticket/SKILL.md", "ticket/references/report.md"])
       assert.doesNotMatch(read(path), /#<n> L<k> (PR|review)|label: "#<n> L<k>/, path);
   });
@@ -549,22 +567,22 @@ describe("the skills name pi's tools, not another harness's", () => {
   test("every agent, skill, and script runs on Gemini with no Claude model calls", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
-    const blocked = readFileSync(join(SKILLS, "ticket/references/blocked.md"), "utf8");
-    assert.match(build, /\*\*Build session & orchestrator\*\*: `antigravity-acp\/gemini-4-hydrogen`/);
+    assert.match(build, /\*\*Build session \(this session\) & orchestrator\*\*: `antigravity-acp\/gemini-4-hydrogen`/);
     assert.match(
       build,
-      /`antigravity-acp\/gemini-4-hydrogen:medium`, for every layer, a `high` one included; pass no `model` to a builder/,
+      /\*\*Specialist reviewers\*\*: `Agent\(\{ subagent_type: "reviewer", \.\.\. \}\)` on `antigravity-acp\/gemini-4-hydrogen:medium`/,
     );
     assert.match(
       build,
-      /`antigravity-acp\/gemini-4-neon:medium`, which the builder starts; it coordinates parallel read-only `review` workers \(`antigravity-acp\/gemini-4-hydrogen:medium`\) loading the repo's `\.pi\/skills\/review-\*` specialist skills, validates their findings, and the builder fixes\./,
+      /\*\*Oracle \(rare last-resort rulings & auto re-planning\)\*\*: `Agent\(\{ subagent_type: "oracle", \.\.\. \}\)` on `antigravity-acp\/gemini-4-neon:high`/,
     );
-    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-hydrogen$/m);
-    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
-    assert.match(readFileSync(join(ROOT, "agents/planner.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
+    assert.match(
+      readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"),
+      /^model: antigravity-acp\/gemini-4-hydrogen$/m,
+    );
+    assert.match(readFileSync(join(ROOT, "agents/scout.md"), "utf8"), /^model: antigravity-acp\/gemini-4-hydrogen$/m);
+    assert.match(readFileSync(join(ROOT, "agents/oracle.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
     assert.doesNotMatch(ticket, /claude-(opus|fable|sonnet|haiku)|gemini-4-carbon/);
-    assert.match(blocked, /model: "antigravity-acp\/gemini-4-neon:high"/);
-    assert.match(ticket, /runs again once with `model: "antigravity-acp\/gemini-4-neon:high"`\./);
 
     const walk = (dir) => {
       const files = [];
@@ -585,28 +603,18 @@ describe("the skills name pi's tools, not another harness's", () => {
     }
   });
 
-  test("the coordinator receives one verdict line per builder and never reads a builder's full output", () => {
+  test("the build session posts the full report on the PR, merges directly, and keeps user output quiet", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const report = readFileSync(join(SKILLS, "ticket/references/report.md"), "utf8");
-    // The report lives on the PR; the coordinator re-reads only what it is given, on every later turn.
-    assert.match(report, /gh pr comment <pr> --body-file tmp\/report\.md/);
-    assert.match(report, /Return exactly one line and nothing else: `VERDICT: MERGED <run> PR <pr> - /);
-    // PASS PRs waited on the coordinator to merge them: a builder started with `merge` merges its own PR through the gate.
+    assert.match(report, /gh pr comment <pr> --body-file <worktree>\/tmp\/report\.md/);
+    assert.match(report, /VERDICT: MERGED <run> PR <pr> - /);
     const ticketSkill = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
     assert.match(ticketSkill, /\*\*Merge once the review passed.*`node \.\.\/build\/scripts\/layer\.mjs merge <pr>`/);
-    const coordinator = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
-    // The coordinator never merges: each builder merges its own PR.
-    assert.match(coordinator, /you never merge a PR: each builder merges its own, into the feature branch only/);
-    assert.doesNotMatch(coordinator, /layer\.mjs merge/);
-    assert.match(coordinator, /On `MERGED` the builder merged its PR and closed its ticket/);
-    assert.match(build, /never read a builder's output with `subagent_result`;/);
-    // The coordinator unblocks builders first; GitHub shows progress, and the user hears only questions that need them.
-    assert.match(build, /GitHub shows the progress: a claimed ticket is assigned, a merged one is closed with its PR/);
-    assert.match(build, /write text to the user only to answer a question they asked or to ask one that needs them/);
-    assert.match(build, /Answer a builder's `contact_supervisor` question before any other step/);
+    assert.match(build, /GitHub shows progress: a claimed ticket is assigned, a merged one is closed with its PR/);
+    assert.match(build, /Write to the user only to answer a question they asked or to ask one that needs them/);
     assert.match(
       readFileSync(join(ROOT, "system/rules.md"), "utf8"),
-      /a build coordinator, which writes only to answer or ask a question, or a subagent whose skill fixes its last line - with `## Recap`/,
+      /a build session, which writes only to answer or ask a question, or a subagent whose skill fixes its last line - with `## Recap`/,
     );
   });
 });

@@ -12,7 +12,7 @@ For replies explaining behaviour, fixes, or design choices:
 4. **Citations & labels**: cite read files as `path:line`, label inferred claims `inferred`, and mark unread/missing values `unreadable`.
 5. **Codes, formatting & objection**: prefix 3+ findings, options, or questions with `F1`/`O1`/`Q1`; use spaced hyphens (no em-dashes) and avoid markdown tables. Before building a proposal, state its strongest objection in one line labeled **Objection:**: a stray from `principles.md`, a conflict with existing code, or a measured performance loss, each with proof; with none, write `Objection: none`.
 6. **Charts**: when asked for a file tree, flowchart, or Gantt chart, read the `charts` skill and draw it inside a `text` fence.
-7. **Recap**: end every reply - except a single fact, yes/no, one-line status, a build coordinator, which writes only to answer or ask a question, or a subagent whose skill fixes its last line - with `## Recap` using these exact headings in order, one sentence each (`none` if empty):
+7. **Recap**: end every reply - except a single fact, yes/no, one-line status, a build session, which writes only to answer or ask a question, or a subagent whose skill fixes its last line - with `## Recap` using these exact headings in order, one sentence each (`none` if empty):
    - `### Problem` (include `- Path: <session start → current thread>`)
    - `### Assumptions`
    - `### Solution`
@@ -29,7 +29,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Subagent briefs
 
-- Tell every delegated subagent to spawn no subagents of its own (except a builder starting its review/oracle, a review coordinator starting its parallel read-only `review` skill workers, and a planner starting scouts/oracles) and to return every finding with validation (`file:line` or a runnable command).
+- Tell every delegated subagent to spawn no subagents of its own and to return every finding with validation (`file:line` or a runnable command).
 
 ## Security & Principles
 
@@ -47,8 +47,12 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Tools
 
-- **Batch independent tool calls**: run independent calls in parallel or in one `codemode` script so only the output you need enters context.
+- **Track active work with `todo`**: start with high-level stages (`ticket`, `layer`, `plan`, or major phases) as distinct top-level items, write each item's `plan` as work actually starts on it, and break active work into small subtasks (`parentId` / `subtasks[]`, tagged with `kind`). Complete each small subtask immediately with a maximally concise one-paragraph `summary` (why + what was done) and, when production code changed, a granular before/after `codeExample` (`// path:line` + `- old` / `+ new`, never test or doc changes). Let finished tasks freely add, edit, or delete subsequent todo items, let `reviewer` subagents add `kind: "fix"` items directly onto the live tree, and follow any user edits (`steeredByUser`).
+- **Respond live while working with `respond`**: both main agents and background subagents (`reviewer`, `oracle`, `scout`) can call `respond({ message, label?, taskId? })` to post concise live updates or findings directly into chat without ending their turn or bloating LLM context.
+- **Compact before a new ticket**: in sequential multi-ticket sessions, call `compact_session` before starting work on a new ticket (never between stack layers of the same ticket).
+- **Batch and filter with `codemode`**: run independent calls in parallel, or use `codemode` when filtering/outlining large files (>200 lines) or diffs, batching `tools.lsp` queries, or reading out-of-workspace files (`~/.pi/agent/...`, `/tmp/`) that native `view_file` rejects, so only needed lines enter context. Keep `view_file` slices narrow (`<=150` lines on large files) rather than dumping 800-line chunks.
 - **Filter `bash` output**: pipe long command output (`| tail -40`, `| rg FAIL`) so only needed lines enter context.
+- **Never poll background tasks**: do not loop on `manage_task(status)` or `tail` task logs / subagent transcripts; end the turn and wait for completion notifications.
 
 ## Code
 

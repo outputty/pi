@@ -4,7 +4,12 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlink
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import orchestrateContextCap, { shouldCompactSession } from "../extensions/context-cap.ts";
+import orchestrateContextCap, {
+  COMPACT_RESUME_TYPE,
+  COMPACT_SESSION_TOOL,
+  parseUnwrapCommand,
+  shouldCompactSession,
+} from "../extensions/context-cap.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
@@ -96,6 +101,127 @@ test("subagent children skip context-cap, and late compaction errors after reloa
     },
   );
   assert.equal(compactedAfterShutdown, false);
+});
+
+test("parseUnwrapCommand distinguishes new tickets from stack layers in bash and codemode", () => {
+  assert.deepEqual(parseUnwrapCommand("node ../build/scripts/unwrap.mjs 42 --base feature/x"), {
+    ticket: "42",
+    isLayer: false,
+  });
+  assert.deepEqual(parseUnwrapCommand("node unwrap.mjs #42 --base main --layer 2 --no-claim"), {
+    ticket: "42",
+    isLayer: true,
+  });
+  assert.deepEqual(parseUnwrapCommand('execFileSync("node", ["unwrap.mjs", "99", "--layer=3"])'), {
+    ticket: "99",
+    isLayer: true,
+  });
+  assert.deepEqual(parseUnwrapCommand('execFileSync("node", ["unwrap.mjs", "99", "--base", "main"])'), {
+    ticket: "99",
+    isLayer: false,
+  });
+  assert.equal(parseUnwrapCommand("git status"), null);
+});
+
+test("compact_session runs on agent_settled, wakes automatically, and guards new tickets without blocking stack layers", async () => {
+  const handlers = {};
+  const tools = new Map();
+  const sent = [];
+  orchestrateContextCap(
+    {
+      on: (event, handler) => (handlers[event] = handler),
+      registerTool: (def) => tools.set(def.name, def),
+      sendMessage: (msg, opts) => sent.push({ msg, opts }),
+    },
+    { OUTPUTTY_CONTEXT_CAP: "900000" },
+  );
+
+  const compactTool = tools.get(COMPACT_SESSION_TOOL);
+  assert.ok(compactTool, "registers compact_session");
+
+  // Unwrapping the first ticket is allowed, and unwrapping its next stack layer needs no compaction.
+  assert.equal(
+    await handlers.tool_call({
+      toolName: "bash",
+      input: { command: "node ../build/scripts/unwrap.mjs 10 --base feature/a" },
+    }),
+    undefined,
+  );
+  assert.equal(
+    await handlers.tool_call({
+      toolName: "bash",
+      input: { command: "node ../build/scripts/unwrap.mjs 10 --base feature/a --layer 2 --no-claim" },
+    }),
+    undefined,
+  );
+
+  // Starting a distinct new ticket without compacting first is blocked in both bash and codemode.
+  const blocked = await handlers.tool_call({
+    toolName: "codemode",
+    input: { code: 'bash({ command: "node ../build/scripts/unwrap.mjs 11 --base feature/a" })' },
+  });
+  assert.equal(blocked?.block, true);
+  assert.match(blocked.reason, /compact_session/);
+  assert.match(blocked.reason, /--layer/);
+
+  // Scheduling compact_session compacts on agent_settled, wakes the session, and unlocks ticket #11.
+  const scheduled = await compactTool.execute("tc-1", {
+    reason: "Starting ticket #11",
+    resumePrompt: "Continue unwrapping #11.",
+  });
+  assert.equal(scheduled.details.scheduled, true);
+
+  let compactOpts;
+  await handlers.agent_settled(
+    {},
+    {
+      getContextUsage: () => ({ tokens: 5000, contextWindow: 450_000 }),
+      compact: (opts) => {
+        compactOpts = opts;
+        opts.onComplete();
+      },
+    },
+  );
+  assert.match(compactOpts.customInstructions, /Starting ticket #11/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].msg.customType, COMPACT_RESUME_TYPE);
+  assert.equal(sent[0].msg.content, "Continue unwrapping #11.");
+  assert.deepEqual(sent[0].opts, { triggerTurn: true });
+
+  // Ticket #11 now unwraps cleanly, and its layer 2 still requires no compaction.
+  assert.equal(
+    await handlers.tool_call({
+      toolName: "bash",
+      input: { command: "node ../build/scripts/unwrap.mjs 11 --base feature/a" },
+    }),
+    undefined,
+  );
+  assert.equal(
+    await handlers.tool_call({
+      toolName: "bash",
+      input: { command: "node ../build/scripts/unwrap.mjs 11 --base feature/a --layer 2 --no-claim" },
+    }),
+    undefined,
+  );
+
+  // Benign "Nothing to compact" error on a fresh session still resumes and unlocks the next ticket.
+  await compactTool.execute("tc-2", { reason: "Starting ticket #12", resumePrompt: "Continue #12." });
+  await handlers.agent_settled(
+    {},
+    {
+      getContextUsage: () => ({ tokens: 100, contextWindow: 450_000 }),
+      compact: (opts) => opts.onError(new Error("Nothing to compact (session too small)")),
+    },
+  );
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].msg.content, /already compact/i);
+  assert.equal(
+    await handlers.tool_call({
+      toolName: "bash",
+      input: { command: "node ../build/scripts/unwrap.mjs 12 --base feature/a" },
+    }),
+    undefined,
+  );
 });
 
 test("a session that settles past OUTPUTTY_CONTEXT_CAP compacts, and one under the cap does not", async () => {

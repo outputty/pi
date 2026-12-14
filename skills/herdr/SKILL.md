@@ -20,7 +20,7 @@ Each plan, prototype, research and build runs in its own interactive pi session,
 - **Build loop** (agents tab): `build-loop --feature <branch>` (`--go-ahead` optional), which sends `/skill:build Feature branch: <branch>`: every buildable ticket
 - **Orchestrator** (agents tab, primary checkout): `orchestrator [--prompt "<line>"]`
 - **Research** (own tab): `research --slug <slug> --topic "<topic>" [--base <branch>]`
-- **Plan** (own tab): `plan --ticket <n> --why "<why>" --what "<what>" [--base <branch>]` or `plan --idea "<idea>" --slug <slug> [--base <branch>]`; `plan --ticket <n> --fork <session file> [--base <branch>]` continues a headless planner's run and asks the user what it left open
+- **Plan** (own tab): `plan --ticket <n> --why "<why>" --what "<what>" [--base <branch>]` or `plan --idea "<idea>" --slug <slug> [--base <branch>]`; `plan --ticket <n> --fork <session file> [--base <branch>]` continues a headless `oracle` auto-plan run and asks the user what it left open
 - **Prototype** (own tab): `proto --ticket <n> [--base <branch>]` or `proto --slug <slug> --idea "<idea>" [--base <branch>]`
 
 ## Screen layout

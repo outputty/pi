@@ -17,13 +17,13 @@ The PR and the document's path (step 7).
 
 ## Steps
 
-1. **Grill the user with `ask`, one call per question and a `parent` for each follow-up.** Ask what the document must let `/plan` decide, what is already known, what is out of scope. Go on until every branch of the topic has an answer.
-2. **Split the topic into questions, one researcher each.** Start one read-only `subagent({ agent: "researcher", model: "antigravity-acp/gemini-4-hydrogen", task })` per question, briefed with its question, the sources it may read and the check that proves a finding. Run them in parallel in the background. Each agent returns its findings with the source of each.
-3. **Sort the findings into categories.** Use one `subagent({ agent: "delegate", model: "antigravity-acp/gemini-4-hydrogen", task })`.
+1. **Grill the user with `ask`, one call per question and a `parent` for each follow-up.** Open a `todo` tree (`kind: "research"`) for the topic with subtasks for interview, scout research, sorting, validation, document write, and PR. Ask what the document must let `/plan` decide, what is already known, what is out of scope. Go on until every branch of the topic has an answer.
+2. **Split the topic into questions, one scout each.** Add one `kind: "research"` subtask per question under the scout research node (marking them `in_progress` concurrently), then start one read-only `Agent({ subagent_type: "scout", name: "<slug>", description: "Research <question>", prompt })` per question, briefed with its question, the sources it may read, and the check that proves a finding. Spawn them in parallel in one turn and wait for the grouped completion wakeup. Each scout returns its findings with the source of each; mark each question subtask `completed` as its findings land.
+3. **Sort the findings into categories.** Use one `Agent({ subagent_type: "scout", name: "sort-findings", description: "Group research findings", prompt })`.
 4. **Validate each finding against its source yourself.** Redo, with a fresh agent, each question whose finding fails or cannot be validated. Run an agent on a finding only with its source.
 5. **Ask the user each question the findings raise, per step 1, and research the answers.**
 6. **Write `docs/research/<slug>.md`.** The topic, then each category with its findings, each with its source and how to validate it, then what stays unknown. Write into the document only findings that passed validation, and keep it to current findings; history stays in the PR.
-7. **Commit it, push the branch, and open a PR.** Use `gh pr create --base main --title "<title>" --body-file tmp/pr.md`. Report the PR and the document's path.
+7. **Commit it, push the branch, and open a PR.** Use `gh pr create --base main --title "<title>" --body-file tmp/pr.md`. Mark the `todo` tree `completed` (`completeChildren: true`) and report the PR and the document's path.
 
 ## Guardrails
 

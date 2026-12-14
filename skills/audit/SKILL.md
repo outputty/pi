@@ -25,15 +25,15 @@ One report in the reply, in the shape of [references/report.md](references/repor
 6. **Take the standing lines the session started with.** List each line that rules how a session behaves as not checked, with **Looking up code**. Check each line that rules what is written in the code's comments and docstrings.
 7. **Write every rule into the reply as one line: its group and its opening words.** That list is the checklist the report answers, rule by rule.
 8. **Set the scope: what the user named.** With nothing named, ask which folders with one blocking `ask`, offering the places the project's `AGENTS.md` gives for source and tests.
-9. **List the files in scope by language.** Leave out generated, vendored and built files, and name what was left out.
-10. **Split a scope too large to read in one session by folder.** Start one read-only `subagent({ agent: "scout", model: "antigravity-acp/gemini-4-hydrogen", task })` each. Its brief gives the paths of the rule files, its files, the facts from step 11 and the shape of a finding and of a question; it edits nothing, assumes nothing and returns its questions.
+9. **List the files in scope by language.** Leave out generated, vendored and built files, and name what was left out. Open a `todo` tree (`kind: "step"`) for the audit with subtasks for tool facts, file/folder scans, user questions, and the final report.
+10. **Split a scope too large to read in one session by folder.** Add one `kind: "research"` subtask per folder under the scan node (marking them `in_progress` concurrently), then start one read-only `Agent({ subagent_type: "scout", name: "audit-<folder>", description: "Audit <folder>", prompt })` per folder in parallel. Its brief gives the paths of the rule files, its files, the facts from step 11, and the shape of a finding and of a question; it edits nothing, assumes nothing, and returns its questions. Mark each folder subtask `completed` when its findings return.
 11. **List the facts a tool can state, each with the command that produced it.** Write them to a scratch file in the scratch folder the project's `AGENTS.md` names: each class's and module's public surface from the compiler's emitted declarations or the language server; the names declared for each type and concept, tallied; what the repo's linter and compiler already report.
 12. **Read every file.** Judge **Orchestrators and steps**, **Guard clauses**, **Docstrings** and **Tests** by reading, with references from the language server; **Names** from the tally, against the **Language** section first.
 13. **Record each discrepancy as a finding and each unclear case as a question.** A finding goes under the group of the rule it quotes, per the guardrails below.
 14. **Put every question to the user with `ask`, one call per question.** Each names its `file:line` and offers its readings as the options, with what each reading would make of the code.
 15. **Turn each answer into a finding, or drop the question.** A question left open stays open in the report, and the plan holds only what no open question touches.
 16. **List the questions in the report where the session cannot ask.**
-17. **Report in the shape of [references/report.md](references/report.md).**
+17. **Report in the shape of [references/report.md](references/report.md).** Mark the `todo` tree `completed` (`completeChildren: true`).
 
 ## Guardrails
 

@@ -1,6 +1,6 @@
 # Build a layer
 
-How a builder builds one layer, so each commit is focused and its docstrings match the code. For each layer in order:
+How the build session builds one layer, so each commit is focused and its docstrings match the code. For each layer in order:
 
 1. **Check the branch before each commit.** `git branch --show-current` names the branch this layer commits on.
 2. **Read every file the layer touches, whole, once, before the first edit.** List them first; read a file again only after it changed.
