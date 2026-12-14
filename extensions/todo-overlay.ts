@@ -7,16 +7,21 @@
  */
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { Component, TUI, TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   buildTaskForest,
   firstLinePreview,
+  formatTerminalHyperlink,
+  parseGitHubRepoWebUrl,
+  resolveTaskPrUrl,
   sanitizeTerminalText,
   selectHasActive,
   selectTodoCounts,
   selectVisibleTasks,
+  supportsTerminalHyperlinks,
   type TaskAction,
   type TaskDetails,
   type TaskMutationParams,
@@ -25,6 +30,43 @@ import {
   type TaskTreeNode,
 } from "./todo-state.ts";
 import { truncateLine } from "./todo-modal.ts";
+
+const repoWebUrlCache = new Map<string, string | null>();
+
+/**
+ * Resolves the GitHub repository web URL for `cwd` once and caches it so `PR #n` badges render as clickable URLs.
+ *
+ * @example
+ * resolveRepoWebUrl(process.cwd()) // "https://github.com/outputty/pi"
+ */
+export function resolveRepoWebUrl(cwd = process.cwd()): string | undefined {
+  if (repoWebUrlCache.has(cwd)) return repoWebUrlCache.get(cwd) ?? undefined;
+  try {
+    const remote = execFileSync("git", ["remote", "get-url", "origin"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 500,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const webUrl = parseGitHubRepoWebUrl(remote) ?? null;
+    repoWebUrlCache.set(cwd, webUrl);
+    return webUrl ?? undefined;
+  } catch {
+    repoWebUrlCache.set(cwd, null);
+    return undefined;
+  }
+}
+
+/** Optional rendering controls for PR URL resolution and OSC 8 terminal hyperlinks. */
+export interface OverlayRenderOptions {
+  repoWebUrl?: string;
+  hyperlinks?: boolean;
+}
+
+/** Optional configuration passed to `TodoOverlay` for resolving PR URLs and hyperlink support. */
+export interface TodoOverlayOptions extends OverlayRenderOptions {
+  getRepoCwd?: () => string;
+}
 
 /** Creates a minimal single-line Pi TUI `Component` without requiring a runtime `@earendil-works/pi-tui` import. */
 function singleLineComponent(text: string): Component {
@@ -142,7 +184,12 @@ function overlayStatusGlyph(status: TaskStatus, theme: Theme): string {
 }
 
 /** Formats one task node's content (without tree connector) for the overlay widget. */
-export function formatOverlayTaskContent(node: TaskTreeNode, theme: Theme, showId: boolean): string {
+export function formatOverlayTaskContent(
+  node: TaskTreeNode,
+  theme: Theme,
+  showId: boolean,
+  options: OverlayRenderOptions = {},
+): string {
   const { task, descendants } = node;
   const glyph = overlayStatusGlyph(task.status, theme);
   const subjectColor =
@@ -157,7 +204,14 @@ export function formatOverlayTaskContent(node: TaskTreeNode, theme: Theme, showI
   let line = glyph;
   if (showId) line += ` ${theme.fg("dim", `#${task.id}`)}`;
   line += ` ${subject}`;
-  if (task.kind) line += ` ${theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`)}`;
+  const prUrl = resolveTaskPrUrl(task, options.repoWebUrl);
+  const hyperlinks = options.hyperlinks ?? supportsTerminalHyperlinks();
+  if (prUrl && task.kind === "layer") {
+    line += ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, hyperlinks)}`;
+  } else {
+    if (task.kind) line += ` ${theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`)}`;
+    if (prUrl) line += ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, hyperlinks)}`;
+  }
   if (descendants.total > 0) {
     const progressColor = descendants.completed === descendants.total ? "success" : "muted";
     line += ` ${theme.fg(progressColor, `(${descendants.completed}/${descendants.total})`)}`;
@@ -189,63 +243,95 @@ export interface OverlayTreeLayout {
   hiddenPending: number;
 }
 
+interface RootSubtree {
+  nodes: TaskTreeNode[];
+  isActive: boolean;
+  isCompletedRoot: boolean;
+}
+
+function splitRootSubtrees(nodes: readonly TaskTreeNode[]): RootSubtree[] {
+  const subtrees: TaskTreeNode[][] = [];
+  for (const node of nodes) {
+    if (node.depth === 0 || subtrees.length === 0) subtrees.push([node]);
+    else subtrees[subtrees.length - 1].push(node);
+  }
+  return subtrees.map((subtreeNodes) => {
+    const isActive = subtreeNodes.some((node) => node.task.status === "in_progress");
+    const isCompletedRoot = !isActive && subtreeNodes[0].task.status === "completed";
+    return { nodes: subtreeNodes, isActive, isCompletedRoot };
+  });
+}
+
+function keepMatchingNodes(
+  kept: Set<TaskTreeNode>,
+  candidates: readonly TaskTreeNode[],
+  budget: number,
+  predicate: (node: TaskTreeNode) => boolean,
+): void {
+  for (const node of candidates) {
+    if (kept.size >= budget) return;
+    if (predicate(node)) kept.add(node);
+  }
+}
+
 /**
- * Selects which tree nodes fit inside `bodyBudget`, prioritizing active (`in_progress`) branches and dropping
- * completed rows first, then tail pending rows.
+ * Selects which tree nodes fit inside `bodyBudget`, keeping the entire active (`in_progress`) root subtree—including
+ * its completed layers and subtasks—intact before distant queued or completed root tickets.
+ *
+ * @example
+ * selectOverlayTreeLayout(forest, 17)
  */
 export function selectOverlayTreeLayout(nodes: readonly TaskTreeNode[], bodyBudget: number): OverlayTreeLayout {
   if (nodes.length <= bodyBudget) {
     return { nodes: [...nodes], hiddenCompleted: 0, hiddenPending: 0 };
   }
   const innerBudget = Math.max(1, bodyBudget - 1);
-  const nonCompleted = nodes.filter((node) => node.task.status !== "completed");
-  const totalCompleted = nodes.length - nonCompleted.length;
+  const subtrees = splitRootSubtrees(nodes);
+  const activeNodes = subtrees.filter((subtree) => subtree.isActive).flatMap((subtree) => subtree.nodes);
+  const pendingRootNodes = subtrees
+    .filter((subtree) => !subtree.isActive && !subtree.isCompletedRoot)
+    .flatMap((subtree) => subtree.nodes);
+  const completedRootNodes = subtrees.filter((subtree) => subtree.isCompletedRoot).flatMap((subtree) => subtree.nodes);
 
-  if (nonCompleted.length <= innerBudget) {
-    const kept = new Set<TaskTreeNode>(nonCompleted);
-    for (const node of nodes) {
-      if (kept.size >= innerBudget) break;
-      if (node.task.status === "completed") kept.add(node);
-    }
-    const visible = nodes.filter((node) => kept.has(node));
-    const shownCompleted = visible.filter((node) => node.task.status === "completed").length;
-    return { nodes: visible, hiddenCompleted: totalCompleted - shownCompleted, hiddenPending: 0 };
-  }
-
-  // Keep in_progress nodes (which include auto-promoted ancestors) first, then fill with earliest pending nodes.
-  const active = nonCompleted.filter((node) => node.task.status === "in_progress");
-  const pending = nonCompleted.filter((node) => node.task.status !== "in_progress");
   const kept = new Set<TaskTreeNode>();
-  for (const node of active) {
-    if (kept.size >= innerBudget) break;
-    kept.add(node);
-  }
-  for (const node of pending) {
-    if (kept.size >= innerBudget) break;
-    kept.add(node);
-  }
-  const visible = nonCompleted.filter((node) => kept.has(node));
-  const hiddenPending = nonCompleted.length - visible.length;
-  return { nodes: visible, hiddenCompleted: totalCompleted, hiddenPending };
+  keepMatchingNodes(kept, activeNodes, innerBudget, (node) => node.task.status === "in_progress");
+  keepMatchingNodes(kept, activeNodes, innerBudget, (node) => node.task.status !== "completed");
+  keepMatchingNodes(kept, activeNodes, innerBudget, (node) => node.task.status === "completed");
+  keepMatchingNodes(kept, pendingRootNodes, innerBudget, (node) => node.task.status !== "completed");
+  keepMatchingNodes(kept, pendingRootNodes, innerBudget, (node) => node.task.status === "completed");
+  keepMatchingNodes(kept, completedRootNodes, innerBudget, () => true);
+
+  const visible = nodes.filter((node) => kept.has(node));
+  const hidden = nodes.filter((node) => !kept.has(node));
+  const hiddenCompleted = hidden.filter((node) => node.task.status === "completed").length;
+  return { nodes: visible, hiddenCompleted, hiddenPending: hidden.length - hiddenCompleted };
 }
 
 /** Renders the full tree summary for the `/todos` slash command. */
-export function formatTodosCommandOutput(state: TaskState): string {
+export function formatTodosCommandOutput(state: TaskState, options: OverlayRenderOptions = {}): string {
   const counts = selectTodoCounts(state);
   if (counts.total === 0) return "No todos on the current branch.";
   const forest = buildTaskForest(state.tasks, { includeDeleted: false, collapseCompletedParents: false });
   const header = `Todos (${counts.completed}/${counts.total} done · ${counts.inProgress} in progress · ${counts.pending} pending)`;
+  const hyperlinks = options.hyperlinks ?? false;
   const lines = forest.map((node) => {
     const { task, descendants } = node;
     const connector = formatOverlayConnector(node);
-    const kind = task.kind ? ` [${sanitizeTerminalText(task.kind)}]` : "";
+    const prUrl = resolveTaskPrUrl(task, options.repoWebUrl);
+    let kindAndUrl = "";
+    if (prUrl && task.kind === "layer") {
+      kindAndUrl = ` ${formatTerminalHyperlink(prUrl, prUrl, hyperlinks)}`;
+    } else {
+      if (task.kind) kindAndUrl += ` [${sanitizeTerminalText(task.kind)}]`;
+      if (prUrl) kindAndUrl += ` ${formatTerminalHyperlink(prUrl, prUrl, hyperlinks)}`;
+    }
     const progress = descendants.total > 0 ? ` (${descendants.completed}/${descendants.total})` : "";
     const form = task.status === "in_progress" && task.activeForm ? ` (${sanitizeTerminalText(task.activeForm)})` : "";
     const blocked = task.blockedBy?.length ? ` ⛓ ${task.blockedBy.map((id) => `#${id}`).join(",")}` : "";
     const steered = task.steeredByUser ? " ✎" : "";
     const summary = task.summary ? ` · ${firstLinePreview(task.summary, 72)}` : "";
     const diff = task.codeExample ? " ±" : "";
-    return `${connector}${STATUS_GLYPH[task.status]} #${task.id} ${sanitizeTerminalText(task.subject)}${kind}${progress}${form}${blocked}${steered}${summary}${diff}`;
+    return `${connector}${STATUS_GLYPH[task.status]} #${task.id} ${sanitizeTerminalText(task.subject)}${kindAndUrl}${progress}${form}${blocked}${steered}${summary}${diff}`;
   });
   return [header, ...lines].join("\n");
 }
@@ -320,10 +406,16 @@ export class TodoOverlay {
   private renderedRowTargets: RenderedRowTarget[] = [];
   private readonly getState: () => TaskState;
   private readonly onInspectTask: ((taskId: number | undefined) => void) | undefined;
+  private readonly options: TodoOverlayOptions;
 
-  constructor(getState: () => TaskState, onInspectTask?: (taskId: number | undefined) => void) {
+  constructor(
+    getState: () => TaskState,
+    onInspectTask?: (taskId: number | undefined) => void,
+    options: TodoOverlayOptions = {},
+  ) {
     this.getState = getState;
     this.onInspectTask = onInspectTask;
+    this.options = options;
   }
 
   /** Binds the active UI context, forcing re-registration when Pi swaps it on reload. */
@@ -453,6 +545,10 @@ export class TodoOverlay {
     const layout = selectOverlayTreeLayout(forest, Math.max(1, maxLines - 1));
     const showIds = shouldShowTaskIds(state);
     const hasOverflow = layout.hiddenCompleted > 0 || layout.hiddenPending > 0;
+    const renderOptions: OverlayRenderOptions = {
+      repoWebUrl: this.options.repoWebUrl ?? resolveRepoWebUrl(this.options.getRepoCwd?.() ?? process.cwd()),
+      hyperlinks: this.options.hyperlinks,
+    };
 
     const lines: string[] = [heading];
     const targets: RenderedRowTarget[] = [{ kind: "heading" }];
@@ -467,7 +563,7 @@ export class TodoOverlay {
         adjustedNode = { ...node, isLastSibling: true };
       }
       const connector = theme.fg("dim", formatOverlayConnector(adjustedNode));
-      const content = formatOverlayTaskContent(adjustedNode, theme, showIds);
+      const content = formatOverlayTaskContent(adjustedNode, theme, showIds, renderOptions);
       lines.push(truncate(`${connector}${content}`));
       targets.push({ kind: "task", taskId: node.task.id });
     });

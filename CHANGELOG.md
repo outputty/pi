@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.43.1
+
+### Patch Changes
+
+- Keep completed subtasks grouped under active parent tasks in the todo overlay and replace `[layer]` with clickable OSC 8 PR URLs (`url` field on `todo` items, `url` output from `layer.mjs publish`, and `PR #<n>` git-origin resolution).
+
 ## 0.43.0
 
 ### Minor Changes
