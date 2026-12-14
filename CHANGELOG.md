@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.42.0
+
+### Minor Changes
+
+- Support 3-phase parallel multi-skill PR reviews (`builder -> review -> review` workers loading `.pi/skills/review-*/SKILL.md`) with zero repo-local `.pi/agents/` files: upgrade `agents/review.md` into a dual-mode read-only review agent (`allowedAgents: review`, Neon coordinator + Hydrogen specialist-skill workers), default `PI_SUBAGENT_MAX_DEPTH=3` in `extensions/subagents.ts` and `skills/init/scripts/check.mjs`, and update `skills/create-review-skill` with reusable `references/hunks.mjs` and `references/fanout.js` scripts to scaffold `.pi/skills/review/` and `.pi/skills/review-<axis>/SKILL.md` skills.
+
 ## 0.41.1
 
 ### Patch Changes

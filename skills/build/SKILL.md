@@ -29,7 +29,7 @@ Never edit source files, resolve merge conflicts, run test suites, or plan/audit
 
 - **Build session & orchestrator**: `antigravity-acp/gemini-4-hydrogen` (`low` thinking for build sessions, started by the herdr skill).
 - **Builder**: the `builder` agent's own `antigravity-acp/gemini-4-hydrogen:medium`, for every layer, a `high` one included; pass no `model` to a builder.
-- **Review**: the `review` agent's own `antigravity-acp/gemini-4-neon:medium`, which the builder starts; it finds, and the builder fixes.
+- **Review**: the `review` agent's own `antigravity-acp/gemini-4-neon:medium`, which the builder starts; it coordinates parallel read-only `review` workers (`antigravity-acp/gemini-4-hydrogen:medium`) loading the repo's `.pi/skills/review-*` specialist skills, validates their findings, and the builder fixes.
 - **Blocker review**, the oracle a builder starts for a ruling and yours for a step that cannot go on: `antigravity-acp/gemini-4-neon:high`.
 
 ## Steps

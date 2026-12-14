@@ -19,9 +19,9 @@ A ruling on whether to refuse, validate, or warn about a capability stays allowe
 - **Defer** liberally (edge cases, hardening, locks, pre-existing defects, undecided rulings, out-of-scope findings, parts that unblock other tickets): remove from this ticket, file with `tickets.mjs file` in the template's whole shape (`ready` when decided, open questions under **Assumptions** for `needs-planning`, `--blocked-by` this ticket if needed), and record `Deferred: <part> - #<m>`.
 - A `principles.md` finding is ruled by an oracle and fixed in the build (section 3); it goes to planning only on `REACHES` and to the user only on `ASK USER`.
 
-## 3. Principles halt
+## 3. Principles and review halt
 
-When a `principles.md` finding stands (review `VERDICT: HALT` or your own reading), get a ruling before you change code and keep building: start `subagent({ agent: "oracle", model: "antigravity-acp/gemini-4-neon:high", task: "<the question or PRINCIPLES <the principle line, or the rule the review names> at <file:line>>; ticket #<n>; options: <each fix>; recommend: <one>. Rule on it from principles.md and the ticket with its source; answer REACHES <tickets> when the fix changes merged code or another open ticket, or ASK USER when it changes what the user sees or ships.", label: "<run> ruling", async: true })`, then `bg_wait`. If the oracle run fails or returns no ruling, run it again once.
+When a blocking review finding or `principles.md` break stands (review `VERDICT: HALT` or your own reading), get a ruling before you change code and keep building: start `subagent({ agent: "oracle", model: "antigravity-acp/gemini-4-neon:high", task: "<the question or PRINCIPLES <the principle line, or the rule the review names> at <file:line>>; ticket #<n>; options: <each fix>; recommend: <one>. Rule on it from principles.md and the ticket with its source; answer REACHES <tickets> when the fix changes merged code or another open ticket, or ASK USER when it changes what the user sees or ships.", label: "<run> ruling", async: true })`, then `bg_wait`. If the oracle run fails or returns no ruling, run it again once.
 
 - **Ruling**: apply on the same branch, re-run Done when checks, add `<ruling> - <source>` under **Decisions** (`gh issue edit`), and record `Amended: <ruling> - <source>`.
 - **`REACHES <tickets>`**: send the ticket back (section 4) and return `HALT <n>`.

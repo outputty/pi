@@ -29,7 +29,7 @@ For replies explaining behaviour, fixes, or design choices:
 
 ## Subagent briefs
 
-- Tell every delegated subagent to spawn no subagents of its own (except a builder starting its review/oracle and a planner starting scouts/oracles) and to return every finding with validation (`file:line` or a runnable command).
+- Tell every delegated subagent to spawn no subagents of its own (except a builder starting its review/oracle, a review coordinator starting its parallel read-only `review` skill workers, and a planner starting scouts/oracles) and to return every finding with validation (`file:line` or a runnable command).
 
 ## Security & Principles
 

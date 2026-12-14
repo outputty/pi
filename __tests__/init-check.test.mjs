@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
@@ -28,6 +28,8 @@ describe("init's check script reports pi's config and adds only what is missing"
     const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
     assert.equal(settings.hideThinkingBlock, false);
     assert.equal(settings.hideToolActivity, true);
+    const subagentConfig = JSON.parse(readFileSync(join(agentDir, "extensions", "subagent", "config.json"), "utf8"));
+    assert.equal(subagentConfig.maxSubagentDepth, 3);
     for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
   });
 
@@ -39,10 +41,13 @@ describe("init's check script reports pi's config and adds only what is missing"
       join(agentDir, "settings.json"),
       JSON.stringify({ hideThinkingBlock: true, hideToolActivity: false }),
     );
+    mkdirSync(join(agentDir, "extensions", "subagent"), { recursive: true });
+    writeFileSync(join(agentDir, "extensions", "subagent", "config.json"), JSON.stringify({ maxSubagentDepth: 4 }));
     const after = check(agentDir, "--write");
     assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "hideThinkingBlock").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "hideToolActivity").state, "differs");
+    assert.equal(after.config.find((entry) => entry.key === "maxSubagentDepth").state, "differs");
     const written = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
     assert.equal(written["claude-bridge"].type, "oauth");
     assert.equal(written["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
@@ -51,5 +56,7 @@ describe("init's check script reports pi's config and adds only what is missing"
     const writtenSettings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
     assert.equal(writtenSettings.hideThinkingBlock, true);
     assert.equal(writtenSettings.hideToolActivity, false);
+    const writtenSubagent = JSON.parse(readFileSync(join(agentDir, "extensions", "subagent", "config.json"), "utf8"));
+    assert.equal(writtenSubagent.maxSubagentDepth, 4);
   });
 });
