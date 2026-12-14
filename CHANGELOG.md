@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.40.4
+
+### Patch Changes
+
+- Remove rules and tool blockers enforcing `read`/`write`/`edit` over `bash` or a single `edit` call per file: delete `extensions/one-edit-per-file.ts`, drop bash write refusal and built-in `read`/`write`/`edit` prompt guidelines in `extensions/file-changes.ts`, and remove the corresponding rules from `system/rules.md` and `agents/builder.md`.
+
 ## 0.40.3
 
 ### Patch Changes
