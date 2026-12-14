@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.40.2
+
+### Patch Changes
+
+- Bump `@outputty/piqa` to `^0.11.0` so piqa question agents run on Neon and round summaries run on Hydrogen instead of Claude.
+
 ## 0.40.1
 
 ### Patch Changes
