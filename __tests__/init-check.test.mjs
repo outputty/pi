@@ -26,7 +26,8 @@ describe("init's check script reports pi's config and adds only what is missing"
     const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
     assert.equal(auth["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
     const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
-    assert.equal(settings.hideThinkingBlock, true);
+    assert.equal(settings.hideThinkingBlock, false);
+    assert.equal(settings.hideToolActivity, true);
     for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
   });
 
@@ -34,15 +35,21 @@ describe("init's check script reports pi's config and adds only what is missing"
     const agentDir = mkdtempSync(join(tmpdir(), "outputty-check-"));
     const auth = { other: { type: "oauth" }, "claude-bridge": { type: "oauth" } };
     writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth));
-    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ hideThinkingBlock: false }));
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ hideThinkingBlock: true, hideToolActivity: false }),
+    );
     const after = check(agentDir, "--write");
     assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "hideThinkingBlock").state, "differs");
+    assert.equal(after.config.find((entry) => entry.key === "hideToolActivity").state, "differs");
     const written = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
     assert.equal(written["claude-bridge"].type, "oauth");
     assert.equal(written["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
     assert.deepEqual(written.other, { type: "oauth" });
     assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "auth.json.bak"), "utf8")), auth);
-    assert.equal(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")).hideThinkingBlock, false);
+    const writtenSettings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+    assert.equal(writtenSettings.hideThinkingBlock, true);
+    assert.equal(writtenSettings.hideToolActivity, false);
   });
 });

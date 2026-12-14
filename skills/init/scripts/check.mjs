@@ -23,7 +23,8 @@ const CONFIG_ENTRIES = [
   { file: "auth.json", key: ["claude-bridge", "type"], value: "api_key" },
   { file: "auth.json", key: ["claude-bridge", "key"], value: "not-used" },
   { file: "auth.json", key: ["claude-bridge", "env", "CLAUDE_CODE_SAFE_MODE"], value: "1" },
-  { file: "settings.json", key: ["hideThinkingBlock"], value: true },
+  { file: "settings.json", key: ["hideThinkingBlock"], value: false },
+  { file: "settings.json", key: ["hideToolActivity"], value: true },
 ];
 
 /** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */
