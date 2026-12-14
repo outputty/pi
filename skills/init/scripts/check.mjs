@@ -25,7 +25,26 @@ const CONFIG_ENTRIES = [
   { file: "auth.json", key: ["claude-bridge", "env", "CLAUDE_CODE_SAFE_MODE"], value: "1" },
   { file: "settings.json", key: ["hideThinkingBlock"], value: false },
   { file: "settings.json", key: ["hideToolActivity"], value: true },
-  { file: "extensions/subagent/config.json", key: ["maxSubagentDepth"], value: 3 },
+  { file: "subagents.json", key: ["backgroundByDefault"], value: true },
+  { file: "subagents.json", key: ["defaultJoinMode"], value: "smart" },
+  { file: "subagents.json", key: ["workflowsEnabled"], value: false },
+  { file: "subagents.json", key: ["schedulingEnabled"], value: false },
+  { file: "subagents.json", key: ["maxSubagentDepth"], value: 1 },
+  { file: "subagents.json", key: ["toolDescriptionMode"], value: "compact" },
+  { file: "subagents.json", key: ["fallbackSubagent"], value: "none" },
+  { file: "antigravity-acp-provider/config.json", key: ["toolActivity"], value: "full" },
+  {
+    file: "antigravity-acp-provider/config.json",
+    key: ["disabledTools"],
+    value: [
+      "view_file",
+      "write_to_file",
+      "replace_file_content",
+      "multi_replace_file_content",
+      "read_file",
+      "write_file",
+    ],
+  },
 ];
 
 /** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */

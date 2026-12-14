@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
@@ -28,8 +28,28 @@ describe("init's check script reports pi's config and adds only what is missing"
     const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
     assert.equal(settings.hideThinkingBlock, false);
     assert.equal(settings.hideToolActivity, true);
-    const subagentConfig = JSON.parse(readFileSync(join(agentDir, "extensions", "subagent", "config.json"), "utf8"));
-    assert.equal(subagentConfig.maxSubagentDepth, 3);
+    const subagents = JSON.parse(readFileSync(join(agentDir, "subagents.json"), "utf8"));
+    assert.deepEqual(subagents, {
+      backgroundByDefault: true,
+      defaultJoinMode: "smart",
+      workflowsEnabled: false,
+      schedulingEnabled: false,
+      maxSubagentDepth: 1,
+      toolDescriptionMode: "compact",
+      fallbackSubagent: "none",
+    });
+    const antigravity = JSON.parse(readFileSync(join(agentDir, "antigravity-acp-provider/config.json"), "utf8"));
+    assert.deepEqual(antigravity, {
+      toolActivity: "full",
+      disabledTools: [
+        "view_file",
+        "write_to_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "read_file",
+        "write_file",
+      ],
+    });
     for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
   });
 
@@ -41,13 +61,17 @@ describe("init's check script reports pi's config and adds only what is missing"
       join(agentDir, "settings.json"),
       JSON.stringify({ hideThinkingBlock: true, hideToolActivity: false }),
     );
-    mkdirSync(join(agentDir, "extensions", "subagent"), { recursive: true });
-    writeFileSync(join(agentDir, "extensions", "subagent", "config.json"), JSON.stringify({ maxSubagentDepth: 4 }));
+    const customSubagents = { maxSubagentDepth: 2, defaultJoinMode: "async" };
+    writeFileSync(join(agentDir, "subagents.json"), JSON.stringify(customSubagents));
     const after = check(agentDir, "--write");
     assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "hideThinkingBlock").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "hideToolActivity").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "maxSubagentDepth").state, "differs");
+    assert.equal(after.config.find((entry) => entry.key === "defaultJoinMode").state, "differs");
+    assert.equal(after.config.find((entry) => entry.key === "backgroundByDefault").state, "ok");
+    assert.equal(after.config.find((entry) => entry.key === "toolActivity").state, "ok");
+    assert.equal(after.config.find((entry) => entry.key === "disabledTools").state, "ok");
     const written = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
     assert.equal(written["claude-bridge"].type, "oauth");
     assert.equal(written["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
@@ -56,7 +80,11 @@ describe("init's check script reports pi's config and adds only what is missing"
     const writtenSettings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
     assert.equal(writtenSettings.hideThinkingBlock, true);
     assert.equal(writtenSettings.hideToolActivity, false);
-    const writtenSubagent = JSON.parse(readFileSync(join(agentDir, "extensions", "subagent", "config.json"), "utf8"));
-    assert.equal(writtenSubagent.maxSubagentDepth, 4);
+    const writtenSubagents = JSON.parse(readFileSync(join(agentDir, "subagents.json"), "utf8"));
+    assert.equal(writtenSubagents.maxSubagentDepth, 2);
+    assert.equal(writtenSubagents.defaultJoinMode, "async");
+    assert.equal(writtenSubagents.backgroundByDefault, true);
+    assert.equal(writtenSubagents.workflowsEnabled, false);
+    assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "subagents.json.bak"), "utf8")), customSubagents);
   });
 });

@@ -71,7 +71,7 @@ const CASES = {
       placement: "agents",
       worktree: "ticket-" + request.ticket,
       model: HYDROGEN,
-      thinking: "low",
+      thinking: "medium",
       prompt: buildPrompt(request, request.ticket),
     };
   },
@@ -83,7 +83,7 @@ const CASES = {
       placement: "agents",
       worktree: "build-loop",
       model: HYDROGEN,
-      thinking: "low",
+      thinking: "medium",
       prompt: buildPrompt(request, ""),
     };
   },

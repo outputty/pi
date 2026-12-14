@@ -1,8 +1,8 @@
 /**
- * Keeps `bash`, `codemode`, `read`, and `bg_wait` tool results inline under Antigravity's ~10 KB truncation threshold,
- * returns a compact line-numbered symbol outline on wide large-file reads, warns before sessions hit Antigravity's
- * ~700 KB server-side compaction cliff, saves cut `bash`/`codemode` outputs to disk, preserves failure indicators from
- * cut test output, and inlines completed child output on `bg_wait`.
+ * Keeps `bash`, `codemode`, and `read` tool results inline under Antigravity's ~10 KB truncation threshold, returns a
+ * compact line-numbered symbol outline on wide large-file reads, warns before sessions hit Antigravity's ~700 KB
+ * server-side compaction cliff, saves cut `bash`/`codemode` outputs to disk, and preserves failure indicators from cut
+ * test output.
  *
  * Antigravity saves any tool result past ~10 KB to an external `output.txt` file and returns zero inline lines,
  * forcing serial retry reads. Keeping outputs within `MAX_BYTES` (8.5 KB) with outline-first large reads prevents
@@ -27,7 +27,6 @@ const MIN_OUTLINE_ENTRIES = 4;
 const MAX_OUTLINE_SOURCE_BYTES = 2 * 1024 * 1024;
 const FAILURE_EXCERPT_RATIO = 0.22;
 const PI_READ_FOOTER = /\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]$/;
-const WAIT_RESULT_LINE = /^Result \[([^\]]+)\]: (.+)$/gm;
 const FAILURE_LINE =
   /^\s*(FAIL\b|❯|×|✘|ERROR\b|AssertionError\b|TypeError:|ReferenceError:|SyntaxError:|Error:|.*error TS\d+:)/;
 const KEYWORD_BLOCK = /^(if|for|while|switch|catch|return|throw|new|await|typeof|delete|void|yield|case|default)\b/;
@@ -397,111 +396,7 @@ function readFullSourceIfSmall(cwd: string, rawPath: unknown): string | undefine
   return readFileSync(resolved, "utf8");
 }
 
-/** Extracts text parts from a Pi session message content field. */
-function messageText(content: unknown): string {
-  if (typeof content === "string") return content.trim();
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((part): part is { type: string; text?: string } => Boolean(part && typeof part === "object"))
-    .filter((part) => part.type === "text" && typeof part.text === "string")
-    .map((part) => part.text ?? "")
-    .join("\n")
-    .trim();
-}
-
-/** Reads the last non-empty assistant text from a Pi session JSONL file. */
-function lastAssistantFromSession(sessionPath: string): string | undefined {
-  if (!existsSync(sessionPath)) return undefined;
-  const lines = readFileSync(sessionPath, "utf8").trim().split("\n");
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index].trim();
-    if (!line) continue;
-    let parsed: { type?: string; message?: { role?: string; content?: unknown } };
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (parsed.type !== "message" || parsed.message?.role !== "assistant") continue;
-    const text = messageText(parsed.message.content);
-    if (text) return text;
-  }
-  return undefined;
-}
-
-/**
- * Extracts a completed subagent child's final output text from a pi-subagents archive, replay, or result JSON file.
- *
- * @example
- * readChildOutput("/tmp/pi-subagents/output-archives/abc.json") // "Findings...\nVERDICT: PASS"
- */
-export function readChildOutput(resultPath: string): string | undefined {
-  if (!resultPath || !existsSync(resultPath)) return undefined;
-  let data: Record<string, unknown>;
-  try {
-    data = JSON.parse(readFileSync(resultPath, "utf8")) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-
-  if (Array.isArray(data.entries)) {
-    const parts: string[] = [];
-    for (const entry of data.entries as Array<{ path?: unknown }>) {
-      if (typeof entry?.path !== "string" || !existsSync(entry.path)) continue;
-      const text = entry.path.endsWith(".jsonl")
-        ? lastAssistantFromSession(entry.path)
-        : readFileSync(entry.path, "utf8").trim();
-      if (text) parts.push(text);
-    }
-    if (parts.length > 0) return parts.join("\n\n");
-  }
-
-  const completion = data.completion as { archivePath?: unknown; results?: Array<Record<string, unknown>> } | undefined;
-  if (typeof completion?.archivePath === "string" && completion.archivePath !== resultPath) {
-    const nested = readChildOutput(completion.archivePath);
-    if (nested) return nested;
-  }
-
-  const results = Array.isArray(data.results)
-    ? (data.results as Array<Record<string, unknown>>)
-    : Array.isArray(completion?.results)
-      ? completion.results
-      : [];
-  const outputs = results
-    .map((item) => item.finalOutput ?? item.output ?? item.error)
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
-  if (outputs.length > 0) return outputs.join("\n\n");
-
-  return typeof data.summary === "string" && data.summary.trim() ? data.summary.trim() : undefined;
-}
-
-/**
- * Appends completed child output inline onto a `bg_wait` result while keeping the total under `MAX_BYTES` with the
- * tail (verdict/ruling line) preserved.
- *
- * @example
- * expandWaitResult('Waited 2m...\nResult [abc]: /tmp/abc.json') // includes child's findings and VERDICT line
- */
-export function expandWaitResult(text: string): string {
-  const sections: string[] = [];
-  for (const match of text.matchAll(WAIT_RESULT_LINE)) {
-    const runId = match[1];
-    const resultPath = match[2].trim();
-    const output = readChildOutput(resultPath);
-    if (output) sections.push(`--- Output [${runId}] ---\n${output}`);
-  }
-  if (sections.length === 0) return text;
-  const combined = `${text}\n\n${sections.join("\n\n")}`;
-  if (byteLength(combined) <= MAX_BYTES) return combined;
-  return trimMiddleByBytes(
-    combined,
-    MAX_BYTES,
-    (cutLines, cutBytes) => `[${cutLines} lines (${cutBytes} bytes) of middle child output omitted; tail kept]`,
-  );
-}
-
-/** Registers the inline byte cap, outline-first large reads, read-budget warnings, and `bg_wait` inlining. */
+/** Registers the inline byte cap, outline-first large reads, and read-budget warnings. */
 export default function orchestrateBashOutput(pi: ExtensionAPI): void {
   let cumulativeReadBytes = 0;
   let nextBudgetWarnAt = READ_BUDGET_WARN_BYTES;
@@ -555,17 +450,6 @@ export default function orchestrateBashOutput(pi: ExtensionAPI): void {
         }
       }
 
-      return changed ? { content } : undefined;
-    }
-
-    if (event.toolName === "bg_wait") {
-      let changed = false;
-      const content = event.content.map((part) => {
-        if (part.type !== "text") return part;
-        const next = expandWaitResult(part.text);
-        if (next !== part.text) changed = true;
-        return { ...part, text: next };
-      });
       return changed ? { content } : undefined;
     }
 

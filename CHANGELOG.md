@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.43.0
+
+### Minor Changes
+
+- Migrate subagents to `@tintinweb/pi-subagents`, build inline with ticket-boundary compaction, add hierarchical live-progress `todo` tracking with outcome/steering modal, add mid-work `respond` live updates for agents and subagents, allow `reviewer` subagents to file `todo` items directly onto the parent tree, and configure Antigravity ACP to disable built-in file tools (`toolActivity: "full"`).
+
 ## 0.42.0
 
 ### Minor Changes
