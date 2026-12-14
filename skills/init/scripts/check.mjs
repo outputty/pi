@@ -12,9 +12,9 @@
  * Why it exists: init's machine and config steps are fixed checks and fixed JSON entries, so a script gives the same
  * answer every run and leaves the agent the steps that need judgment.
  */
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { print, run } from "../../build/scripts/lib/shell.mjs";
 
@@ -25,6 +25,7 @@ const CONFIG_ENTRIES = [
   { file: "auth.json", key: ["claude-bridge", "env", "CLAUDE_CODE_SAFE_MODE"], value: "1" },
   { file: "settings.json", key: ["hideThinkingBlock"], value: false },
   { file: "settings.json", key: ["hideToolActivity"], value: true },
+  { file: "extensions/subagent/config.json", key: ["maxSubagentDepth"], value: 3 },
 ];
 
 /** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */
@@ -87,10 +88,9 @@ function getValueAt(object, key) {
 
 /** Returns each config entry with its state against the files in `agentDir`. */
 function readConfigStates(agentDir) {
-  const files = {
-    "auth.json": readJsonFile(join(agentDir, "auth.json")),
-    "settings.json": readJsonFile(join(agentDir, "settings.json")),
-  };
+  const files = Object.fromEntries(
+    [...new Set(CONFIG_ENTRIES.map((entry) => entry.file))].map((file) => [file, readJsonFile(join(agentDir, file))]),
+  );
   return CONFIG_ENTRIES.map((entry) => {
     const current = getValueAt(files[entry.file], entry.key);
     const state = current === undefined ? "missing" : isDeepStrictEqual(current, entry.value) ? "ok" : "differs";
@@ -110,6 +110,7 @@ function writeMissingEntries(agentDir) {
   for (const file of new Set(missing.map((entry) => entry.file))) {
     const path = join(agentDir, file);
     const content = readJsonFile(path);
+    mkdirSync(dirname(path), { recursive: true });
     if (existsSync(path)) copyFileSync(path, path + ".bak");
     for (const entry of missing.filter((item) => item.file === file)) setValueAt(content, entry.key, entry.value);
     writeFileSync(path, JSON.stringify(content, null, 2) + "\n", { mode: 0o600 });

@@ -15,7 +15,7 @@ The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared un
 - **Coordinator** - the build session in its role of starting builders, answering their questions, merging, keeping the ledger and asking the user.
 - **Builder** - the `builder` agent in `agents/`: builds one layer with the `ticket` skill, on Hydrogen at medium effort for every layer; starts its one review and fixes what it finds, and asks the coordinator with `contact_supervisor`. Not the Herdr pane `<repo>-builder-<k>`, which is a build session.
 - **Planner** - the `planner` agent in `agents/`: plans a ticket sent back to planning without the user, in the `plan` skill's auto mode, on Neon; the coordinator starts it, and forks a plan tab from its run only when it ends `NEEDS USER`.
-- **Layer review** - the `review` agent a builder starts on its layer's PR: Neon at medium; it reports findings and edits nothing.
+- **Layer review** - the `review` agent a builder starts on its layer's PR: Neon at medium in coordinator mode, fanning out in parallel to read-only `review` workers on Hydrogen at medium (each loading one `.pi/skills/review-*/SKILL.md` specialist skill), validating their findings and editing nothing.
 - **Blocker review** - the `oracle` subagent a builder or coordinator starts to rule on a blocker, on Neon at high effort; what it cannot settle goes to the user in the build pane.
 - **Complexity** - `simple`, `standard` or `high`, rated for each layer by `classify.mjs`; the labels `stack`, `no-stack` and `high` override it.
 - **Done when** - a ticket's runnable checks, each failing on Base before the build and passing after; the builder's whole bar.

@@ -165,9 +165,11 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.equal(field("review", "inheritGlobalContext"), "false", "review");
   });
 
-  test("the builder starts only review agents and never asks the user; the review agent starts none", () => {
+  test("the builder starts only review and oracle, and the review coordinator fans out only to read-only review skill workers", () => {
     assert.equal(field("builder", "allowNestedSubagents"), "true");
     assert.equal(field("builder", "allowedAgents"), "review, oracle");
+    assert.equal(field("review", "allowNestedSubagents"), "true");
+    assert.equal(field("review", "allowedAgents"), "review");
     // A builder reports through its verdict line alone: 65 milestone lines in 131 runs showed nothing the todo list lacked.
     // A builder gets advice only through a ruling on a review it cannot address: neon builders asked Fable on every plan.
     // A builder that started its gate with bg_run ended its turn to wait, which ends a subagent run: 20 runs ended with no PR.
@@ -196,10 +198,12 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
       field("builder", "tools"),
       "read, bash, edit, write, lsp, codemode, subagent, bg_wait, contact_supervisor",
     );
-    assert.equal(field("review", "tools"), "read, bash, lsp, codemode");
-    assert.doesNotMatch(field("review", "tools"), /subagent/);
-    // Only the builder reports to the build session.
-    assert.equal(field("review", "excludeTools"), "contact_supervisor, intercom");
+    assert.equal(field("review", "tools"), "read, bash, lsp, codemode, subagent, bg_wait");
+    // Only the builder reports to the build session; review stays strictly read-only in the worktree.
+    assert.equal(
+      field("review", "excludeTools"),
+      "contact_supervisor, intercom, ask, ask_advisor, edit, write, bg_run, bg_run_pi_attested, bg_status, bg_logs, bg_kill",
+    );
   });
 
   test("a ticket sent back is planned headless first, and only a run that needs the user becomes a plan tab forked from it", () => {
@@ -394,24 +398,30 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"), /On `stale: true`, send the ticket back/);
   });
 
-  test("each repo writes its own review skill: create-review-skill asks the user first and keeps the build's contract", () => {
+  test("each repo writes its own parallel review skills: create-review-skill asks the user first, ships hunks.mjs and fanout.js, and keeps the build's contract", () => {
     const create = readFileSync(join(SKILLS, "create-review-skill/SKILL.md"), "utf8");
     assert.ok(!skillNames.includes("review"));
+    assert.ok(existsSync(join(SKILLS, "create-review-skill/references/hunks.mjs")));
+    assert.ok(existsSync(join(SKILLS, "create-review-skill/references/fanout.js")));
     assert.match(create, /## 1\. Ask the user first, before reading the code/);
-    assert.match(create, /Write `\.pi\/skills\/review\/SKILL\.md` with frontmatter `name: review`/);
+    assert.match(create, /write `\.pi\/skills\/review\/SKILL\.md` with frontmatter `name: review`/);
+    assert.match(create, /\.pi\/skills\/review-<axis>\/SKILL\.md/);
+    assert.match(create, /workflow: "\.\/\.pi\/skills\/review\/scripts\/fanout\.js", async: false/);
+    assert.match(create, /create \*\*no `\.pi\/agents\/` files\*\*/);
+    assert.match(create, /\*\*Never\*\* set `disable-model-invocation: true` on specialist skills/);
     assert.match(create, /The task is `PR <pr>, ticket <n>\[, from <branch>\]\[, earlier <pr>,<pr>\]`/);
     assert.match(
       create,
       /the last line is `VERDICT: HALT` when a finding blocks the merge as the brief defines blocking, else `VERDICT: PASS`/,
     );
-    assert.match(create, /The review edits nothing, asks the user nothing and starts no subagent/);
+    assert.match(create, /You edit nothing in the repository worktree and ask the user nothing/);
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
       /when `\.pi\/skills\/review\/SKILL\.md` is missing, start no builder/,
     );
     assert.match(
       readFileSync(join(ROOT, "agents/review.md"), "utf8"),
-      /Read the repo's `review` skill, `\.pi\/skills\/review\/SKILL\.md`, first/,
+      /read the repo's `review` skill, `\.pi\/skills\/review\/SKILL\.md`, first/,
     );
   });
 
@@ -452,8 +462,11 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.doesNotMatch(ticket, /intercom|milestone/);
     assert.match(ticket, /no `VERDICT:` line \(such as a usage-limit reply\)/);
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
-    // The review only reads, so it carries no edit tools.
-    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, lsp, codemode$/m);
+    // The review coordinator only reads and fans out to read-only review-* specialists, so it carries no edit tools.
+    assert.match(
+      readFileSync(join(ROOT, "agents/review.md"), "utf8"),
+      /^tools: read, bash, lsp, codemode, subagent, bg_wait$/m,
+    );
     assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /use `codemode`/);
     assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /use `codemode`/);
     assert.match(ticket, /Never run `vitest related` over all changed files mid-edit/);
@@ -544,7 +557,7 @@ describe("the skills name pi's tools, not another harness's", () => {
     );
     assert.match(
       build,
-      /`antigravity-acp\/gemini-4-neon:medium`, which the builder starts; it finds, and the builder fixes\./,
+      /`antigravity-acp\/gemini-4-neon:medium`, which the builder starts; it coordinates parallel read-only `review` workers \(`antigravity-acp\/gemini-4-hydrogen:medium`\) loading the repo's `\.pi\/skills\/review-\*` specialist skills, validates their findings, and the builder fixes\./,
     );
     assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /^model: antigravity-acp\/gemini-4-hydrogen$/m);
     assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
