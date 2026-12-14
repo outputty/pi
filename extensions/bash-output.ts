@@ -1,22 +1,27 @@
 /**
- * Keeps `bash`, `read`, and `bg_wait` tool results inline under Antigravity's ~10 KB truncation threshold, and
- * inlines completed child output on `bg_wait` so builders do not spend turns reading output-archive JSON files.
+ * Keeps `bash`, `codemode`, `read`, and `bg_wait` tool results inline under Antigravity's ~10 KB truncation threshold,
+ * saves cut `bash`/`codemode` outputs to disk so models read or grep them instead of rerunning, preserves failure
+ * indicators from cut test output, and inlines completed child output on `bg_wait`.
  *
  * Antigravity saves any tool result past ~10 KB to an external `output.txt` file and returns zero inline lines,
- * forcing serial retry reads. Keeping outputs within `MAX_BYTES` (7.5 KB) with clear continuation hints preserves
- * single-turn reads and keeps the tail (errors, verdicts) visible.
+ * forcing serial retry reads. Keeping outputs within `MAX_BYTES` (8.5 KB) with clear continuation hints preserves
+ * single-turn reads and keeps failures and verdicts visible.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const MAX_LINES = 200;
-const HEAD_LINES = 20;
-const TAIL_LINES = 40;
-/** Byte ceiling kept safely below Antigravity's ~10 KB external-file cutoff. */
-export const MAX_BYTES = 7_500;
+/** Byte ceiling kept safely below Antigravity's ~10 KB external-file cutoff (with headroom for MCP framing). */
+export const MAX_BYTES = 8_500;
 const READ_FOOTER_RESERVE = 160;
+const FAILURE_EXCERPT_RATIO = 0.22;
 const PI_READ_FOOTER = /\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]$/;
 const WAIT_RESULT_LINE = /^Result \[([^\]]+)\]: (.+)$/gm;
+const FAILURE_LINE =
+  /^\s*(FAIL\b|❯|×|✘|ERROR\b|AssertionError\b|TypeError:|ReferenceError:|SyntaxError:|Error:|.*error TS\d+:)/;
+const OUTPUT_DIR = join(tmpdir(), "pi-bash-output");
 
 /** Returns the UTF-8 byte length of `text`. */
 function byteLength(text: string): number {
@@ -45,17 +50,39 @@ function sliceTailBytes(text: string, maxBytes: number): string {
   return text.slice(start);
 }
 
-/** Trims `text` to `maxBytes`, keeping head and tail lines (favoring tail so verdicts and errors stay visible). */
+/** Extracts bounded test- and error-indicator lines from a cut middle slice so failures are never hidden. */
+function extractFailureExcerpt(middleLines: string[], maxBytes: number): string[] {
+  if (maxBytes <= 80 || middleLines.length === 0) return [];
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  let used = 0;
+  for (const line of middleLines) {
+    if (!FAILURE_LINE.test(line)) continue;
+    const clipped = sliceHeadBytes(line, 240);
+    if (seen.has(clipped)) continue;
+    const cost = byteLength(clipped) + 1;
+    if (used + cost > maxBytes) break;
+    seen.add(clipped);
+    picked.push(clipped);
+    used += cost;
+  }
+  return picked;
+}
+
+/** Trims `text` to `maxBytes`, keeping head, failure indicators from the cut middle, and tail lines. */
 function trimMiddleByBytes(
   text: string,
   maxBytes: number,
   noteFor: (cutLines: number, cutBytes: number) => string,
+  includeFailures = false,
 ): string {
   if (byteLength(text) <= maxBytes) return text;
   const lines = text.split("\n");
-  const reserve = 180;
-  const headBudget = Math.floor((maxBytes - reserve) * 0.3);
-  const tailBudget = Math.max(200, maxBytes - reserve - headBudget);
+  const reserve = 240;
+  const usable = Math.max(400, maxBytes - reserve);
+  const headBudget = Math.floor(usable * 0.22);
+  const failureBudget = includeFailures ? Math.floor(usable * FAILURE_EXCERPT_RATIO) : 0;
+  const tailBudget = Math.max(200, usable - headBudget - failureBudget);
 
   const head: string[] = [];
   let headUsed = 0;
@@ -80,37 +107,68 @@ function trimMiddleByBytes(
   if (head.length === 0 && tail.length === 0) {
     const note = noteFor(lines.length, byteLength(text));
     const available = Math.max(200, maxBytes - byteLength(note) - 4);
-    const left = sliceHeadBytes(text, Math.floor(available * 0.3));
+    const left = sliceHeadBytes(text, Math.floor(available * 0.25));
     const right = sliceTailBytes(text, available - byteLength(left));
     return `${left}\n${note}\n${right}`;
+  }
+
+  const middleLines = lines.slice(head.length, lines.length - tail.length);
+  const failures = includeFailures ? extractFailureExcerpt(middleLines, failureBudget) : [];
+
+  // Reclaim unused failure budget for extra tail lines so summaries and verdicts stay complete.
+  if (includeFailures) {
+    const failureUsed = failures.reduce((sum, line) => sum + byteLength(line) + 1, 0);
+    const extraTailBudget = failureBudget - failureUsed - (failures.length > 0 ? 32 : 0);
+    let extraUsed = 0;
+    for (let index = lines.length - tail.length - 1; index >= head.length; index -= 1) {
+      const line = lines[index];
+      const cost = byteLength(line) + 1;
+      if (extraUsed + cost > extraTailBudget) break;
+      tail.unshift(line);
+      tailUsed += cost;
+      extraUsed += cost;
+    }
   }
 
   const cutLines = Math.max(0, lines.length - head.length - tail.length);
   const cutBytes = Math.max(0, byteLength(text) - headUsed - tailUsed);
   const note = noteFor(cutLines, cutBytes);
-  return [...head, note, ...tail].join("\n");
+  const middleParts = failures.length > 0 ? [note, "[Failures from cut middle:]", ...failures] : [note];
+  const candidate = [...head, ...middleParts, ...tail].join("\n");
+  if (byteLength(candidate) <= maxBytes) return candidate;
+  const fallback = [...head, note, ...tail].join("\n");
+  if (byteLength(fallback) <= maxBytes) return fallback;
+  return sliceTailBytes(fallback, maxBytes);
+}
+
+/** Returns a fresh temp path for saving a full tool output that exceeds `MAX_BYTES`. */
+function buildOutputPath(): string {
+  return join(OUTPUT_DIR, `${randomUUID()}.log`);
+}
+
+/** Writes a full tool output to `filePath` so the agent can read or grep it instead of rerunning. */
+function saveFullOutput(filePath: string, text: string): void {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  writeFileSync(filePath, text, "utf8");
 }
 
 /**
- * Returns a `bash` output cut when it runs past 200 lines or `MAX_BYTES`, naming how much went.
+ * Returns a `bash` or `codemode` output cut in the middle when it exceeds `MAX_BYTES`, naming `savedPath` when the
+ * full output was persisted and surfacing failure-indicator lines from the cut middle.
  *
  * @example
- * cutOutput(lines(500)) // first 20 lines, "[440 lines cut: ...]", last 40 lines
+ * cutOutput(bigOutput, "/tmp/pi-bash-output/abc.log") // head, failure excerpt, cut note with path, tail <= MAX_BYTES
  */
-export function cutOutput(text: string): string {
-  const lines = text.split("\n");
-  let reduced = text;
-  if (lines.length > MAX_LINES) {
-    const cut = lines.length - HEAD_LINES - TAIL_LINES;
-    const note = `[${cut} lines cut: rerun with a filter, such as | rg <pattern> or | tail -n <k>, for the lines you need]`;
-    reduced = [...lines.slice(0, HEAD_LINES), note, ...lines.slice(-TAIL_LINES)].join("\n");
-  }
-  if (byteLength(reduced) <= MAX_BYTES) return reduced;
+export function cutOutput(text: string, savedPath?: string): string {
+  if (byteLength(text) <= MAX_BYTES) return text;
+  const hint = savedPath
+    ? `full output saved to ${savedPath} - read or rg it instead of rerunning`
+    : "rerun with a filter, such as | rg <pattern> or | tail -n <k>, for the lines you need";
   return trimMiddleByBytes(
-    reduced,
+    text,
     MAX_BYTES,
-    (cutLines, cutBytes) =>
-      `[${cutLines} lines (${cutBytes} bytes) cut: rerun with a filter, such as | rg <pattern> or | tail -n <k>, for the lines you need]`,
+    (cutLines, cutBytes) => `[${cutLines} lines (${cutBytes} bytes) cut; ${hint}]`,
+    true,
   );
 }
 
@@ -249,13 +307,17 @@ export function expandWaitResult(text: string): string {
   );
 }
 
-/** Registers the inline byte cap on `bash` and `read`, and output inlining on `bg_wait`. */
+/** Registers the inline byte cap on `bash`, `codemode`, and `read`, and output inlining on `bg_wait`. */
 export default function orchestrateBashOutput(pi: ExtensionAPI): void {
   pi.on("tool_result", async (event) => {
-    if (event.toolName === "bash") {
-      const content = event.content.map((part) =>
-        part.type === "text" ? { ...part, text: cutOutput(part.text) } : part,
-      );
+    if (event.toolName === "bash" || event.toolName === "codemode") {
+      const content = event.content.map((part) => {
+        if (part.type !== "text") return part;
+        if (byteLength(part.text) <= MAX_BYTES) return part;
+        const savedPath = buildOutputPath();
+        saveFullOutput(savedPath, part.text);
+        return { ...part, text: cutOutput(part.text, savedPath) };
+      });
       return { content };
     }
 
