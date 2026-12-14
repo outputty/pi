@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.40.3
+
+### Patch Changes
+
+- Speed up builder and review runs: raise `extensions/bash-output.ts` `MAX_BYTES` to `8_500`, drop its premature 200-line cliff, save cut `bash`/`codemode` outputs to disk, and surface failure lines from the cut middle; tighten `skills/ticket/SKILL.md` to run `vitest related` at most once before review (with `--reporter=dot`) and scope post-review tests to review-fix files; add parallel/`codemode`/saved-output rules to `agents/builder.md` and `agents/review.md`.
+
 ## 0.40.2
 
 ### Patch Changes

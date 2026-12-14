@@ -455,6 +455,11 @@ describe("the skills name pi's tools, not another harness's", () => {
     assert.match(ticket, /fix every finding it reports, one commit per axis/);
     // The review only reads, so it carries no edit tools.
     assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /^tools: read, bash, lsp, codemode$/m);
+    assert.match(readFileSync(join(ROOT, "agents/builder.md"), "utf8"), /use `codemode`/);
+    assert.match(readFileSync(join(ROOT, "agents/review.md"), "utf8"), /use `codemode`/);
+    assert.match(ticket, /Never run `vitest related` over all changed files mid-edit/);
+    assert.match(ticket, /--reporter=dot/);
+    assert.match(ticket, /never re-run `origin\/<base>\.\.\.HEAD` across the whole branch/);
     for (const [name, text] of [
       ["ticket", ticket],
       ["build", readFileSync(join(SKILLS, "build/SKILL.md"), "utf8")],

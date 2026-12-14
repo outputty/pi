@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,22 +14,40 @@ function loaded() {
 
 const numbered = (count) => Array.from({ length: count }, (_, index) => "line " + (index + 1)).join("\n");
 
-test("a bash output over 200 lines keeps its first 20 and last 40 lines and says how many went", async () => {
-  const result = await loaded()("bash", numbered(500));
-  const lines = result.content[0].text.split("\n");
-  assert.equal(lines.length, 61);
-  assert.equal(lines[19], "line 20");
-  assert.match(lines[20], /^\[440 lines cut: rerun with a filter, such as \| rg <pattern> or \| tail -n <k>/);
-  assert.equal(lines.at(-1), "line 500");
+test("a bash output under MAX_BYTES passes unchanged even when it has over 200 short lines", async () => {
+  const shortLines = numbered(250);
+  assert.ok(Buffer.byteLength(shortLines, "utf8") <= MAX_BYTES);
+  const result = await loaded()("bash", shortLines);
+  assert.equal(result.content[0].text, shortLines);
 });
 
-test("a bash output over MAX_BYTES is trimmed in the middle to stay inline with the tail visible", async () => {
-  const wideLines = Array.from({ length: 120 }, (_, index) => `line ${index + 1}: ${"x".repeat(120)}`).join("\n");
-  const result = await loaded()("bash", wideLines);
+test("a bash output over MAX_BYTES stays inline, surfaces cut failure lines, and saves the full output to disk", async () => {
+  const middle = Array.from({ length: 140 }, (_, index) =>
+    index === 55
+      ? " ❯ __tests__/kernel/sql/postgres/writes/history.test.ts (3 tests | 1 failed)"
+      : index === 56
+        ? "   × writes history rows in order"
+        : `line ${index + 1}: ${"x".repeat(120)}`,
+  ).join("\n");
+  const result = await loaded()("bash", middle);
   const text = result.content[0].text;
   assert.ok(Buffer.byteLength(text, "utf8") <= MAX_BYTES);
-  assert.match(text, /bytes\) cut: rerun with a filter/);
-  assert.ok(text.includes("line 120:"));
+  assert.ok(text.includes("line 140:"));
+  assert.ok(text.includes("history.test.ts"));
+  assert.ok(text.includes("× writes history rows in order"));
+  const savedMatch = text.match(/full output saved to ([^\s]+)/);
+  assert.ok(savedMatch, "expected saved output path in cut note");
+  assert.ok(existsSync(savedMatch[1]));
+  assert.equal(readFileSync(savedMatch[1], "utf8"), middle);
+});
+
+test("a codemode output over MAX_BYTES is also capped and saved to disk", async () => {
+  const big = Array.from({ length: 140 }, (_, index) => `row ${index + 1}: ${"q".repeat(100)}`).join("\n");
+  const result = await loaded()("codemode", big);
+  const text = result.content[0].text;
+  assert.ok(Buffer.byteLength(text, "utf8") <= MAX_BYTES);
+  assert.match(text, /full output saved to /);
+  assert.ok(text.includes("row 140:"));
 });
 
 test("a read output over MAX_BYTES is capped with an offset continuation hint, while short reads pass unchanged", async () => {
