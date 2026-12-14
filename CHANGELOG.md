@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.41.0
+
+### Minor Changes
+
+- Add `extensions/tool-activity.ts` for opt-in hidden tool activity mode (`hideToolActivity` in `~/.pi/agent/settings.json`, toggled with `Ctrl+Shift+O` or `/tool-activity`), hiding model-initiated tool calls, results, failures, and tool images in live output and session replay while keeping assistant text visible and revealing preserved activity collapsed.
+
 ## 0.40.5
 
 ### Patch Changes
