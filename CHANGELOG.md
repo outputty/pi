@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.40.5
+
+### Patch Changes
+
+- Break Antigravity's 700 KB `CHECKPOINT` read-amnesia loop and fix two builder-level bugs: return a top preview plus compact line-numbered symbol/heading outline on wide `offset=1` reads of large code/markdown files and append a non-blocking session read-budget warning past 350 KB in `extensions/bash-output.ts`; document the ~8.5 KB inline cap and outline behavior in `extensions/file-changes.ts`; skip `PI_SUBAGENT_CHILD=1` and guard stale-`ctx` callbacks in `extensions/context-cap.ts`; filter branch refs, scoped packages, API identifiers, and read-only docs out of `pathsIn` / `pick.mjs` overlap checks; and add incremental editing and lazy reference loading guidance to `agents/builder.md` and `skills/ticket/SKILL.md`.
+
 ## 0.40.4
 
 ### Patch Changes

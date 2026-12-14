@@ -127,6 +127,11 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
   const builtInRead = createReadToolDefinition(process.cwd());
   pi.registerTool({
     ...builtInRead,
+    description:
+      "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). " +
+      "For text files, inline output is capped at ~8.5 KB (~120-150 lines). " +
+      "Wide reads from line 1 of large code or markdown files return the top lines plus a line-numbered symbol outline; " +
+      "use offset and limit (<=150) for targeted slices, or rg/lsp to locate symbols before reading.",
     promptGuidelines: [],
   });
   const builtInWrite = createWriteToolDefinition(process.cwd());

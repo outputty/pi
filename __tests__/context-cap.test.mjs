@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlink
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import orchestrateContextCap, { shouldCompactSession } from "../extensions/context-cap.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
@@ -57,6 +58,45 @@ function promptPi(env, message) {
     child.stdin.write(JSON.stringify({ type: "prompt", message }) + "\n");
   });
 }
+
+test("subagent children skip context-cap, and late compaction errors after reload or shutdown do not throw", async () => {
+  assert.equal(shouldCompactSession({ PI_SUBAGENT_CHILD: "1" }), false);
+  assert.equal(shouldCompactSession({}), true);
+
+  const childHandlers = {};
+  orchestrateContextCap({ on: (event, handler) => (childHandlers[event] = handler) }, { PI_SUBAGENT_CHILD: "1" });
+  assert.equal(childHandlers.agent_settled, undefined);
+
+  const handlers = {};
+  orchestrateContextCap({ on: (event, handler) => (handlers[event] = handler) }, { OUTPUTTY_CONTEXT_CAP: "1000" });
+  let capturedOnError;
+  const staleCtx = {
+    getContextUsage: () => ({ tokens: 2000, contextWindow: 450_000 }),
+    compact: ({ onError }) => {
+      capturedOnError = onError;
+    },
+    get ui() {
+      throw new Error("This extension ctx is stale after session replacement or reload.");
+    },
+  };
+  await handlers.agent_settled({}, staleCtx);
+  assert.equal(typeof capturedOnError, "function");
+  assert.doesNotThrow(() => capturedOnError(new Error("aborted")));
+
+  // Once session_shutdown fires, agent_settled does not start a new compaction.
+  let compactedAfterShutdown = false;
+  handlers.session_shutdown();
+  await handlers.agent_settled(
+    {},
+    {
+      getContextUsage: () => ({ tokens: 2000, contextWindow: 450_000 }),
+      compact: () => {
+        compactedAfterShutdown = true;
+      },
+    },
+  );
+  assert.equal(compactedAfterShutdown, false);
+});
 
 test("a session that settles past OUTPUTTY_CONTEXT_CAP compacts, and one under the cap does not", async () => {
   const over = await promptPi({ PI_CODING_AGENT_DIR: sandboxAgentDir(), OUTPUTTY_CONTEXT_CAP: "1000" }, "Reply OK.");

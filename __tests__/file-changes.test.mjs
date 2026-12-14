@@ -55,6 +55,9 @@ test("file-changes does not block bash file writes and strips built-in read/writ
   const { tools, handlers } = loaded();
   assert.equal(handlers.tool_call, undefined);
   assert.deepEqual(tools.read.promptGuidelines, []);
+  assert.match(tools.read.description, /~8\.5 KB/);
+  assert.match(tools.read.description, /outline/i);
+  assert.doesNotMatch(tools.read.description, /2000 lines or 50KB/);
   assert.deepEqual(tools.write.promptGuidelines, []);
   assert.deepEqual(tools.edit.promptGuidelines, []);
   // Overridden read and write still operate against ctx.cwd.

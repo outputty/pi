@@ -44,10 +44,19 @@ function findRejection(info) {
   return null;
 }
 
+const READ_ONLY_DOCS = new Set(["principles.md", "README.md", "AGENTS.md", "CLAUDE.md"]);
+
+/** Returns whether builders may edit `filePath` and therefore cannot run in parallel when two tickets name it. */
+export function isEditableOverlapPath(filePath) {
+  if (READ_ONLY_DOCS.has(filePath)) return false;
+  if (filePath.startsWith("docs/")) return false;
+  return true;
+}
+
 /** Why a ticket waits for one taken before it that shares a path, or null when it shares none. */
 function findOverlap(info, taken) {
   for (const other of taken) {
-    const path = info.paths.find((candidate) => other.paths.includes(candidate));
+    const path = info.paths.find((candidate) => isEditableOverlapPath(candidate) && other.paths.includes(candidate));
     // Two builders on one file resolve each other's conflicts, so the later ticket waits for the earlier merge.
     if (path) return { reason: "overlap", why: path + " is also in #" + other.number + ", which starts first" };
   }
