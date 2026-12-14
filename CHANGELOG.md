@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.40.1
+
+### Patch Changes
+
+- Keep mid-build planning in dedicated Herdr sessions: block reading `skills/plan/SKILL.md` inline after a session starts a builder, add `--base` and main-checkout worktree resolution to `skills/herdr/scripts/session.mjs`, instruct coordinators/rules to launch Herdr planning sessions immediately without pre-investigation, and set `hideThinkingBlock: true` in `init` config checks.
+
 ## 0.40.0
 
 ### Minor Changes

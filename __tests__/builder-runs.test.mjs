@@ -102,3 +102,25 @@ test("a builder past the build's cap waits: one by default, or the number the bu
   run("e", "running", "builder", join(repo, ".worktrees/ticket-4"));
   assert.equal((await call(builder)).block, true);
 });
+
+test("a session that has started a builder refuses reading skills/plan/SKILL.md inline and points to session.mjs", async () => {
+  const call = loaded();
+  // Before any builder runs, reading the plan skill is allowed (e.g. a normal /skill:plan session).
+  assert.equal(await call({ path: "/pkg/skills/plan/SKILL.md" }, "read"), undefined);
+  // Once the session starts a builder, reading skills/plan/SKILL.md inline is refused.
+  assert.equal(
+    await call({
+      agent: "builder",
+      task: "ticket 2361, base feature/consistency-pass",
+      cwd: "/repo/.worktrees/ticket-2361",
+      label: "#2361",
+    }),
+    undefined,
+  );
+  const refused = await call({ path: "/pkg/skills/plan/SKILL.md" }, "read");
+  assert.equal(refused.block, true);
+  assert.match(refused.reason, /do not plan inline inside a build session/);
+  assert.match(refused.reason, /skills\/herdr\/scripts\/session\.mjs plan --slug/);
+  // Reading unrelated files stays allowed.
+  assert.equal(await call({ path: "/pkg/skills/herdr/SKILL.md" }, "read"), undefined);
+});

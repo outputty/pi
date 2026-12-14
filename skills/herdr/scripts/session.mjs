@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
  * Starts a pi session in Herdr for one case: build, build-loop, orchestrator, research, plan, or proto.
- * It makes the worktree under `.worktrees/` from `origin/main`, starts `pi` in a pane, then sends the first message.
+ * It makes the worktree under `<repo-root>/.worktrees/` from `origin/<base>` (default `main`), starts `pi` in a pane,
+ * then sends the first message.
  *
  * Usage: node session.mjs <case> [--ticket n] [--idea text] [--slug s] [--topic t] [--why text] [--what text]
- *                         [--feature branch] [--fork session-file] [--go-ahead] [--prompt text]
+ *                         [--base branch] [--feature branch] [--fork session-file] [--go-ahead] [--prompt text]
  *                         [--dry-run] [--repo name] [--agents a,b]
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -22,6 +23,7 @@ const { positionals, values } = parseArgs({
     topic: { type: "string" },
     why: { type: "string" },
     what: { type: "string" },
+    base: { type: "string" },
     feature: { type: "string" },
     "go-ahead": { type: "boolean" },
     prompt: { type: "string" },
@@ -57,13 +59,13 @@ if (request.case === "plan" && request.ticket && !request.fork && !(request.why 
 const session = planSession(request, repo, agents);
 const args = piArgs(session);
 
-function ensureWorktree(toplevel, worktreeName) {
-  if (!worktreeName) return toplevel;
-  const dir = join(toplevel, ".worktrees", worktreeName);
+function ensureWorktree(mainCheckout, worktreeName, baseBranch = "main") {
+  if (!worktreeName) return mainCheckout;
+  const dir = join(mainCheckout, ".worktrees", worktreeName);
   if (existsSync(dir)) return dir;
   mkdirSync(dirname(dir), { recursive: true });
-  shell("git", ["fetch", "origin", "main"]);
-  shell("git", ["worktree", "add", dir, "-b", worktreeName, "origin/main"]);
+  shell("git", ["fetch", "origin", baseBranch]);
+  shell("git", ["worktree", "add", dir, "-b", worktreeName, "origin/" + baseBranch]);
   return dir;
 }
 
@@ -121,6 +123,7 @@ if (!process.env.HERDR_ENV && !values["dry-run"]) {
         name: session.name,
         placement: session.placement,
         label: session.label,
+        base: session.base,
         worktree: session.worktree,
         args,
         prompt: session.prompt,
@@ -130,8 +133,8 @@ if (!process.env.HERDR_ENV && !values["dry-run"]) {
     ),
   );
 } else {
-  const toplevel = git("rev-parse", "--show-toplevel");
-  const cwd = ensureWorktree(toplevel, session.worktree);
+  const mainCheckout = dirname(git("rev-parse", "--path-format=absolute", "--git-common-dir"));
+  const cwd = ensureWorktree(mainCheckout, session.worktree, session.base);
   const pane = placeIn(process.env.HERDR_WORKSPACE_ID, cwd);
   startAgent(pane);
   // A start that never reaches the agent list left an empty pane; one more try, then say so.

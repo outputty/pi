@@ -1,6 +1,6 @@
 ---
 name: plan
-description: 'Plans one ticket with the user, proves it on Base and files it. Use for /skill:plan, "plan this", "let''s plan", or when an idea, a ticket number or a prototype branch needs planning.'
+description: 'Plans one ticket with the user inside a dedicated plan session, proves it on Base and files it. Use for /skill:plan, "plan this", "let''s plan", or when an idea, a ticket number or a prototype branch needs planning; to start a new planning session from a build or other session, use the herdr skill instead of planning inline.'
 ---
 
 # Plan a ticket with the user

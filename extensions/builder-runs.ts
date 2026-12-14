@@ -12,6 +12,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERDR_SESSION_SCRIPT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "skills",
+  "herdr",
+  "scripts",
+  "session.mjs",
+);
 
 /** Builders a repo runs at once unless its build records another number: six at once slowed every test run 2-7 times. */
 export const DEFAULT_BUILDERS = 1;
@@ -104,15 +114,41 @@ export function buildersAtCap(cap: number): string {
   );
 }
 
-/** Refuses a `subagent` call that starts builders as a workflow, or a builder past the repo's cap. */
+/**
+ * Returns whether a `read` path targets the `plan` skill's `SKILL.md`.
+ *
+ * @example
+ * readsPlanSkill("/pkg/skills/plan/SKILL.md") // true
+ */
+export function readsPlanSkill(pathValue: unknown): boolean {
+  return typeof pathValue === "string" && /(?:^|[\\/])skills[\\/]plan[\\/]SKILL\.md$/.test(pathValue);
+}
+
+/** The reason inline planning inside a build session is refused, pointing straight at `session.mjs`. */
+export const PLAN_INLINE_REFUSED =
+  "Refused: do not plan inline inside a build session - keep contexts separate. " +
+  `Start a dedicated Herdr planning session right away with: node ${HERDR_SESSION_SCRIPT} plan --slug <slug> --base <branch> --idea "<problem and ticket/PR refs already in context>" ` +
+  "(or --ticket <n> --base <branch>), without investigating diffs, code, or issues in this session first.";
+
+/** Refuses a `subagent` call that starts builders as a workflow, a builder past the repo's cap, or inline planning in a build session. */
 export default function orchestrateBuilderRuns(pi: ExtensionAPI, runsDir = defaultRunsDir()): void {
+  let startedBuilder = false;
+
   pi.on("tool_call", async (event, ctx) => {
+    const input = (event.input ?? {}) as Record<string, unknown>;
+    if (event.toolName === "read") {
+      if (startedBuilder && readsPlanSkill(input.path)) return { block: true, reason: PLAN_INLINE_REFUSED };
+      return;
+    }
     // Only a subagent call starts builders.
     if (event.toolName !== "subagent") return;
-    const input = event.input as Record<string, unknown>;
-    if (startsBuildersAsWorkflow(input)) return { block: true, reason: BUILDERS_ONE_CALL_EACH };
+    if (startsBuildersAsWorkflow(input)) {
+      startedBuilder = true;
+      return { block: true, reason: BUILDERS_ONE_CALL_EACH };
+    }
     // A call that is not a new builder, such as a steer, a status or a review, starts no builder.
     if (input.agent !== "builder" || input.action !== undefined) return;
+    startedBuilder = true;
     const commonDir = commonDirOf(ctx.cwd);
     const cap = builderCap(commonDir);
     if (runningBuilders(runsDir, dirname(commonDir)) < cap) return;
