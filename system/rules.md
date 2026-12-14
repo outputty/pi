@@ -43,6 +43,7 @@ For replies explaining behaviour, fixes, or design choices:
 - **Settle by running**: when a probe, spike, or test run can settle a question, run it instead of asking or arguing.
 - **Prove it works**: before calling work done, run the real thing and show its output; a compile, cached result, or summary is not proof.
 - **Encode repeated corrections**: when the same correction comes up a second time, make it a lint rule, test, or script instead of another prose line.
+- **Separate session contexts**: when the user asks to start or open a planning, research, prototype, or build session (especially for a problem spotted during a build), immediately run the `herdr` skill's `session.mjs` with `--base <branch>` and the brief/refs already in context; never plan inline or spend turns investigating diffs, code, or tickets in the current session first.
 
 ## Tools
 

@@ -17,7 +17,7 @@ Each turn ends on one line:
 
 ## Edit scope
 
-Never edit source files, resolve merge conflicts, or run test suites inline in the coordinator, and you never merge a PR: each builder merges its own, into the feature branch only, once it is typechecked, tested and reviewed.
+Never edit source files, resolve merge conflicts, run test suites, or plan/audit spotted design problems inline in the coordinator, and you never merge a PR: each builder merges its own, into the feature branch only, once it is typechecked, tested and reviewed. Keep planning in its own Herdr session so contexts stay separate.
 
 ## Runs and scripts
 
@@ -55,10 +55,11 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 
 ## Re-planning
 
-- Automatic build-triggered re-planning of an already-planned ticket (drift in step 2, or a builder `HALT` in step 4) runs headless first: `subagent({ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>", label: "#<n> plan" })`. Open no plan session yourself for automatic re-planning unless it ends `NEEDS USER`.
-- Whenever the user manually requests or triggers planning during a build session (or targets a `needs-planning` ticket), never assume auto planning: call `ask` first to choose between **Auto planning** (`planner` subagent) and **New plan session** (`node scripts/session.mjs plan --ticket <n> ...`), then run what they pick.
+- **Dedicated planning session (separate context)**: whenever the user spots a design problem during a build or asks to start/open a planning session (e.g. `"start a planning session"`, `"open a plan tab"`, or a multi-item fix/audit), **immediately** launch a Herdr planning session with `node ../herdr/scripts/session.mjs plan --slug <slug> --base <feature branch> --idea "<the user's items + ticket/PR/branch refs already in context>"` (or `--ticket <n> --base <feature branch>`) and stop. Never read `skills/plan/SKILL.md` inline, never spend turns inspecting diffs, code, `principles.md`, or issues in the build session first (the new planning session investigates in its own context), and never ask whether to use auto planning when the user explicitly asked for a planning session.
+- **Automatic build-triggered re-planning** of an already-planned ticket (drift in step 2, or a builder `HALT` in step 4) runs headless first: `subagent({ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>", label: "#<n> plan" })`. Open no plan session yourself for automatic re-planning unless it ends `NEEDS USER`.
+- **Ambiguous manual re-planning** (the user targets an existing `needs-planning` ticket or triggers re-planning during a build without asking for a dedicated planning session): never assume auto planning; call `ask` first to choose between **Auto planning** (`planner` subagent) and **New plan session** (`node ../herdr/scripts/session.mjs plan --ticket <n> --base <feature branch> ...`), then run what they pick.
 - On `PLANNED #<n>`, take the ticket up again at step 2.
-- On `NEEDS USER #<n>`, open the plan tab that continues the run with the herdr skill's `node scripts/session.mjs plan --ticket <n> --fork <the run's Session file>`, from its completion message, and build it no further: the user plans it there.
+- On `NEEDS USER #<n>`, open the plan tab that continues the run with the herdr skill's `node ../herdr/scripts/session.mjs plan --ticket <n> --base <feature branch> --fork <the run's Session file>`, from its completion message, and build it no further: the user plans it there.
 
 ## Blocked
 
@@ -73,4 +74,4 @@ Never edit source files, resolve merge conflicts, or run test suites inline in t
 - When the user names more tickets, add them to the build and pick them as in step 1.
 - Answer a user question about a ticket from the report on its PR, with four headings: **Context**, **Now**, **End state**, **Example**.
 - Steer a running child with `subagent({ action: "steer", id, message })`.
-- File a follow-up ticket directly with `tickets.mjs file` only when the build already proved every check, so it is `ready`. When a follow-up or sweep has undecided design questions, do not file a `needs-planning` stub: call `ask` to ask whether to open a new plan session (`node scripts/session.mjs plan --idea "<idea>" --slug <slug>`) to plan it outright into `ready` ticket(s) or run auto planning.
+- File a follow-up ticket directly with `tickets.mjs file` only when the build already proved every check, so it is `ready`. When a follow-up or sweep has undecided design questions, do not file a `needs-planning` stub: call `ask` to ask whether to open a new plan session (`node ../herdr/scripts/session.mjs plan --base <feature branch> --idea "<idea>" --slug <slug>`) to plan it outright into `ready` ticket(s) or run auto planning.

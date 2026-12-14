@@ -132,6 +132,23 @@ describe("the herdr session script starts each case by its rules", () => {
     assert.deepEqual(started.args, ["--name", "shop-orchestrator", "--model", "antigravity-acp/gemini-4-hydrogen"]);
   });
 
+  test("a plan session with --base records the target base branch and includes it in the prompt", () => {
+    const started = session([
+      "plan",
+      "--slug",
+      "dedup-audit",
+      "--base",
+      "feature/consistency-pass",
+      "--idea",
+      "audit dedup plugins",
+      "--agents",
+      "x",
+    ]);
+    assert.equal(started.base, "feature/consistency-pass");
+    assert.equal(started.worktree, "plan-dedup-audit");
+    assert.equal(started.prompt, "/skill:plan Base: feature/consistency-pass. audit dedup plugins");
+  });
+
   test("research starts on Neon at high thinking and proto starts on Hydrogen", () => {
     const research = session(["research", "--slug", "cache", "--topic", "query caching", "--agents", "x"]);
     assert.deepEqual(research.args, [

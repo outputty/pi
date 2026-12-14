@@ -53,10 +53,13 @@ function askForPlanSkill(args) {
 }
 
 function planPrompt(request) {
-  if (request.idea) return askForPlanSkill(flatten(request.idea));
+  const basePrefix = request.base && request.base !== "main" ? "Base: " + flatten(request.base) + ". " : "";
+  if (request.idea) return askForPlanSkill(basePrefix + flatten(request.idea));
   need(request, "ticket", "why", "what");
   const sentence = (text) => flatten(text).replace(/\.$/, "");
-  return askForPlanSkill(request.ticket + " Why: " + sentence(request.why) + ". What: " + sentence(request.what) + ".");
+  return askForPlanSkill(
+    request.ticket + " " + basePrefix + "Why: " + sentence(request.why) + ". What: " + sentence(request.what) + ".",
+  );
 }
 
 const CASES = {
@@ -157,7 +160,7 @@ export function forbidBuildFrom(caseName, ownName) {
 export function planSession(request, repo, agentNames) {
   const make = CASES[request.case];
   if (!make) throw new Error("unknown case " + request.case + ", expected " + Object.keys(CASES).join("|"));
-  return make(request, repo, agentNames);
+  return { base: request.base || "main", ...make(request, repo, agentNames) };
 }
 
 /**

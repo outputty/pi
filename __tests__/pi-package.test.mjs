@@ -215,16 +215,26 @@ describe("the ticket and review agents ship as pi-subagents agent files", () => 
     assert.match(plan, /When the first message says `resume`, the session is a fork of an auto run/);
     const build = readFileSync(join(ROOT, "skills/build/SKILL.md"), "utf8");
     assert.match(build, /subagent\(\{ agent: "planner", task: "ticket <n>, auto, Why: <why>, What: <what>"/);
-    assert.match(build, /session\.mjs plan --ticket <n> --fork <the run's Session file>/);
+    assert.match(build, /session\.mjs plan --ticket <n> --base <feature branch> --fork <the run's Session file>/);
     assert.match(build, /Open no plan session yourself for automatic re-planning unless it ends `NEEDS USER`/);
     assert.match(
       build,
-      /Whenever the user manually requests or triggers planning during a build session.*call `ask` first to choose between \*\*Auto planning\*\*.*and \*\*New plan session\*\*/,
+      /\*\*Dedicated planning session \(separate context\)\*\*.*immediately\*\* launch a Herdr planning session with `node \.\.\/herdr\/scripts\/session\.mjs plan --slug <slug> --base <feature branch>/,
+    );
+    assert.match(build, /Never read `skills\/plan\/SKILL\.md` inline/);
+    assert.match(
+      build,
+      /\*\*Ambiguous manual re-planning\*\*.*call `ask` first to choose between \*\*Auto planning\*\*.*and \*\*New plan session\*\*/,
     );
     assert.match(
       build,
       /When a follow-up or sweep has undecided design questions, do not file a `needs-planning` stub/,
     );
+    const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
+    assert.match(rules, /\*\*Separate session contexts\*\*.*herdr.*session\.mjs/);
+    const herdr = readFileSync(join(ROOT, "skills/herdr/SKILL.md"), "utf8");
+    assert.match(herdr, /"start a planning session"/);
+    assert.match(herdr, /do not investigate first/);
     // A resumed run lost its #<n> label and kept its first model, so the user could not tell builders apart.
     assert.match(build, /Never `resume` a builder: a resumed run loses its label and keeps the model it first ran on/);
     assert.doesNotMatch(build, /action: "resume"/);
