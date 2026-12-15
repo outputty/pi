@@ -76,6 +76,11 @@ const STATUS_SCHEMA = Type.Union([
   Type.Literal("deleted"),
 ]);
 
+const FREEFORM_METADATA_SCHEMA = Type.Object(
+  {},
+  { additionalProperties: true, description: "Optional freeform key-value metadata" },
+);
+
 function makeTaskItemSchema(subtasksSchema?: TSchema, stepsSchema?: TSchema) {
   return Type.Object({
     subject: Type.String({ description: "Short imperative task label" }),
@@ -112,7 +117,7 @@ function makeTaskItemSchema(subtasksSchema?: TSchema, stepsSchema?: TSchema) {
       Type.String({ description: "Optional external blocker note when blocked outside the todo tree (e.g. #2399)" }),
     ),
     owner: Type.Optional(Type.String({ description: "Agent or owner handling this task" })),
-    metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+    metadata: Type.Optional(FREEFORM_METADATA_SCHEMA),
     ...(subtasksSchema ? { subtasks: Type.Optional(subtasksSchema) } : {}),
     ...(stepsSchema ? { steps: Type.Optional(stepsSchema) } : {}),
   });
@@ -179,7 +184,7 @@ export const TodoParamsSchema = Type.Object({
     }),
   ),
   owner: Type.Optional(Type.String({ description: "Owner or subagent name" })),
-  metadata: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  metadata: Type.Optional(FREEFORM_METADATA_SCHEMA),
   tasks: Type.Optional(Type.Array(TOP_SUBTASK_SCHEMA, { description: "Batch create multiple tasks/trees at once" })),
   subtasks: Type.Optional(
     Type.Array(MID_SUBTASK_SCHEMA, { description: "Planned subtasks created inline under this task (single create)" }),

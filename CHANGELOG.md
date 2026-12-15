@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.45.1
+
+### Patch Changes
+
+- Fix `todo` tool silently disappearing from Antigravity's `pi-bridge` MCP toolset by replacing `Type.Record(Type.String(), Type.Unknown())` (`~kind: "Record"` / `patternProperties`) with `Type.Object({}, { additionalProperties: true })` in `extensions/todo.ts`, and suppress `pi-advisor-flow` upfront-planning guidelines and `ask_advisor` calls inside build sessions in `extensions/builder-runs.ts` + `skills/build/SKILL.md` so builders edit incrementally instead of reading the whole repo up front.
+
 ## 0.45.0
 
 ### Minor Changes
