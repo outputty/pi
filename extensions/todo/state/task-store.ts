@@ -9,6 +9,12 @@
 /** Lifecycle status of a task. */
 export type TaskStatus = "pending" | "in_progress" | "completed" | "deleted";
 
+/** Visual attention state for rendering: active (green), ready/unblocked (yellow), or blocked/completed/deleted (gray). */
+export type TaskVisualState = "active" | "ready" | "blocked" | "completed" | "deleted";
+
+/** `kind` values that represent runtime execution steps rather than planned tasks or subtasks. */
+export const STEP_KINDS: ReadonlySet<string> = new Set(["step", "review", "fix"]);
+
 /** Supported actions for the `todo` tool. */
 export type TaskAction = "create" | "update" | "list" | "get" | "delete" | "clear";
 
@@ -43,11 +49,13 @@ export interface Task {
   status: TaskStatus;
   parentId?: number;
   blockedBy?: number[];
+  /** Optional external blocker reason when a ticket/task is blocked by something outside the todo tree. */
+  blockedReason?: string;
   owner?: string;
   metadata?: Record<string, unknown>;
 }
 
-/** Input item accepted by `create` (single, batch `tasks[]`, or nested `subtasks[]`). */
+/** Input item accepted by `create` (single, batch `tasks[]`, nested `subtasks[]`, or runtime `steps[]`). */
 export interface CreateTaskInput {
   subject: string;
   description?: string;
@@ -59,9 +67,12 @@ export interface CreateTaskInput {
   url?: string;
   parentId?: number;
   blockedBy?: number[];
+  blockedReason?: string;
   owner?: string;
   metadata?: Record<string, unknown>;
   subtasks?: CreateTaskInput[];
+  /** Runtime progress steps attached under this task/subtask (default `kind: "step"`). */
+  steps?: CreateTaskInput[];
 }
 
 /** Arguments accepted by `applyTaskMutation`. */
@@ -80,14 +91,17 @@ export interface TaskMutationParams {
   blockedBy?: number[];
   addBlockedBy?: number[];
   removeBlockedBy?: number[];
+  blockedReason?: string | null;
   owner?: string;
   metadata?: Record<string, unknown>;
   tasks?: CreateTaskInput[];
   subtasks?: CreateTaskInput[];
+  steps?: CreateTaskInput[];
   id?: number;
   status?: TaskStatus;
   completeChildren?: boolean;
   includeDeleted?: boolean;
+  includeSteps?: boolean;
 }
 
 /** Canonical state stored per session. */
@@ -121,7 +135,7 @@ export interface TodoCounts {
   completed: number;
 }
 
-/** Flattened tree node carrying indentation and descendant rollup counts for rendering. */
+/** Flattened tree node carrying indentation, descendant rollup counts, and collapsed-step counts for rendering. */
 export interface TaskTreeNode {
   task: Task;
   depth: number;
@@ -129,6 +143,8 @@ export interface TaskTreeNode {
   /** For each ancestor level `0..depth-1`, true when that ancestor still has more siblings below (`│ ` vs `  `). */
   ancestorHasNext: boolean[];
   descendants: TodoCounts;
+  /** Counts of runtime steps hidden under this node when `collapseSteps` is active. */
+  hiddenSteps: TodoCounts;
 }
 
 /** Returns a fresh empty task state. */
@@ -475,6 +491,77 @@ export function hasAncestorCycle(tasks: readonly Task[], taskId: number, newPare
   return false;
 }
 
+/** Returns whether `task` is a runtime execution step rather than a planned task or subtask. */
+export function isStepTask(task: Pick<Task, "kind" | "parentId">): boolean {
+  if (!task.kind) return false;
+  if (task.kind === "step") return true;
+  return task.parentId !== undefined && STEP_KINDS.has(task.kind);
+}
+
+/** Returns whether any non-deleted runtime step exists under a parent task/subtask and can be collapsed. */
+export function hasCollapsibleSteps(tasks: readonly Task[]): boolean {
+  const visibleIds = new Set(tasks.filter((task) => task.status !== "deleted").map((task) => task.id));
+  return tasks.some(
+    (task) =>
+      task.status !== "deleted" &&
+      task.parentId !== undefined &&
+      visibleIds.has(task.parentId) &&
+      task.parentId !== task.id &&
+      isStepTask(task),
+  );
+}
+
+/** Returns the unresolved (neither completed nor deleted) dependency task ids blocking `task`. */
+export function getUnresolvedBlockers(tasks: readonly Task[], task: Task): number[] {
+  if (!task.blockedBy?.length) return [];
+  const byId = new Map(tasks.map((entry) => [entry.id, entry]));
+  return task.blockedBy.filter((depId) => {
+    const dep = byId.get(depId);
+    return dep !== undefined && dep.status !== "completed" && dep.status !== "deleted";
+  });
+}
+
+/** Returns whether a pending `task` is currently blocked by unresolved `blockedBy` deps, `blockedReason`, or a blocked ancestor. */
+export function isTaskBlocked(tasks: readonly Task[], task: Task): boolean {
+  if (task.status !== "pending") return false;
+  if (task.blockedReason) return true;
+  if (getUnresolvedBlockers(tasks, task).length > 0) return true;
+  const byId = new Map(tasks.map((entry) => [entry.id, entry]));
+  const visited = new Set<number>([task.id]);
+  let cursor = task.parentId;
+  while (cursor !== undefined && !visited.has(cursor)) {
+    visited.add(cursor);
+    const parent = byId.get(cursor);
+    if (!parent) break;
+    if (
+      parent.status === "pending" &&
+      (Boolean(parent.blockedReason) || getUnresolvedBlockers(tasks, parent).length > 0)
+    ) {
+      return true;
+    }
+    cursor = parent.parentId;
+  }
+  return false;
+}
+
+/** Maps a task to its traffic-light visual state: `active` (green), `ready` (yellow), or `blocked`/`completed`/`deleted` (gray). */
+export function getTaskVisualState(tasks: readonly Task[], task: Task): TaskVisualState {
+  if (task.status === "in_progress") return "active";
+  if (task.status === "completed") return "completed";
+  if (task.status === "deleted") return "deleted";
+  return isTaskBlocked(tasks, task) ? "blocked" : "ready";
+}
+
+/** Formats unresolved blockers and/or external `blockedReason` as a compact badge (omitted once blockers resolve). */
+export function formatBlockerTag(tasks: readonly Task[], task: Task): string | undefined {
+  if (task.status === "completed" || task.status === "deleted") return undefined;
+  const unresolved = getUnresolvedBlockers(tasks, task);
+  const parts: string[] = [];
+  if (unresolved.length > 0) parts.push(unresolved.map((id) => `#${id}`).join(","));
+  if (task.blockedReason) parts.push(sanitizeTerminalText(task.blockedReason));
+  return parts.length > 0 ? `⛓ ${parts.join(" · ")}` : undefined;
+}
+
 /** Returns all non-deleted tasks in `state`. */
 export function selectVisibleTasks(state: TaskState): Task[] {
   return state.tasks.filter((task) => task.status !== "deleted");
@@ -533,9 +620,14 @@ function collectDescendants(tasks: readonly Task[], rootId: number, includeDelet
  */
 export function buildTaskForest(
   tasks: readonly Task[],
-  options: { includeDeleted?: boolean; rootParentId?: number; collapseCompletedParents?: boolean } = {},
+  options: {
+    includeDeleted?: boolean;
+    rootParentId?: number;
+    collapseCompletedParents?: boolean;
+    collapseSteps?: boolean;
+  } = {},
 ): TaskTreeNode[] {
-  const { includeDeleted = false, rootParentId, collapseCompletedParents = false } = options;
+  const { includeDeleted = false, rootParentId, collapseCompletedParents = false, collapseSteps = false } = options;
   const visible = includeDeleted ? [...tasks] : tasks.filter((task) => task.status !== "deleted");
   const visibleIds = new Set(visible.map((task) => task.id));
 
@@ -578,19 +670,45 @@ export function buildTaskForest(
 
   for (const task of visible) computeDescendants(task.id, new Set());
 
+  const addTaskAndDescendants = (counts: TodoCounts, child: Task): void => {
+    if (child.status !== "deleted") {
+      counts.total += 1;
+      if (child.status === "pending") counts.pending += 1;
+      else if (child.status === "in_progress") counts.inProgress += 1;
+      else if (child.status === "completed") counts.completed += 1;
+    }
+    const sub = descendantMap.get(child.id);
+    if (!sub) return;
+    counts.total += sub.total;
+    counts.pending += sub.pending;
+    counts.inProgress += sub.inProgress;
+    counts.completed += sub.completed;
+  };
+
   const nodes: TaskTreeNode[] = [];
   const visited = new Set<number>();
 
   const walk = (parentKey: number | undefined, depth: number, ancestorHasNext: boolean[]): void => {
-    const siblings = childrenByParent.get(parentKey) ?? [];
+    const rawSiblings = childrenByParent.get(parentKey) ?? [];
+    const siblings =
+      collapseSteps && parentKey !== undefined ? rawSiblings.filter((child) => !isStepTask(child)) : rawSiblings;
     siblings.forEach((task, index) => {
       if (visited.has(task.id)) return;
       visited.add(task.id);
       const isLastSibling = index === siblings.length - 1;
       const descendants = descendantMap.get(task.id) ?? { total: 0, pending: 0, inProgress: 0, completed: 0 };
-      nodes.push({ task, depth, isLastSibling, ancestorHasNext: [...ancestorHasNext], descendants });
       const allDescendantsDone = descendants.total > 0 && descendants.completed === descendants.total;
-      if (collapseCompletedParents && task.status === "completed" && allDescendantsDone) return;
+      const collapseAsDone = collapseCompletedParents && task.status === "completed" && allDescendantsDone;
+
+      const hiddenSteps: TodoCounts = { total: 0, pending: 0, inProgress: 0, completed: 0 };
+      if (collapseSteps && !collapseAsDone) {
+        for (const child of childrenByParent.get(task.id) ?? []) {
+          if (isStepTask(child)) addTaskAndDescendants(hiddenSteps, child);
+        }
+      }
+
+      nodes.push({ task, depth, isLastSibling, ancestorHasNext: [...ancestorHasNext], descendants, hiddenSteps });
+      if (collapseAsDone) return;
       walk(task.id, depth + 1, [...ancestorHasNext, !isLastSibling]);
     });
   };
@@ -707,6 +825,20 @@ function validateCreateTree(
       if (childErr) return childErr;
     }
   }
+  if (item.steps !== undefined) {
+    if (!Array.isArray(item.steps)) return `${pathLabel}: steps must be an array`;
+    for (let index = 0; index < item.steps.length; index += 1) {
+      const stepErr = validateCreateTree(
+        item.steps[index],
+        existingTasks,
+        existingNextId,
+        `${pathLabel}.steps[${index}]`,
+        depth + 1,
+        true,
+      );
+      if (stepErr) return stepErr;
+    }
+  }
   return null;
 }
 
@@ -715,6 +847,7 @@ function appendCreateTree(
   state: TaskState,
   created: Task[],
   inheritedParentId: number | undefined,
+  defaultKind?: string,
 ): void {
   const id = state.nextId;
   state.nextId += 1;
@@ -724,6 +857,8 @@ function appendCreateTree(
   const summary = normalizeOptionalMultiline(item.summary);
   const codeExample = normalizeOptionalMultiline(item.codeExample);
   const url = normalizeOptionalUrl(item.url);
+  const blockedReason = normalizeOptionalString(item.blockedReason);
+  const resolvedKind = normalizeOptionalString(item.kind)?.toLowerCase() ?? defaultKind;
   const task: Task = {
     id,
     subject: item.subject.trim(),
@@ -733,17 +868,22 @@ function appendCreateTree(
     ...(summary ? { summary } : {}),
     ...(codeExample ? { codeExample } : {}),
     ...(normalizeOptionalString(item.activeForm) ? { activeForm: item.activeForm!.trim() } : {}),
-    ...(normalizeOptionalString(item.kind) ? { kind: item.kind!.trim().toLowerCase() } : {}),
+    ...(resolvedKind ? { kind: resolvedKind } : {}),
     ...(url ? { url } : {}),
     ...(parentId !== undefined ? { parentId } : {}),
     ...(normalizeIdArray(item.blockedBy) ? { blockedBy: normalizeIdArray(item.blockedBy) } : {}),
+    ...(blockedReason ? { blockedReason } : {}),
     ...(normalizeOptionalString(item.owner) ? { owner: item.owner!.trim() } : {}),
     ...(item.metadata && Object.keys(item.metadata).length > 0 ? { metadata: { ...item.metadata } } : {}),
   };
   state.tasks.push(task);
   created.push(task);
-  if (!item.subtasks) return;
-  for (const child of item.subtasks) appendCreateTree(child, state, created, id);
+  if (item.subtasks) {
+    for (const child of item.subtasks) appendCreateTree(child, state, created, id);
+  }
+  if (item.steps) {
+    for (const step of item.steps) appendCreateTree(step, state, created, id, "step");
+  }
 }
 
 function handleCreate(state: TaskState, params: TaskMutationParams): MutationResult {
@@ -768,9 +908,11 @@ function handleCreate(state: TaskState, params: TaskMutationParams): MutationRes
         "activeForm",
         "url",
         "blockedBy",
+        "blockedReason",
         "owner",
         "metadata",
         "subtasks",
+        "steps",
       ] as const
     ).filter((key) => params[key] !== undefined);
     if (disallowedTopLevel.length > 0) {
@@ -784,10 +926,10 @@ function handleCreate(state: TaskState, params: TaskMutationParams): MutationRes
     if (parentErr) return errorResult(state, parentErr);
 
     for (let index = 0; index < params.tasks.length; index += 1) {
-      const err = validateCreateTree(params.tasks[index], state.tasks, state.nextId, `tasks[${index}]`, 0, false);
+      const err = validateCreateTree(params.tasks[index], next.tasks, next.nextId, `tasks[${index}]`, 0, false);
       if (err) return errorResult(state, err);
+      appendCreateTree(params.tasks[index], next, created, batchParentId);
     }
-    for (const item of params.tasks) appendCreateTree(item, next, created, batchParentId);
   } else {
     const singleItem: CreateTaskInput = {
       subject: params.subject ?? "",
@@ -800,9 +942,11 @@ function handleCreate(state: TaskState, params: TaskMutationParams): MutationRes
       url: params.url ?? undefined,
       parentId: params.parentId ?? undefined,
       blockedBy: params.blockedBy,
+      blockedReason: params.blockedReason ?? undefined,
       owner: params.owner,
       metadata: params.metadata,
       subtasks: params.subtasks,
+      steps: params.steps,
     };
     const err = validateCreateTree(singleItem, state.tasks, state.nextId, "create", 0, false);
     if (err) return errorResult(state, err);
@@ -838,11 +982,12 @@ function handleUpdate(state: TaskState, params: TaskMutationParams): MutationRes
     params.metadata !== undefined ||
     params.addBlockedBy !== undefined ||
     params.removeBlockedBy !== undefined ||
+    params.blockedReason !== undefined ||
     params.completeChildren === true;
   if (!hasMutable) {
     return errorResult(
       state,
-      "update requires at least one mutable field: subject, description, plan, summary, codeExample, activeForm, kind, parentId, status, owner, metadata, addBlockedBy, or removeBlockedBy",
+      "update requires at least one mutable field: subject, description, plan, summary, codeExample, activeForm, kind, parentId, status, owner, metadata, addBlockedBy, removeBlockedBy, or blockedReason",
     );
   }
 
@@ -996,6 +1141,14 @@ function handleUpdate(state: TaskState, params: TaskMutationParams): MutationRes
       changed = true;
     }
   }
+  if (params.blockedReason !== undefined) {
+    const normalized = params.blockedReason === null ? undefined : normalizeOptionalString(params.blockedReason);
+    if (normalized !== target.blockedReason) {
+      if (normalized === undefined) delete target.blockedReason;
+      else target.blockedReason = normalized;
+      changed = true;
+    }
+  }
 
   const promotedAncestors: number[] = [];
   if (params.status !== undefined && params.status !== target.status) {
@@ -1092,20 +1245,29 @@ function handleList(state: TaskState, params: TaskMutationParams): MutationResul
   const forest = buildTaskForest(tasks, {
     includeDeleted,
     rootParentId: params.parentId ?? undefined,
+    collapseSteps: params.includeSteps === false,
   });
   const lines = forest.map((node) => {
-    const { task, descendants } = node;
+    const { task, descendants, hiddenSteps } = node;
     const prefix = formatTreePrefix(node);
+    const visual = getTaskVisualState(state.tasks, task);
+    const statusLabel = visual === "blocked" ? "blocked" : task.status;
     const kind = task.kind ? ` [${task.kind}]` : "";
-    const progress = descendants.total > 0 ? ` (${descendants.completed}/${descendants.total})` : "";
+    const progress =
+      hiddenSteps.total > 0 && hiddenSteps.total === descendants.total
+        ? ` (${hiddenSteps.completed}/${hiddenSteps.total} steps ▸)`
+        : descendants.total > 0
+          ? ` (${descendants.completed}/${descendants.total})${hiddenSteps.total > 0 ? ` ▸ ${hiddenSteps.total} steps` : ""}`
+          : "";
     const form = task.status === "in_progress" && task.activeForm ? ` (${task.activeForm})` : "";
-    const blocked = task.blockedBy?.length ? ` ⛓ ${task.blockedBy.map((id) => `#${id}`).join(",")}` : "";
+    const blockerTag = formatBlockerTag(state.tasks, task);
+    const blocked = blockerTag ? ` ${blockerTag}` : "";
     const steered = task.steeredByUser ? " ✎" : "";
     const excerpt =
       task.status === "completed" && task.summary
         ? ` · ${firstLinePreview(task.summary, 80)}${task.codeExample ? " ±" : ""}`
         : "";
-    return `${prefix}[${task.status}] #${task.id} ${task.subject}${kind}${progress}${form}${blocked}${steered}${excerpt}`;
+    return `${prefix}[${statusLabel}] #${task.id} ${task.subject}${kind}${progress}${form}${blocked}${steered}${excerpt}`;
   });
   return { state, changed: false, text: lines.join("\n") };
 }
@@ -1115,7 +1277,10 @@ function handleGet(state: TaskState, params: TaskMutationParams): MutationResult
   const task = state.tasks.find((entry) => entry.id === params.id);
   if (!task) return errorResult(state, `#${params.id} not found`);
 
-  const lines: string[] = [`#${task.id} ${task.subject} [${task.status}]`];
+  const visual = getTaskVisualState(state.tasks, task);
+  const statusTag = visual === "blocked" ? "pending, blocked" : task.status;
+  const lines: string[] = [`#${task.id} ${task.subject} [${statusTag}]`];
+  lines.push(`role: ${isStepTask(task) ? "step" : task.parentId !== undefined ? "subtask" : "task"}`);
   if (task.kind) lines.push(`kind: ${task.kind}`);
   if (task.url) lines.push(`url: ${task.url}`);
   if (task.steeredByUser) lines.push("steeredByUser: true");
@@ -1130,18 +1295,24 @@ function handleGet(state: TaskState, params: TaskMutationParams): MutationResult
   if (task.summary) lines.push(`summary:\n${task.summary}`);
   if (task.codeExample) lines.push(`codeExample:\n${task.codeExample}`);
   if (task.blockedBy?.length) lines.push(`blockedBy: ${task.blockedBy.map((id) => `#${id}`).join(", ")}`);
+  if (task.blockedReason) lines.push(`blockedReason: ${task.blockedReason}`);
   const blocks = deriveBlocks(state.tasks, task.id);
   if (blocks.length > 0) lines.push(`blocks: ${blocks.map((id) => `#${id}`).join(", ")}`);
   const children = state.tasks.filter((entry) => entry.parentId === task.id && entry.status !== "deleted");
-  if (children.length > 0) {
-    const done = children.filter((child) => child.status === "completed").length;
-    lines.push(`subtasks (${done}/${children.length}):`);
-    for (const child of children) {
+  const subtasks = children.filter((child) => !isStepTask(child));
+  const steps = children.filter((child) => isStepTask(child));
+  const pushChildren = (heading: string, entries: readonly Task[]): void => {
+    if (entries.length === 0) return;
+    const done = entries.filter((child) => child.status === "completed").length;
+    lines.push(`${heading} (${done}/${entries.length}):`);
+    for (const child of entries) {
       const kind = child.kind ? ` [${child.kind}]` : "";
       const summary = child.summary ? ` · ${firstLinePreview(child.summary, 80)}` : "";
       lines.push(`  [${child.status}] #${child.id} ${child.subject}${kind}${summary}`);
     }
-  }
+  };
+  pushChildren("subtasks", subtasks);
+  pushChildren("steps", steps);
   if (task.metadata && Object.keys(task.metadata).length > 0) {
     lines.push(`metadata: ${JSON.stringify(task.metadata)}`);
   }

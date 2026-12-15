@@ -1,5 +1,5 @@
 /**
- * In-process parent-child session bridge and live agent-update renderer for `extensions/todo.ts`.
+ * In-process parent-child session bridge for `extensions/todo.ts`.
  *
  * `@tintinweb/pi-subagents` runs child subagents (`reviewer`, `oracle`, `scout`) in the same Node process via
  * `createAgentSession(..., { parentSession })`. Registering the foreground parent session on a `globalThis` symbol
@@ -7,16 +7,8 @@
  * 1. Add and update tasks on the parent's live `todo` tree when `todo` is allowed.
  * 2. Emit live progress updates into the parent's chat transcript via `respond` while they keep working.
  */
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
-import { truncateLine, wrapPlainText } from "./todo-modal.ts";
-import {
-  firstLinePreview,
-  sanitizeTerminalText,
-  type MutationResult,
-  type TaskAction,
-  type TaskMutationParams,
-} from "./todo-state.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { sanitizeTerminalText, type MutationResult, type TaskAction, type TaskMutationParams } from "./task-store.ts";
 
 /** Tool name registered for mid-work live responses from agents and subagents. */
 export const RESPOND_TOOL_NAME = "respond" as const;
@@ -139,77 +131,4 @@ export function resolveParentBridge(
     if (manager?.getSessionName?.()) return registry.activeForeground;
   }
   return undefined;
-}
-
-/**
- * Renders a durable `outputty-agent-update` custom entry inside Pi's live chat transcript without `@earendil-works/pi-tui`
- * runtime imports.
- */
-export function renderAgentUpdateEntry(
-  entry: { data?: unknown },
-  options: { expanded?: boolean },
-  theme: Theme,
-): Component {
-  const raw = (entry.data ?? {}) as Partial<AgentUpdateData>;
-  const sender = sanitizeTerminalText(typeof raw.sender === "string" && raw.sender ? raw.sender : "agent");
-  const message = typeof raw.message === "string" ? raw.message : "";
-  const taskId = Number.isSafeInteger(raw.taskId) && (raw.taskId as number) > 0 ? (raw.taskId as number) : undefined;
-  const timestamp = typeof raw.timestamp === "number" ? raw.timestamp : undefined;
-
-  return {
-    render(width: number): string[] {
-      const safeWidth = Math.max(24, width);
-      const taskBadge = taskId !== undefined ? ` ${theme.fg("dim", `(#${taskId})`)}` : "";
-      const timeBadge =
-        options.expanded && timestamp !== undefined
-          ? ` ${theme.fg("dim", new Date(timestamp).toLocaleTimeString())}`
-          : "";
-      const header = truncateLine(
-        `${theme.fg("accent", "◆")} ${theme.fg("accent", theme.bold(sender))}${taskBadge}${timeBadge}`,
-        safeWidth,
-      );
-      const bodyLines = wrapPlainText(message, Math.max(12, safeWidth - 2)).map((line) =>
-        truncateLine(`${theme.fg("dim", "│")} ${theme.fg("text", line)}`, safeWidth),
-      );
-      return [header, ...bodyLines];
-    },
-    invalidate(): void {},
-  };
-}
-
-/** Renders the compact `respond` tool call line when tool activity is visible. */
-export function renderRespondCall(
-  args: { message?: string; label?: string; taskId?: number },
-  theme: Theme,
-): Component {
-  const label = args.label ? ` ${theme.fg("accent", sanitizeTerminalText(args.label))}` : "";
-  const taskBadge =
-    Number.isSafeInteger(args.taskId) && (args.taskId as number) > 0 ? ` ${theme.fg("dim", `(#${args.taskId})`)}` : "";
-  const preview = args.message ? ` ${theme.fg("dim", firstLinePreview(args.message, 80))}` : "";
-  const line = `${theme.fg("toolTitle", theme.bold("respond"))}${label}${taskBadge}${preview}`;
-  return {
-    render(width: number): string[] {
-      return [truncateLine(line, width)];
-    },
-    invalidate(): void {},
-  };
-}
-
-/** Renders the compact `respond` tool result line when tool activity is visible. */
-export function renderRespondResult(
-  result: { content?: Array<{ type: string; text?: string }> },
-  theme: Theme,
-  isError = false,
-): Component {
-  const text = result.content?.find((item) => item.type === "text")?.text ?? "";
-  const line =
-    isError || text.startsWith("Error:")
-      ? theme.fg("error", `✗ ${sanitizeTerminalText(text || "failed")}`)
-      : theme.fg("success", "✓ sent");
-  return {
-    render(width: number): string[] {
-      return [truncateLine(line, width)];
-    },
-    invalidate(): void {},
-  };
 }

@@ -2,22 +2,39 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
+import { createActor } from "xstate";
 import {
-  AGENT_UPDATE_ENTRY_TYPE,
-  clearTodoBridgeForTest,
+  formatTodosCommandOutput,
   renderAgentUpdateEntry,
   renderRespondCall,
   renderRespondResult,
-  RESPOND_TOOL_NAME,
-} from "../extensions/todo-bridge.ts";
-import { TodoModalComponent, truncateLine, visibleLength } from "../extensions/todo-modal.ts";
-import {
-  formatTodosCommandOutput,
   renderTodoCall,
   renderTodoResult,
+} from "../extensions/todo/components/agent-update.ts";
+import { truncateLine, visibleLength } from "../extensions/todo/components/primitives.ts";
+import { createTodoModalActor, todoModalMachine } from "../extensions/todo/machine/modal.machine.ts";
+import {
+  resolveTaskLifecycle,
+  taskLifecycleMachine,
+  visualStateFromLifecycleSnapshot,
+} from "../extensions/todo/machine/task-lifecycle.machine.ts";
+import {
+  createTodoAppActor,
+  selectOverlayCollapsed,
+  selectStepsCollapsed,
+  todoAppMachine,
+} from "../extensions/todo/machine/todo-app.machine.ts";
+import { TodoModalApp, TodoModalComponent } from "../extensions/todo/pages/modal-app.ts";
+import {
+  DEFAULT_COLLAPSE_STEPS_KEY,
+  renderOverlayPage,
+  selectOverlayTreeLayout,
   TodoOverlay,
   WIDGET_KEY,
-} from "../extensions/todo-overlay.ts";
+} from "../extensions/todo/pages/overlay.page.ts";
+import { renderTaskDetailPage } from "../extensions/todo/pages/task-detail.page.ts";
+import { renderTaskListPage } from "../extensions/todo/pages/task-list.page.ts";
+import { AGENT_UPDATE_ENTRY_TYPE, clearTodoBridgeForTest, RESPOND_TOOL_NAME } from "../extensions/todo/state/bridge.ts";
 import {
   applyTaskMutation,
   buildSteerMessage,
@@ -25,9 +42,14 @@ import {
   deriveBlocks,
   detectCycle,
   emptyTaskState,
+  formatBlockerTag,
   formatTaskForEditor,
   formatTaskUrlLabel,
+  getTaskVisualState,
   hasAncestorCycle,
+  hasCollapsibleSteps,
+  isStepTask,
+  isTaskBlocked,
   parseGitHubRepoWebUrl,
   parseTaskFromEditor,
   replayFromBranch,
@@ -37,7 +59,7 @@ import {
   supportsTerminalHyperlinks,
   TOOL_NAME,
   validateCodeExample,
-} from "../extensions/todo-state.ts";
+} from "../extensions/todo/state/task-store.ts";
 import orchestrateTodo, { COMMAND_NAME, parseTodosCommandArg, prepareTodoArguments } from "../extensions/todo.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -45,6 +67,12 @@ const ROOT = resolve(import.meta.dirname, "..");
 const plainTheme = {
   fg: (_color, text) => text,
   bold: (text) => text,
+  strikethrough: (text) => `~${text}~`,
+};
+
+const taggedTheme = {
+  fg: (color, text) => `<${color}>${text}</${color}>`,
+  bold: (text) => `<b>${text}</b>`,
   strikethrough: (text) => `~${text}~`,
 };
 
@@ -569,11 +597,11 @@ describe("todo extension lifecycle and real Pi RPC loading", () => {
     assert.match(parentText, /#1 #2399 Auth tokens/);
     assert.match(parentText, /Plan/);
     assert.match(parentText, /Ship strict token expiry enforcement\./);
-    assert.match(parentText, /Subtasks \(1\/1\)/);
-    assert.match(parentText, /#2 Guard verifyToken \[step\] ± · Rejected expired tokens/);
+    assert.match(parentText, /Steps \(1\/1\)/);
+    assert.match(parentText, /#2 ~Guard verifyToken~ \[step\] ± · Rejected expired tokens/);
 
-    // Click the child subtask row inside the modal to drill into its outcome + diff.
-    const childRowIndex = parentLines.findIndex((line) => line.includes("#2 Guard verifyToken"));
+    // Click the child step row inside the modal to drill into its outcome + diff.
+    const childRowIndex = parentLines.findIndex((line) => line.includes("Guard verifyToken"));
     assert.ok(childRowIndex > 0);
     modal.handleMouse({ type: "click", button: "left", x: 6, y: childRowIndex });
     const childText = modal.render(90).join("\n");
@@ -1059,5 +1087,397 @@ describe("todo overlay keeps active subtasks grouped and renders clickable PR UR
     const clipped = truncateLine(linked, 18);
     assert.equal(visibleLength(clipped), 18);
     assert.ok(clipped.endsWith("…\x1b]8;;\x1b\\"), `expected closed OSC 8 in ${JSON.stringify(clipped)}`);
+  });
+});
+
+describe("XState v5 machines, traffic-light blockable tickets, and collapsible runtime steps", () => {
+  test("taskLifecycleMachine transitions pending.ready / pending.blocked / in_progress / completed / deleted", () => {
+    const actor = createActor(taskLifecycleMachine, { input: { status: "pending", blocked: false } });
+    actor.start();
+    assert.equal(actor.getSnapshot().matches({ pending: "ready" }), true);
+    assert.equal(visualStateFromLifecycleSnapshot(actor.getSnapshot()), "ready");
+
+    actor.send({ type: "BLOCK" });
+    assert.equal(actor.getSnapshot().matches({ pending: "blocked" }), true);
+    assert.equal(visualStateFromLifecycleSnapshot(actor.getSnapshot()), "blocked");
+
+    actor.send({ type: "UNBLOCK" });
+    assert.equal(actor.getSnapshot().matches({ pending: "ready" }), true);
+
+    actor.send({ type: "START" });
+    assert.equal(actor.getSnapshot().matches("in_progress"), true);
+    assert.equal(visualStateFromLifecycleSnapshot(actor.getSnapshot()), "active");
+
+    actor.send({ type: "COMPLETE" });
+    assert.equal(actor.getSnapshot().matches("completed"), true);
+    assert.equal(visualStateFromLifecycleSnapshot(actor.getSnapshot()), "completed");
+
+    actor.send({ type: "REOPEN", blocked: true });
+    assert.equal(actor.getSnapshot().matches({ pending: "blocked" }), true);
+
+    actor.send({ type: "DELETE" });
+    assert.equal(actor.getSnapshot().matches("deleted"), true);
+    assert.equal(visualStateFromLifecycleSnapshot(actor.getSnapshot()), "deleted");
+    actor.stop();
+  });
+
+  test("todoAppMachine orchestrates parallel lifecycle, overlay panel/steps, and modal states", () => {
+    const app = createTodoAppActor({ collapseSteps: false });
+    assert.equal(app.getSnapshot().matches({ lifecycle: "idle" }), true);
+    assert.equal(selectOverlayCollapsed(app.getSnapshot()), false);
+    assert.equal(selectStepsCollapsed(app.getSnapshot()), false);
+    assert.equal(app.getSnapshot().matches({ modal: "closed" }), true);
+
+    app.send({ type: "SESSION_START", sessionId: "s1", state: emptyTaskState(), foreground: true });
+    assert.equal(app.getSnapshot().matches({ lifecycle: { active: "empty" } }), true);
+
+    app.send({
+      type: "MUTATE",
+      sessionId: "s1",
+      action: "create",
+      params: { action: "create", subject: "#100 First ticket", kind: "ticket" },
+    });
+    assert.equal(app.getSnapshot().matches({ lifecycle: { active: "populated" } }), true);
+
+    app.send({ type: "TOGGLE_OVERLAY" });
+    assert.equal(selectOverlayCollapsed(app.getSnapshot()), true);
+    app.send({ type: "TOGGLE_STEPS" });
+    assert.equal(selectStepsCollapsed(app.getSnapshot()), true);
+
+    app.send({ type: "OPEN_MODAL", sessionId: "s1", taskId: 1 });
+    assert.equal(app.getSnapshot().matches({ modal: "open" }), true);
+    app.send({ type: "MODAL_EDIT", sessionId: "s1", taskId: 1 });
+    assert.equal(app.getSnapshot().matches({ modal: "editing" }), true);
+    app.send({ type: "ACTION_COMPLETE" });
+    assert.equal(app.getSnapshot().matches({ modal: "closed" }), true);
+
+    // Non-foreground subagent shutdown preserves foreground state.
+    app.send({ type: "SESSION_SHUTDOWN", sessionId: "subagent-1" });
+    assert.equal(app.getSnapshot().matches({ lifecycle: { active: "populated" } }), true);
+
+    // Foreground shutdown resets lifecycle and panel.
+    app.send({ type: "SESSION_SHUTDOWN", sessionId: "s1" });
+    assert.equal(app.getSnapshot().matches({ lifecycle: "shutdown" }), true);
+    assert.equal(selectOverlayCollapsed(app.getSnapshot()), false);
+    app.stop();
+  });
+
+  test("highlights active items green, next unblocked items yellow, and blocked/completed items gray with auto-unblocking", () => {
+    // Same-batch blockedBy + external blockedReason.
+    let state = run(emptyTaskState(), {
+      action: "create",
+      tasks: [
+        { subject: "#2400 Active ticket", kind: "ticket" },
+        { subject: "#2401 Next unblocked ticket", kind: "ticket" },
+        { subject: "#2402 Blocked by #1", kind: "ticket", blockedBy: [1] },
+        { subject: "#2403 Externally blocked", kind: "ticket", blockedReason: "waiting on schema RFC" },
+        { subject: "#2404 Done ticket", kind: "ticket" },
+      ],
+    }).state;
+    state = run(state, { action: "update", id: 1, status: "in_progress" }).state;
+    state = run(state, { action: "update", id: 5, status: "completed" }).state;
+
+    // Verify visual states via both pure helper and XState taskLifecycleMachine.
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[0]), "active");
+    assert.equal(resolveTaskLifecycle(state.tasks, state.tasks[0]).visualState, "active");
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[1]), "ready");
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[2]), "blocked");
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[3]), "blocked");
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[4]), "completed");
+    assert.equal(formatBlockerTag(state.tasks, state.tasks[2]), "⛓ #1");
+    assert.equal(formatBlockerTag(state.tasks, state.tasks[3]), "⛓ waiting on schema RFC");
+
+    // Inherited blocking: a pending child under a blocked parent is also blocked (gray).
+    state = run(state, { action: "create", parentId: 3, subject: "L1 under blocked ticket", kind: "layer" }).state;
+    assert.equal(isTaskBlocked(state.tasks, state.tasks[5]), true);
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[5]), "blocked");
+
+    const rendered = renderOverlayPage({
+      state,
+      collapsed: false,
+      stepsCollapsed: false,
+      width: 140,
+      maxLines: 18,
+      canInspect: true,
+      theme: taggedTheme,
+    }).lines.join("\n");
+
+    // Green active, yellow ready, gray blocked + completed.
+    assert.match(rendered, /<success>◐<\/success> <dim>#1<\/dim> <success>#2400 Active ticket<\/success>/);
+    assert.match(rendered, /<warning>○<\/warning> <dim>#2<\/dim> <warning>#2401 Next unblocked ticket<\/warning>/);
+    assert.match(rendered, /<dim>○<\/dim> <dim>#3<\/dim> <muted>#2402 Blocked by #1<\/muted>.*<dim>⛓ #1<\/dim>/);
+    assert.match(
+      rendered,
+      /<dim>○<\/dim> <dim>#4<\/dim> <muted>#2403 Externally blocked<\/muted>.*<dim>⛓ waiting on schema RFC<\/dim>/,
+    );
+    assert.match(rendered, /<muted>✓<\/muted> <dim>#5<\/dim> ~<muted>#2404 Done ticket<\/muted>~/);
+
+    // Completing blocker #1 automatically promotes #3 (and its child #6) from gray/blocked to yellow/ready and drops `⛓ #1`.
+    state = run(state, { action: "update", id: 1, status: "completed" }).state;
+    assert.equal(isTaskBlocked(state.tasks, state.tasks[2]), false);
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[2]), "ready");
+    assert.equal(formatBlockerTag(state.tasks, state.tasks[2]), undefined);
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[5]), "ready");
+
+    // Clearing blockedReason with null unblocks #4 into yellow/ready.
+    state = run(state, { action: "update", id: 4, blockedReason: null }).state;
+    assert.equal(state.tasks[3].blockedReason, undefined);
+    assert.equal(getTaskVisualState(state.tasks, state.tasks[3]), "ready");
+
+    // Heading shifts to yellow when no task is active but ready pending tasks remain, and gray when only blocked/done remain.
+    const yellowHeading = renderOverlayPage({
+      state,
+      collapsed: false,
+      stepsCollapsed: false,
+      width: 120,
+      maxLines: 18,
+      canInspect: false,
+      theme: taggedTheme,
+    }).lines[0];
+    assert.match(yellowHeading, /<warning>●<\/warning> <warning>Todos \(2\/6\)<\/warning>/);
+
+    // Overflow prioritizes ready (yellow) pending root tickets ahead of blocked (gray) pending root tickets.
+    const queue = run(emptyTaskState(), {
+      action: "create",
+      tasks: [
+        { subject: "Blocked A", kind: "ticket", blockedReason: "ext-1" },
+        { subject: "Blocked B", kind: "ticket", blockedReason: "ext-2" },
+        { subject: "Ready C", kind: "ticket" },
+        { subject: "Ready D", kind: "ticket" },
+      ],
+    }).state;
+    const forest = buildTaskForest(queue.tasks, { includeDeleted: false, collapseCompletedParents: true });
+    const layout = selectOverlayTreeLayout(forest, 3, queue.tasks);
+    assert.deepEqual(
+      layout.nodes.map((node) => node.task.subject),
+      ["Ready C", "Ready D"],
+    );
+    assert.equal(layout.hiddenPending, 2);
+  });
+
+  test("distinguishes planned tasks/subtasks from collapsible runtime steps across OverlayPage, TaskListPage, and TaskDetailPage", () => {
+    let state = run(emptyTaskState(), {
+      action: "create",
+      subject: "#2500 XState Todo App",
+      kind: "ticket",
+      subtasks: [
+        {
+          subject: "L1: Core state machine",
+          kind: "layer",
+          steps: [{ subject: "Write taskLifecycleMachine" }, { subject: "Write todoAppMachine" }],
+        },
+        { subject: "L2: Pages & components", kind: "layer" },
+      ],
+    }).state;
+    // Also add a nested review runtime step under L1 (#2).
+    state = run(state, {
+      action: "create",
+      parentId: 2,
+      subject: "Run specialist PR review",
+      kind: "review",
+    }).state;
+    state = run(state, {
+      action: "update",
+      id: 3,
+      status: "completed",
+      summary: "Shipped taskLifecycleMachine.",
+    }).state;
+    state = run(state, { action: "update", id: 4, status: "in_progress", activeForm: "Wiring todoAppMachine" }).state;
+
+    // Planned tasks/subtasks vs runtime steps classification.
+    assert.equal(isStepTask(state.tasks.find((t) => t.id === 1)), false);
+    assert.equal(isStepTask(state.tasks.find((t) => t.id === 2)), false);
+    assert.equal(isStepTask(state.tasks.find((t) => t.id === 3)), true);
+    assert.equal(state.tasks.find((t) => t.id === 3).kind, "step");
+    assert.equal(isStepTask(state.tasks.find((t) => t.id === 6)), true);
+    assert.equal(hasCollapsibleSteps(state.tasks), true);
+
+    // Collapsing steps in buildTaskForest hides runtime steps cleanly and tracks hiddenSteps rollup.
+    const collapsedForest = buildTaskForest(state.tasks, {
+      includeDeleted: false,
+      collapseCompletedParents: false,
+      collapseSteps: true,
+    });
+    assert.deepEqual(
+      collapsedForest.map((node) => node.task.id),
+      [1, 2, 5],
+    );
+    assert.deepEqual(collapsedForest[1].hiddenSteps, { total: 3, completed: 1, inProgress: 1, pending: 1 });
+
+    // `list` with includeSteps: false omits runtime steps.
+    const listNoSteps = run(state, { action: "list", includeSteps: false });
+    assert.match(listNoSteps.text, /L1: Core state machine/);
+    assert.doesNotMatch(listNoSteps.text, /Write taskLifecycleMachine/);
+
+    // `get` separates planned subtasks and runtime steps.
+    const getTicket = run(state, { action: "get", id: 1 });
+    assert.match(getTicket.text, /role: task/);
+    assert.match(getTicket.text, /subtasks \(0\/2\):/);
+    const getLayer = run(state, { action: "get", id: 2 });
+    assert.match(getLayer.text, /role: subtask/);
+    assert.match(getLayer.text, /steps \(1\/3\):/);
+
+    // OverlayPage renders clickable `[▾ steps]` and toggles to `[▸ steps]` without collapsing the whole widget.
+    let widgetFactory;
+    let renderCount = 0;
+    const overlay = new TodoOverlay(
+      () => state,
+      () => {},
+      { collapseSteps: false },
+    );
+    overlay.setUICtx({
+      theme: plainTheme,
+      setWidget: (_key, fn) => {
+        widgetFactory = fn;
+      },
+    });
+    overlay.update();
+    const widget = widgetFactory({ requestRender: () => (renderCount += 1) }, plainTheme);
+
+    const expandedLines = widget.render(120);
+    assert.match(expandedLines[0], /\[▾ steps\]/);
+    assert.match(expandedLines.join("\n"), /Write taskLifecycleMachine/);
+
+    const stepsCol = expandedLines[0].indexOf("[▾ steps]");
+    assert.ok(stepsCol > 0);
+    widget.handleMouse({ type: "click", button: "left", x: stepsCol + 2, y: 0 });
+    assert.equal(overlay.isStepsCollapsed(), true);
+    assert.equal(overlay.isCollapsed(), false);
+
+    const collapsedLines = widget.render(120);
+    assert.match(collapsedLines[0], /\[▸ steps\]/);
+    assert.match(collapsedLines.join("\n"), /L1: Core state machine \[layer\] \(1\/3 steps ▸\)/);
+    assert.doesNotMatch(collapsedLines.join("\n"), /Write taskLifecycleMachine/);
+
+    // Clicking the heading left of `[▸ steps]` collapses the whole widget.
+    widget.handleMouse({ type: "click", button: "left", x: 3, y: 0 });
+    assert.equal(overlay.isCollapsed(), true);
+    assert.ok(renderCount >= 2);
+
+    // TodoModalApp routes between TaskListPage (`route.list`) and TaskDetailPage (`route.detail`) via XState,
+    // toggles steps with `s`, and renders separate `Subtasks` vs `Steps` sections.
+    const modalResults = [];
+    const modal = new TodoModalApp({
+      getState: () => state,
+      tui: { requestRender: () => {}, terminal: { rows: 34 } },
+      theme: taggedTheme,
+      done: (res) => modalResults.push(res),
+    });
+    assert.equal(modal.getSnapshot().matches({ route: "list", steps: "shown" }), true);
+
+    const listExpanded = modal.render(200).join("\n");
+    assert.match(listExpanded, /\[s\] Hide steps/);
+    assert.match(listExpanded, /Write taskLifecycleMachine/);
+    assert.match(listExpanded, /<success>L1: Core state machine<\/success>/);
+    assert.match(listExpanded, /<warning>L2: Pages & components<\/warning>/);
+
+    modal.handleInput("s");
+    assert.equal(modal.getSnapshot().matches({ route: "list", steps: "hidden" }), true);
+    const listCollapsed = modal.render(200).join("\n");
+    assert.match(listCollapsed, /\[s\] Show steps/);
+    assert.doesNotMatch(listCollapsed, /Write taskLifecycleMachine/);
+    assert.match(listCollapsed, /\(1\/3 steps ▸\)/);
+
+    // Open L1 (#2) detail page directly via XState route transition and verify separated Subtasks/Steps sections.
+    state = run(state, { action: "create", parentId: 2, subject: "Sub-module contract", kind: "plan" }).state;
+    modal.actor.send({ type: "OPEN_TASK", taskId: 2 });
+    assert.equal(modal.getSnapshot().matches({ route: "detail" }), true);
+    const detailText = modal.render(200).join("\n");
+    assert.match(detailText, /Subtasks \(0\/1\)/);
+    assert.match(detailText, /Sub-module contract/);
+    assert.match(detailText, /Steps \(1\/3\)/);
+    assert.match(detailText, /Write taskLifecycleMachine/);
+    assert.match(detailText, /Run specialist PR review/);
+
+    // Pressing `t` routes back to TaskListPage, and `Esc` closes cleanly.
+    modal.handleInput("t");
+    assert.equal(modal.getSnapshot().matches({ route: "list" }), true);
+    modal.handleInput("\x1b");
+    assert.deepEqual(modalResults, [{ action: "close" }]);
+    modal.dispose();
+
+    // Standalone page renderers work directly as pure page components.
+    const standaloneList = renderTaskListPage({
+      state,
+      selectedIndex: 0,
+      stepsCollapsed: true,
+      scrollOffset: 0,
+      viewportRows: 12,
+      width: 100,
+      hyperlinks: false,
+      theme: plainTheme,
+      onOpenTask: () => {},
+      onEditTask: () => {},
+      onToggleSteps: () => {},
+    });
+    assert.match(standaloneList.frame.lines.join("\n"), /\[s\] Show steps/);
+
+    const standaloneDetail = renderTaskDetailPage({
+      state,
+      task: state.tasks.find((t) => t.id === 2),
+      scrollOffset: 0,
+      viewportRows: 18,
+      width: 100,
+      hyperlinks: false,
+      theme: plainTheme,
+      onEditTask: () => {},
+      onDeleteTask: () => {},
+      onGoParent: () => {},
+      onStepTask: () => {},
+      onShowList: () => {},
+    });
+    assert.match(standaloneDetail.frame.lines.join("\n"), /Subtasks \(0\/1\)/);
+    assert.match(standaloneDetail.frame.lines.join("\n"), /Steps \(1\/3\)/);
+  });
+
+  test("registers Ctrl+Shift+E shortcut to toggle runtime steps via XState todoAppMachine", async () => {
+    const shortcuts = new Map();
+    const tools = new Map();
+    let widgetFactory;
+    const pi = {
+      registerTool: (def) => tools.set(def.name, def),
+      registerCommand: () => {},
+      registerShortcut: (key, def) => shortcuts.set(key, def),
+      appendEntry: () => {},
+      on: () => {},
+    };
+    const appActor = orchestrateTodo(pi);
+    assert.ok(shortcuts.has(DEFAULT_COLLAPSE_STEPS_KEY), `expected ${DEFAULT_COLLAPSE_STEPS_KEY} shortcut`);
+
+    const ctx = {
+      mode: "tui",
+      hasUI: true,
+      sessionManager: { getSessionId: () => "sess-shortcut", getBranch: () => [] },
+      ui: {
+        theme: plainTheme,
+        setWidget: (key, fn) => {
+          if (key === WIDGET_KEY) widgetFactory = fn;
+        },
+        notify: () => {},
+      },
+    };
+    await tools.get(TOOL_NAME).execute(
+      "c1",
+      {
+        action: "create",
+        subject: "#900 Feature",
+        kind: "ticket",
+        steps: [{ subject: "Step A" }],
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const widget = widgetFactory({ requestRender: () => {} }, plainTheme);
+    assert.match(widget.render(100).join("\n"), /Step A/);
+
+    shortcuts.get(DEFAULT_COLLAPSE_STEPS_KEY).handler(ctx);
+    assert.equal(selectStepsCollapsed(appActor.getSnapshot()), true);
+    assert.doesNotMatch(widget.render(100).join("\n"), /Step A/);
+
+    shortcuts.get(DEFAULT_COLLAPSE_STEPS_KEY).handler(ctx);
+    assert.equal(selectStepsCollapsed(appActor.getSnapshot()), false);
+    assert.match(widget.render(100).join("\n"), /Step A/);
+    appActor.stop();
   });
 });

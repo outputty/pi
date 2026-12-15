@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "description": "outputty for pi: the plan, build, init and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -36,7 +36,8 @@
     "pi-antigravity-acp-provider": "^0.1.25",
     "pi-background-tasks": "^2.6.10",
     "pi-claude-bridge": "^0.13.2",
-    "pi-web-access": "^0.48.0"
+    "pi-web-access": "^0.48.0",
+    "xstate": "^5.33.5"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
