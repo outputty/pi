@@ -204,11 +204,11 @@ describe("the build scripts read state and do only what is missing", () => {
   });
 
   test("a PR body in the template's shape passes, and one missing a part is refused by name before anything is pushed", async () => {
-    const prBody = await load(join(BUILD, "lib/pr-body.mjs"));
-    assert.deepEqual(prBody.missingParts(readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8")), []);
+    const layer = await load(join(BUILD, "layer.mjs"));
+    assert.deepEqual(layer.missingParts(readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8")), []);
     // #2336's body, as a builder wrote it.
     const short = "Closes #2315\n\n## Solution\nEach engine subpath exports its settings type.";
-    assert.deepEqual(prBody.missingParts(short), [
+    assert.deepEqual(layer.missingParts(short), [
       "## Problem",
       "## Assumptions",
       "How to verify:",
@@ -236,24 +236,21 @@ describe("the build scripts read state and do only what is missing", () => {
     assert.match(layer, /if \(flags\.stack\) linkStack\(chainFrom\(prs, top\.headRefName, target\), target\);/);
     // GitHub leaves a ticket open when its PR merges into a feature branch, so the merge closes the one the top PR names.
     assert.match(layer, /const tickets = \[ticketClosedBy\(top\.body\)\];/);
-    assert.doesNotMatch(
-      readFileSync(join(BUILD, "../../ticket/references/branches-and-prs.md"), "utf8"),
-      /gh pr create/,
-    );
+    assert.doesNotMatch(readFileSync(join(BUILD, "../references/branches-and-prs.md"), "utf8"), /gh pr create/);
   });
 
   test("a merged PR finishes the ticket its body closes, which GitHub leaves open on a feature branch", async () => {
-    const closing = await load(join(BUILD, "lib/closing.mjs"));
-    assert.equal(closing.ticketClosedBy("Fix.\n\nCloses #1575 <!-- top PR only -->"), 1575);
-    assert.equal(closing.ticketClosedBy("resolves #12"), 12);
-    assert.equal(closing.ticketClosedBy("Mentions #9 only"), null);
-    assert.equal(closing.ticketClosedBy(""), null);
-    const layer = readFileSync(join(BUILD, "layer.mjs"), "utf8");
-    assert.match(layer, /"issue", "close"|"issue",\s*"close"/);
+    const layer = await load(join(BUILD, "layer.mjs"));
+    assert.equal(layer.ticketClosedBy("Fix.\n\nCloses #1575 <!-- top PR only -->"), 1575);
+    assert.equal(layer.ticketClosedBy("resolves #12"), 12);
+    assert.equal(layer.ticketClosedBy("Mentions #9 only"), null);
+    assert.equal(layer.ticketClosedBy(""), null);
+    const layerSource = readFileSync(join(BUILD, "layer.mjs"), "utf8");
+    assert.match(layerSource, /"issue", "close"|"issue",\s*"close"/);
   });
 
   test("the ledger keeps one line per ticket, in ticket order, and rewrites its section of a PR body", async () => {
-    const ledger = await load(join(BUILD, "lib/ledger.mjs"));
+    const ledger = await load(join(BUILD, "ledger.mjs"));
     let text = ledger.upsertLine("", 9, "second");
     text = ledger.upsertLine(text, 3, "first");
     text = ledger.upsertLine(text, 9, "second, revised");
@@ -263,20 +260,11 @@ describe("the build scripts read state and do only what is missing", () => {
       ledger.replaceSection("Body\n\n## Built\n\nold\n\n## Next\n\nx\n", "Built", text),
       "Body\n\n## Built\n\n" + text + "\n## Next\n\nx\n",
     );
-  });
-
-  test("reconcile gives each ticket of a session a verdict and an action", async () => {
-    const lib = await load(join(BUILD, "lib/reconcile.mjs"));
-    const pr = (number, state, merged) => ({ number, state, merged });
-    const ticket = (state, assignees = [], inLedger = true) => ({ state, assignees, inLedger });
-    assert.equal(lib.classifyTicket(ticket("CLOSED"), [pr(1, "MERGED", true)]).verdict, "done");
-    assert.equal(lib.classifyTicket(ticket("OPEN"), [pr(1, "MERGED", true)]).verdict, "merged-open");
-    assert.equal(lib.classifyTicket(ticket("OPEN"), [pr(2, "OPEN", false)]).verdict, "pr-open");
-    assert.equal(lib.classifyTicket(ticket("OPEN", ["me"]), []).verdict, "claimed-no-pr");
-    assert.equal(lib.classifyTicket(ticket("OPEN"), []).verdict, "idle");
-    assert.equal(lib.classifyTicket(ticket("CLOSED"), [pr(3, "CLOSED", false)]).verdict, "closed-unmerged");
-    assert.equal(lib.classifyTicket(ticket("CLOSED", [], false), [pr(1, "MERGED", true)]).verdict, "no-ledger-line");
-    assert.deepEqual(lib.sessionTickets("- #9 b\n- #3 a\n", [3, 12], [5]), [3, 5, 9, 12]);
+    assert.ok(!existsSync(join(BUILD, "reconcile.mjs")));
+    assert.ok(!existsSync(join(BUILD, "lib/reconcile.mjs")));
+    assert.ok(!existsSync(join(BUILD, "lib/closing.mjs")));
+    assert.ok(!existsSync(join(BUILD, "lib/pr-body.mjs")));
+    assert.ok(!existsSync(join(BUILD, "lib/ledger.mjs")));
   });
 
   test("drift calls a ticket stale only for a path that existed at its draft and is gone, not for a branch, an API name or a bare file name", () => {
@@ -453,8 +441,8 @@ describe("the build picks tickets by facts a script reads", () => {
       ticket(4, { openBlockers: [9] }),
       ticket(5, { gone: ["src/save.ts"] }),
       ticket(6, { onFeature: true }),
-      ticket(7, { paths: ["src/7.ts", "principles.md", "README.md", "docs/spec.md"] }),
-      ticket(8, { paths: ["src/8.ts", "principles.md", "README.md", "docs/spec.md"] }),
+      ticket(7, { paths: ["src/7.ts", "principles.md", "code.md", "README.md", "docs/spec.md"] }),
+      ticket(8, { paths: ["src/8.ts", "principles.md", "code.md", "README.md", "docs/spec.md"] }),
     ]);
     assert.deepEqual(picked.take, [1, 7, 8]);
     assert.equal(picked.batches, undefined);
@@ -472,9 +460,9 @@ describe("the build picks tickets by facts a script reads", () => {
 });
 
 describe("every script a skill names exists", () => {
-  test("the build, ticket and tracker skills name only scripts that sit in a scripts or references folder", () => {
+  test("the build and tracker skills name only scripts that sit in a scripts or references folder", () => {
     const folders = [BUILD, TRACKER, HERDR];
-    const skills = ["build", "ticket", "tracker"];
+    const skills = ["build", "tracker"];
     const files = skills.flatMap((name) =>
       [
         join(ROOT, "skills", name, "SKILL.md"),

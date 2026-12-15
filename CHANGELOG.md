@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.44.0
+
+### Minor Changes
+
+- Fit `antigravity-acp` compaction payloads under the 180 KB server limit in `extensions/context-cap.ts`; allow one-shot `lsp` calls without `file` and route bare `find` / `rg` lookups to the active sibling worktree in `extensions/lsp.ts` and `extensions/symbol-searches.ts`; extract the shared coding bar into `system/code.md` (extended by optional `<repo>/code.md`) with Karpathy principles, repurposing primitives, pattern consistency, justified abstractions, and competing-pattern escalation; rewrite all skills and agents in Karpathy's concise numbered style while trimming `system/rules.md`; consolidate skills from 12 to 9 (`ticket` -> `build`, `audit` -> `review` folder audit mode, `create-review-skill` -> `init` / `/skill:init review`); remove stale Claude machine checks from `skills/init/scripts/check.mjs`; and remove legacy `reconcile.mjs`, `plan` fact/objection scripts, and single-caller script micro-files (`lib/closing.mjs`, `lib/pr-body.mjs`, `lib/ledger.mjs`).
+
 ## 0.43.3
 
 ### Patch Changes

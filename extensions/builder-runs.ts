@@ -1,6 +1,6 @@
 /**
  * Guards build sessions and shell execution against three costly leaks:
- * 1. Refuses inline planning (`read` of `skills/plan/SKILL.md`) once `build` or `ticket` starts, pointing straight at
+ * 1. Refuses inline planning (`read` of `skills/plan/SKILL.md`) once `build` starts, pointing straight at
  *    `skills/herdr/scripts/session.mjs plan`.
  * 2. Caps `oracle` ruling escalations to at most one per ticket (default `1`, never counting headless `auto`
  *    re-planning) so build sessions fix clear local findings and settle routine rulings directly instead of calling
@@ -25,13 +25,13 @@ const HERDR_SESSION_SCRIPT = join(
 );
 
 /**
- * Returns whether a `read` path targets the `build` or `ticket` skill's `SKILL.md`.
+ * Returns whether a `read` path targets the `build` skill's `SKILL.md`.
  *
  * @example
  * readsBuildSkill("/pkg/skills/build/SKILL.md") // true
  */
 export function readsBuildSkill(pathValue: unknown): boolean {
-  return typeof pathValue === "string" && /(?:^|[\\/])skills[\\/](?:build|ticket)[\\/]SKILL\.md$/.test(pathValue);
+  return typeof pathValue === "string" && /(?:^|[\\/])skills[\\/]build[\\/]SKILL\.md$/.test(pathValue);
 }
 
 /**

@@ -39,7 +39,7 @@ In a repo, inside Herdr:
 
 ```text
 pi
-/skill:init                                        # once per repo: templates, labels, AGENTS.md, principles.md
+/skill:init                                        # once per repo: templates, labels, AGENTS.md, principles.md, review skills
 /skill:herdr plan CSV export on the reports page   # a plan tab opens; its interview files ticket #12
 /skill:tracker                                     # #12 buildable
 /skill:herdr build #12                             # a build session opens and runs /skill:build 12
@@ -79,9 +79,9 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 
 1. The session takes the tickets, picks them in dependency-safe order (`pick.mjs`), and seeds the `todo` tree with one `kind: "ticket"` root per queued ticket.
 2. Before starting a new ticket (skipping compaction between stack layers `--layer <k>` of the same ticket), the session calls `compact_session` so each new ticket begins on a clean compacted context (`extensions/context-cap.ts` also blocks unwrapping a distinct ticket until compaction runs). Then `unwrap.mjs` runs `drift.mjs` (verifying its plan was read on the branch the build starts from and every path it read at its draft commit still exists; a stale ticket goes back to planning before any code is written), classifies it with `classify.mjs` (Hydrogen), claims it, and creates its worktree. A ticket is one PR, its tests included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`, and added as `kind: "layer"` subtasks in `todo`.
-3. The build session builds each layer inline in that worktree following the `ticket` skill, saving the ticket once to `tmp/ticket-<n>.md`, working incrementally, and running only targeted tests while editing.
+3. The build session builds each layer inline in that worktree, saving the ticket once to `tmp/ticket-<n>.md`, working incrementally, following existing repo patterns, and running only targeted tests while editing.
 4. Before its review, the build session runs the repo's typecheck once, runs `vitest related` over its branch diff once, pushes (the repo's pre-push hook checks format and lint), checks its own diff (no old names left, PR body rewritten from code), and opens its PR. It then reads the repo's `.pi/skills/review/SKILL.md`, pre-fetches shared PR/ticket/diff context into `/tmp/`, adds concurrent `kind: "review"` subtasks in `todo`, and spawns parallel read-only `reviewer` subagents (`Agent({ subagent_type: "reviewer", ... })`, one per `.pi/skills/review-<axis>/SKILL.md`; they edit nothing and create no `todo` items). When the grouped completion wakes it, the build session independently validates and deduplicates the findings, consolidates all surviving findings into one single follow-up `kind: "fix"` todo listing everything out, fixes clear bugs and local `principles.md` violations directly (one commit per axis, targeted tests on review-fix files, no re-review), and settles routine questions itself from `blocked.md` section 1; it escalates to `oracle` only as a rare last resort on unresolved cross-cutting HALT conflicts or `REACHES` risks. A `simple` layer below a stack's top skips review and the next layer's review reads its diff too.
-5. Once the review passes (or its ruling is applied) and fixes are pushed, the build session merges its PR into the feature branch via `layer.mjs merge` (a stack's top layer merges the whole stack), posts the PR report, updates `ledger.mjs` and `reconcile.mjs`, notifies `<repo>-orchestrator` with `READY`, completes the ticket's `todo` node, and continues to the next ticket. On `STOP`, it leaves the PR open for the user.
+5. Once the review passes (or its ruling is applied) and fixes are pushed, the build session merges its PR into the feature branch via `layer.mjs merge` (a stack's top layer merges the whole stack), posts the PR report, updates `ledger.mjs`, notifies `<repo>-orchestrator` with `READY`, completes the ticket's `todo` node, and continues to the next ticket. On `STOP`, it leaves the PR open for the user.
 
 ### Models
 
@@ -115,10 +115,10 @@ Claude and Gemini Neon see these skills, and the rules, only inside pi. pi loads
 
 ```bash
 pi -p --model antigravity-acp/gemini-4-hydrogen "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, audit, build, charts, create-review-skill, documentation, herdr, plan, prototype, research, ticket, tracker, typescript
+# wallaby-cli, pi-advisor-flow, build, charts, documentation, herdr, plan, prototype, research, tracker, typescript
 
 pi -p --model antigravity-acp/gemini-4-neon:medium "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, audit, build, charts, create-review-skill, documentation, herdr, plan, prototype, research, ticket, tracker, typescript
+# wallaby-cli, pi-advisor-flow, build, charts, documentation, herdr, plan, prototype, research, tracker, typescript
 
 pi -p --model antigravity-acp/gemini-4-hydrogen "Use the charts skill: read its SKILL.md and give its title and the tool you used"
 # # charts
@@ -134,13 +134,12 @@ pi -p --model antigravity-acp/gemini-4-hydrogen "Use the charts skill: read its 
 
 - **plan**: interviews you and files one ticket: its goal, your program once it ships, its **Done when** checks, the first of which runs your program, the **Decisions** the code does not settle, and the files it lands in. It settles by a spike what a run can settle and asks you only product calls, runs every check on the ticket's Base before filing, and skips the interview for a one- or two-file change with nothing to decide.
 - **Re-planning**: a principles finding is ruled by `oracle` and fixed in the build, with the ruling recorded under the ticket's **Decisions**; a ticket goes back only when the ruling needs you or reaches past it, or when it drifted from its Base. `oracle` in `auto` mode then re-aligns it in four steps (load context, rewrite the lines that broke, prove on Base, update the ticket) with no subagents; only when it needs you does a Herdr plan tab open, asking just its open questions.
-- **build**: runs a build sequentially inline in the build session, as above.
-- **ticket**: the per-layer playbook the build session follows inline: save ticket once, build to its **Done when** checks and nothing above them, run targeted tests while editing, typecheck + related tests once before review, fan out parallel `reviewer` subagents directly, validate and fix findings, merge.
-- **create-review-skill**: writes the repo's own `review` playbook in `.pi/skills/review/` and parallel specialist skills in `.pi/skills/review-*/`. It asks you first what a review must prove, what blocks a merge and what it leaves alone, then reads the repo against your answers and proves the skills on a merged PR. A build starts no work until the repo has one.
+- **build**: runs a build sequentially inline in the build session - picks and unwraps tickets, compacts before each new ticket, builds each layer incrementally to its **Done when** checks against `system/code.md` (and optional `<repo>/code.md`), runs typecheck + related tests once before review, fans out parallel `reviewer` subagents directly, validates and fixes findings under one consolidated `kind: "fix"` todo, and merges.
+- **init** (`/skill:init`, `/skill:init review`): one-time repo onboarding - verifies prerequisites and user config, copies templates and tracker, drafts `AGENTS.md` and `principles.md`, and generates the repo's direct-fanout `review` playbook in `.pi/skills/review/` (supporting both PR reviews and read-only folder audits) plus parallel specialist skills in `.pi/skills/review-*/`, proving them on a merged PR. A build starts no work until the repo has `.pi/skills/review/SKILL.md`.
 
 The planning and review habits follow Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack) in a lighter form: plan through runs, keep a ticket to its goal and checks, and keep only findings a run proves.
 
 - **herdr**: starts plan, build, research, prototype and orchestrator sessions.
 - **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets. `tickets.mjs file` files a settled ticket `ready` and one with open questions under **Assumptions** `needs-planning`, so a ticket a plan or build session settles needs no second plan session.
 - **typescript**: the TypeScript rules for building and reviewing TypeScript code.
-- **init**, **research**, **prototype**, **audit**, **documentation**, **charts**.
+- **research**, **prototype**, **documentation**, **charts**.

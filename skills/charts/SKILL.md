@@ -5,20 +5,19 @@ description: 'Draws file trees, flowcharts and Gantt charts in a text fence for 
 
 # Draw a chart in a text fence
 
-A chart shows a flow, a sequence, timing or a file structure faster than prose does. This skill draws one in the reply, for the user to read in the terminal.
+Shows a flow, sequence, timing, or file structure in the terminal faster than prose.
 
-## Steps
+## 1. Pick the right chart
 
-1. **Draw a chart when the user asks for one.**
-2. **Pick the kind by what it shows.**
-   - A flowchart for a flow's logic: ASCII, left to right, a label on each branch: [references/flowchart.txt](references/flowchart.txt)
-   - A Gantt chart for one call's sequence: one row per step, the entry point first, a call under its caller's bar, a repeat as a second bar; width shows duration only when measured: [references/gantt.txt](references/gantt.txt)
-   - A tree for files and structure, with real names.
-3. **Draw the chart in a `text` fence, under about 25 lines.**
-4. **Mark the change `← changed`.**
+**Draw only when asked, and match the shape to what it shows.**
 
-## Glossary
+- **Flowchart** (branching logic): ASCII left-to-right, label every branch ([references/flowchart.txt](references/flowchart.txt)).
+- **Gantt chart** (call sequence): one row per step, entry point first, child under its caller's bar, repeats as a second bar; width means duration only when measured ([references/gantt.txt](references/gantt.txt)).
+- **Tree** (file structure): real names and paths.
 
-- **Flowchart** - the logic of a flow, with a label on each branch.
-- **Gantt chart** - one call's sequence, one row per step.
-- **Tree** - files and structure, with real names.
+## 2. Keep it readable
+
+**Short, fenced, and clearly marked.**
+
+- Put the chart inside a `text` fence, under ~25 lines.
+- Mark modified items with `← changed`.

@@ -1,6 +1,6 @@
 # outputty for pi
 
-The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key with the extensions of the pi packages it depends on, and `system/rules.md` is the rules file every pi process reads once `~/.pi/agent/AGENTS.md` links to it; `extensions/links.ts` creates that link and the rule links when pi loads the package.
+The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key with the extensions of the pi packages it depends on, `system/rules.md` is the rules file every pi process reads once `~/.pi/agent/AGENTS.md` links to it (`extensions/links.ts` creates that link and the rule links when pi loads the package), and `system/code.md` is the shared coding bar read by `build`, `reviewer`, and repo `review-*` skills (extended by optional `<repo>/code.md`).
 
 ## Where things live
 
@@ -11,13 +11,13 @@ The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared un
 
 ## Language
 
-- **Build session** - a Herdr pane (`<repo>-builder-<k>`) on Neon at medium effort that compacts before each new ticket (never between stack layers), tracks tickets, layers, reviews, rulings, fixes, and re-planning in the hierarchical `todo` tree (`extensions/todo.ts`), builds its tickets sequentially inline in each ticket's worktree via the `ticket` skill, spawns parallel specialist reviewers directly, validates and fixes findings, merges each PR, keeps the ledger, and asks the user directly via `ask`.
+- **Build session** - a Herdr pane (`<repo>-builder-<k>`) on Neon at medium effort that compacts before each new ticket (never between stack layers), tracks tickets, layers, reviews, rulings, fixes, and re-planning in the hierarchical `todo` tree (`extensions/todo.ts`), builds its tickets sequentially inline in each ticket's worktree via the `build` skill, spawns parallel specialist reviewers directly, validates and fixes findings, merges each PR, keeps the ledger, and asks the user directly via `ask`.
 - **Reviewer** - the `reviewer` agent in `agents/`: a read-only Hydrogen medium subagent spawned directly in parallel by the build session (one per `.pi/skills/review-<axis>/SKILL.md`) via `@tintinweb/pi-subagents`; it edits nothing, creates no `todo` items, and spawns no subagents.
 - **Oracle** - the `oracle` agent in `agents/`: a rare last-resort Neon high subagent (target `0` ruling calls on most tickets, capped at `1` per ticket by `extensions/builder-runs.ts`) with two modes: (1) read-only rulings for unresolved cross-cutting HALT/`principles.md` conflicts or twice-failed blockers, and (2) headless auto re-planning (`auto`) via the `plan` skill's Auto mode (opening a Herdr plan tab only when it ends `NEEDS USER`).
 - **Scout** - the `scout` agent in `agents/`: a read-only Hydrogen medium subagent for parallel research questions and read-only code audits.
 - **Complexity** - `simple`, `standard` or `high`, rated for each layer by `classify.mjs`; the labels `stack`, `no-stack` and `high` override it.
 - **Done when** - a ticket's runnable checks, each failing on Base before the build and passing after; the build's whole bar.
-- **Ticket**, **Layer**, **Stack**, **Halt**, **Principles** - as the `build`, `ticket` and `plan` skills use them.
+- **Ticket**, **Layer**, **Stack**, **Halt**, **Principles** - as the `build` and `plan` skills use them.
 
 ## This repo
 

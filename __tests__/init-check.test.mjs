@@ -51,6 +51,15 @@ describe("init's check script reports pi's config and adds only what is missing"
       ],
     });
     for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
+    assert.deepEqual(
+      after.machine.map((entry) => entry.check),
+      [
+        "pi package @outputty/pi",
+        "herdr pi integration",
+        "model antigravity-acp/gemini-4-neon",
+        "model antigravity-acp/gemini-4-hydrogen",
+      ],
+    );
   });
 
   test("a value the user set differently is reported and kept, and the file it sits in is backed up", () => {

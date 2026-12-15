@@ -22,30 +22,27 @@ function loaded(env = {}) {
   };
 }
 
-test("skill path predicates match build, ticket, and plan SKILL.md paths", () => {
+test("skill path predicates match build and plan SKILL.md paths", () => {
   assert.equal(readsBuildSkill("/pkg/skills/build/SKILL.md"), true);
-  assert.equal(readsBuildSkill("/pkg/skills/ticket/SKILL.md"), true);
   assert.equal(readsBuildSkill("/pkg/skills/plan/SKILL.md"), false);
   assert.equal(readsPlanSkill("/pkg/skills/plan/SKILL.md"), true);
   assert.equal(readsPlanSkill("/pkg/skills/build/SKILL.md"), false);
 });
 
-test("a build session refuses reading skills/plan/SKILL.md inline once build or ticket SKILL.md is read", async () => {
-  for (const buildSkill of ["/pkg/skills/build/SKILL.md", "/pkg/skills/ticket/SKILL.md"]) {
-    const { call } = loaded();
-    // Before entering a build, reading the plan skill is allowed (e.g. a normal /skill:plan session).
-    assert.equal(await call({ path: "/pkg/skills/plan/SKILL.md" }), undefined);
-    // Loading build or ticket SKILL.md marks the session as a build session.
-    assert.equal(await call({ path: buildSkill }), undefined);
-    const refused = await call({ path: "/pkg/skills/plan/SKILL.md" });
-    assert.equal(refused.block, true);
-    assert.equal(refused.reason, PLAN_INLINE_REFUSED);
-    assert.match(refused.reason, /do not plan inline inside a build session/);
-    assert.match(refused.reason, /skills\/herdr\/scripts\/session\.mjs plan --slug/);
-    // Reading unrelated files and running non-read tools stay allowed.
-    assert.equal(await call({ path: "/pkg/skills/herdr/SKILL.md" }), undefined);
-    assert.equal(await call({ command: "ls" }, "bash"), undefined);
-  }
+test("a build session refuses reading skills/plan/SKILL.md inline once build SKILL.md is read", async () => {
+  const { call } = loaded();
+  // Before entering a build, reading the plan skill is allowed (e.g. a normal /skill:plan session).
+  assert.equal(await call({ path: "/pkg/skills/plan/SKILL.md" }), undefined);
+  // Loading build SKILL.md marks the session as a build session.
+  assert.equal(await call({ path: "/pkg/skills/build/SKILL.md" }), undefined);
+  const refused = await call({ path: "/pkg/skills/plan/SKILL.md" });
+  assert.equal(refused.block, true);
+  assert.equal(refused.reason, PLAN_INLINE_REFUSED);
+  assert.match(refused.reason, /do not plan inline inside a build session/);
+  assert.match(refused.reason, /skills\/herdr\/scripts\/session\.mjs plan --slug/);
+  // Reading unrelated files and running non-read tools stay allowed.
+  assert.equal(await call({ path: "/pkg/skills/herdr/SKILL.md" }), undefined);
+  assert.equal(await call({ command: "ls" }, "bash"), undefined);
 });
 
 test("oracle ruling calls are capped at one per ticket while auto re-planning and reviewers stay unblocked", async () => {

@@ -65,7 +65,6 @@ function readCommand(command, args) {
 function readMachineChecks() {
   const packages = readCommand("pi", ["list"]) ?? "";
   const herdr = readCommand("herdr", ["integration", "status"]) ?? "";
-  const claude = readCommand("claude", ["auth", "status"]) ?? "{}";
   const models = readCommand("pi", ["--list-models"]) ?? "";
   return [
     {
@@ -74,12 +73,6 @@ function readMachineChecks() {
       fix: "pi install npm:@outputty/pi",
     },
     { check: "herdr pi integration", ok: /^pi: current\b/m.test(herdr), fix: "herdr integration install pi" },
-    { check: "Claude Code login", ok: JSON.parse(claude).loggedIn === true, fix: "claude auth login" },
-    {
-      check: "model claude-bridge/claude-sonnet-5-5",
-      ok: /^claude-bridge\s+claude-sonnet-5-5\s/m.test(models),
-      fix: "claude auth login",
-    },
     {
       check: "model antigravity-acp/gemini-4-neon",
       ok: /^antigravity-acp\s+gemini-4-neon\s/m.test(models),

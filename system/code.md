@@ -1,0 +1,41 @@
+# Outputty coding standards
+
+Shared coding bar read by both `build` and `reviewer` (plus `.pi/skills/review-*/SKILL.md`). A repo's root `code.md` extends or overrides this file where they disagree, alongside `principles.md`.
+
+## 1. Think before coding
+
+**Don't assume. Don't hide confusion. Check callers and tradeoffs first.**
+
+- State assumptions explicitly; if multiple interpretations exist or something is unclear, stop and ask via `ask` instead of picking silently.
+- Before changing what a function takes, returns, or does, list its callers via `lsp` (`refs` / `callers`) and update every caller in the same commit.
+- If a simpler approach exists, take it or push back when warranted.
+
+## 2. Simplicity first & repurpose primitives
+
+**Don't invent new code - repurpose primitives. Reuse existing patterns. Justify every abstraction.**
+
+- **Repurpose primitives**: compose and reuse existing primitives, utilities, and seams before writing new code.
+- **Reuse existing patterns**: if a solution or pattern already exists in the repo, follow it instead of inventing a new one - it is better to be consistently wrong than inconsistently correct (one is easy to fix everywhere; inconsistency creates drift).
+- **Justify every abstraction**: no abstractions for single-use code, no unrequested configurability, no features beyond the request or **Done when**, and no error handling for impossible scenarios. If 200 lines can be 50, rewrite it.
+- **Competing patterns**: when two patterns can achieve the same outcome, surface both to the user via `ask` as a blocker to pick one, finish the task as-is, and immediately follow up with a cleanup so only one pattern remains.
+
+Ask yourself: "Would a senior engineer say this invents a pattern, adds an unjustified abstraction, or overcomplicates the solution?" If yes, simplify.
+
+## 3. Surgical changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+- Don't "improve" adjacent code, comments, or formatting; don't refactor unbroken code; match existing style even if you would write it differently.
+- Remove imports, variables, and functions that _your_ changes made unused; leave pre-existing dead code alone (mention it rather than deleting it unless asked).
+
+The test: Every changed line traces directly to the request or the ticket's **Done when** checks.
+
+## 4. Goal-driven craft
+
+**Prove every change against real checks. Keep units small, clear, and honest.**
+
+- **Orchestrators and steps (CQS)**: split multi-step functions into an orchestrator (`orchestrate<Action>`, calling steps in order with no loops or mutations) and single-job steps, each strictly a query (returns data, mutates nothing) or a command (mutates state and returns `void`).
+- **Guard clauses**: return or continue early with one guard per condition; avoid `else` after returns/guards and avoid speculative `try/catch`.
+- **Names**: use whole domain words for every identifier - including sort comparator parameters (never `a`/`b` or `first`/`second`) - and verb phrases for functions.
+- **Docstrings**: give every exported unit a concise docstring (`/** ... */` in TypeScript) opening with **why** it exists plus an `@example`; omit `@param`/`@returns` tags that only restate the signature.
+- **Tests**: test end to end through public entry points using real production modules; mock only external boundaries that cannot run locally and state why.
