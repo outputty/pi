@@ -11,6 +11,7 @@ import {
   buildTaskForest,
   deriveBlocks,
   firstLinePreview,
+  formatTaskUrlLabel,
   formatTerminalHyperlink,
   resolveTaskPrUrl,
   sanitizeMultilineTerminalText,
@@ -215,11 +216,13 @@ export class TodoModalComponent implements Component {
   private formatKindAndUrl(task: Task): string {
     const theme = this.theme;
     const prUrl = resolveTaskPrUrl(task, this.repoWebUrl);
-    if (prUrl && task.kind === "layer") {
-      return ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, this.hyperlinks)}`;
+    const prLabel = prUrl ? formatTaskUrlLabel(prUrl) : undefined;
+    if (prUrl && prLabel && task.kind === "layer") {
+      return ` ${formatTerminalHyperlink(theme.fg("accent", prLabel), prUrl, this.hyperlinks)}`;
     }
     const kindTag = task.kind ? ` ${theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`)}` : "";
-    const urlTag = prUrl ? ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, this.hyperlinks)}` : "";
+    const urlTag =
+      prUrl && prLabel ? ` ${formatTerminalHyperlink(theme.fg("accent", prLabel), prUrl, this.hyperlinks)}` : "";
     return `${kindTag}${urlTag}`;
   }
 
@@ -295,7 +298,8 @@ export class TodoModalComponent implements Component {
       metaParts.push(theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`));
     }
     if (prUrl) {
-      metaParts.push(formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, this.hyperlinks));
+      const prLabel = formatTaskUrlLabel(prUrl);
+      metaParts.push(formatTerminalHyperlink(theme.fg("accent", prLabel), prUrl, this.hyperlinks));
     }
     if (task.owner) metaParts.push(theme.fg("dim", `by ${sanitizeTerminalText(task.owner)}`));
     if (task.steeredByUser) metaParts.push(theme.fg("warning", "✎ user-steered"));

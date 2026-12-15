@@ -169,11 +169,7 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
       const denied = field(name, "disallowed_tools").split(", ");
       assert.ok(denied.includes("ask") && denied.includes("compact_session"), name);
       assert.ok(!denied.includes("respond"), `${name}: must allow live respond`);
-      if (name === "reviewer") {
-        assert.ok(!denied.includes("todo"), "reviewer: must allow adding todo items");
-      } else {
-        assert.ok(denied.includes("todo"), `${name}: should disallow todo`);
-      }
+      assert.ok(denied.includes("todo"), `${name}: should disallow todo`);
       // Old pi-subagents frontmatter keys must not reappear.
       assert.equal(field(name, "inheritGlobalContext"), undefined, name);
       assert.equal(field(name, "allowNestedSubagents"), undefined, name);
@@ -181,14 +177,19 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
     }
   });
 
-  test("reviewer and scout are read-only on Hydrogen medium, and oracle is unified Neon high for rulings and auto re-planning", () => {
+  test("reviewer and scout are read-only on Hydrogen medium (with todo disallowed), and oracle is unified Neon high for rulings and auto re-planning", () => {
     for (const name of ["reviewer", "scout"]) {
       assert.equal(field(name, "model"), "antigravity-acp/gemini-4-hydrogen", name);
       assert.equal(field(name, "thinking"), "medium", name);
       assert.equal(field(name, "tools"), "read, grep, find, ls, bash", name);
       const denied = field(name, "disallowed_tools").split(", ");
       assert.ok(denied.includes("edit") && denied.includes("write"), name);
+      assert.ok(denied.includes("todo"), `${name}: must disallow todo`);
     }
+    const reviewerBody = readFileSync(join(AGENTS, "reviewer.md"), "utf8");
+    assert.match(reviewerBody, /Do not create `todo` items/);
+    assert.match(reviewerBody, /Edit nothing in the worktree/);
+
     assert.equal(field("oracle", "model"), "antigravity-acp/gemini-4-neon");
     assert.equal(field("oracle", "thinking"), "high");
     assert.equal(field("oracle", "persist_session"), "true");
@@ -445,7 +446,11 @@ describe("the skills name pi's tools, not another harness's or removed extension
       create,
       /`VERDICT: HALT` when a surviving finding blocks the merge as the brief defines blocking, else `VERDICT: PASS`/,
     );
-    assert.match(create, /Specialist `reviewer` subagents edit nothing in the repository worktree/);
+    assert.match(
+      create,
+      /Specialist `reviewer` subagents edit nothing in the repository worktree, create no `todo` items/,
+    );
+    assert.match(create, /one single `kind: "fix"` todo listing everything out/);
     assert.match(
       readFileSync(join(SKILLS, "build/SKILL.md"), "utf8"),
       /when `\.pi\/skills\/review\/SKILL\.md` is missing, start no build/,
@@ -483,11 +488,15 @@ describe("the skills name pi's tools, not another harness's or removed extension
     assert.match(ticket, /When the layer is rated `complexity simple` and is not the top layer/);
     assert.match(ticket, /Agent\(\{ subagent_type: "reviewer", name: "review-<axis>"/);
     assert.match(ticket, /never spawn a `review` coordinator subagent/);
+    assert.match(ticket, /one single\*\* follow-up `kind: "fix"` todo/);
+    assert.match(ticket, /never create separate `kind: "fix"` todo items per finding/);
+    assert.doesNotMatch(ticket, /parentTodoId/);
     assert.match(
       ticket,
-      /fix them directly yourself, one commit per axis naming the findings it fixes — \*\*do not call `oracle`\*\*/,
+      /fix them directly yourself inside that single follow-up todo, one commit per axis naming the findings it fixes/,
     );
     assert.match(build, /No `builder` or `review` coordinator subagents/);
+    assert.match(build, /one single `kind: "fix"` todo item after review finishes/);
     assert.doesNotMatch(ticket, /Your todo list is your plan|one per remaining step/);
     assert.doesNotMatch(ticket, /intercom|milestone/);
     assert.match(ticket, /tmp\/ticket-<n>\.md/);

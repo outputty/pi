@@ -14,6 +14,7 @@ import { join } from "node:path";
 import {
   buildTaskForest,
   firstLinePreview,
+  formatTaskUrlLabel,
   formatTerminalHyperlink,
   parseGitHubRepoWebUrl,
   resolveTaskPrUrl,
@@ -205,12 +206,13 @@ export function formatOverlayTaskContent(
   if (showId) line += ` ${theme.fg("dim", `#${task.id}`)}`;
   line += ` ${subject}`;
   const prUrl = resolveTaskPrUrl(task, options.repoWebUrl);
+  const prLabel = prUrl ? formatTaskUrlLabel(prUrl) : undefined;
   const hyperlinks = options.hyperlinks ?? supportsTerminalHyperlinks();
-  if (prUrl && task.kind === "layer") {
-    line += ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, hyperlinks)}`;
+  if (prUrl && prLabel && task.kind === "layer") {
+    line += ` ${formatTerminalHyperlink(theme.fg("accent", prLabel), prUrl, hyperlinks)}`;
   } else {
     if (task.kind) line += ` ${theme.fg("dim", `[${sanitizeTerminalText(task.kind)}]`)}`;
-    if (prUrl) line += ` ${formatTerminalHyperlink(theme.fg("accent", prUrl), prUrl, hyperlinks)}`;
+    if (prUrl && prLabel) line += ` ${formatTerminalHyperlink(theme.fg("accent", prLabel), prUrl, hyperlinks)}`;
   }
   if (descendants.total > 0) {
     const progressColor = descendants.completed === descendants.total ? "success" : "muted";
@@ -318,12 +320,13 @@ export function formatTodosCommandOutput(state: TaskState, options: OverlayRende
     const { task, descendants } = node;
     const connector = formatOverlayConnector(node);
     const prUrl = resolveTaskPrUrl(task, options.repoWebUrl);
+    const prLabel = prUrl ? formatTaskUrlLabel(prUrl) : undefined;
     let kindAndUrl = "";
-    if (prUrl && task.kind === "layer") {
-      kindAndUrl = ` ${formatTerminalHyperlink(prUrl, prUrl, hyperlinks)}`;
+    if (prUrl && prLabel && task.kind === "layer") {
+      kindAndUrl = ` ${formatTerminalHyperlink(prLabel, prUrl, hyperlinks)}`;
     } else {
       if (task.kind) kindAndUrl += ` [${sanitizeTerminalText(task.kind)}]`;
-      if (prUrl) kindAndUrl += ` ${formatTerminalHyperlink(prUrl, prUrl, hyperlinks)}`;
+      if (prUrl && prLabel) kindAndUrl += ` ${formatTerminalHyperlink(prLabel, prUrl, hyperlinks)}`;
     }
     const progress = descendants.total > 0 ? ` (${descendants.completed}/${descendants.total})` : "";
     const form = task.status === "in_progress" && task.activeForm ? ` (${sanitizeTerminalText(task.activeForm)})` : "";

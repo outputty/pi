@@ -4,7 +4,7 @@
  * `@tintinweb/pi-subagents` runs child subagents (`reviewer`, `oracle`, `scout`) in the same Node process via
  * `createAgentSession(..., { parentSession })`. Registering the foreground parent session on a `globalThis` symbol
  * lets child subagents:
- * 1. Add and update tasks directly on the parent's live `todo` tree (e.g. reviewers filing fix todo items live).
+ * 1. Add and update tasks on the parent's live `todo` tree when `todo` is allowed.
  * 2. Emit live progress updates into the parent's chat transcript via `respond` while they keep working.
  */
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";

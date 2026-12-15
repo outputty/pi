@@ -26,6 +26,7 @@ import {
   detectCycle,
   emptyTaskState,
   formatTaskForEditor,
+  formatTaskUrlLabel,
   hasAncestorCycle,
   parseGitHubRepoWebUrl,
   parseTaskFromEditor,
@@ -965,14 +966,14 @@ describe("todo overlay keeps active subtasks grouped and renders clickable PR UR
     assert.match(rendered, /└─ \+3 more \(3 pending\)$|└─ \+3 more \(3 pending\)\n$/);
     assert.doesNotMatch(rendered, /3 completed\)/);
 
-    // Completed layers with PR URLs render clickable OSC 8 links instead of [layer]; layers without a PR keep [layer].
+    // Completed layers with PR URLs render clickable OSC 8 links showing only the PR number instead of [layer]; layers without a PR keep [layer].
     assert.match(
       rendered,
-      /✓ #2 ~L1 of 5: Split src\/kernel\/engine\.ts \(PR #2410\)~ \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2410\x1b\\https:\/\/github\.com\/outputty\/laygo\/pull\/2410\x1b\]8;;\x1b\\ · Finished #2/,
+      /✓ #2 ~L1 of 5: Split src\/kernel\/engine\.ts \(PR #2410\)~ \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2410\x1b\\PR #2410\x1b\]8;;\x1b\\ · Finished #2/,
     );
     assert.match(
       rendered,
-      /✓ #3 ~L2 of 5: Remove VariantExtras \(PR #2411\)~ \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2411\x1b\\https:\/\/github\.com\/outputty\/laygo\/pull\/2411\x1b\]8;;\x1b\\ · Finished #3/,
+      /✓ #3 ~L2 of 5: Remove VariantExtras \(PR #2411\)~ \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2411\x1b\\PR #2411\x1b\]8;;\x1b\\ · Finished #3/,
     );
     assert.doesNotMatch(rendered, /#2[^\n]*\[layer\]/);
     assert.doesNotMatch(rendered, /#3[^\n]*\[layer\]/);
@@ -986,6 +987,10 @@ describe("todo overlay keeps active subtasks grouped and renders clickable PR UR
     assert.equal(parseGitHubRepoWebUrl("git@github.com:outputty/laygo.git"), "https://github.com/outputty/laygo");
     assert.equal(parseGitHubRepoWebUrl("https://github.com/outputty/laygo.git"), "https://github.com/outputty/laygo");
     assert.equal(parseGitHubRepoWebUrl("ssh://git@github.com/outputty/pi.git"), "https://github.com/outputty/pi");
+    assert.equal(formatTaskUrlLabel("https://github.com/outputty/laygo/pull/2416"), "PR #2416");
+    assert.equal(formatTaskUrlLabel("https://github.com/outputty/laygo/pull/2416/files"), "PR #2416");
+    assert.equal(formatTaskUrlLabel("https://gitlab.com/outputty/laygo/-/merge_requests/42"), "PR #42");
+    assert.equal(formatTaskUrlLabel("https://example.com/spec"), "https://example.com/spec");
 
     assert.equal(supportsTerminalHyperlinks({ HERDR_ENV: "1" }), true);
     assert.equal(supportsTerminalHyperlinks({ TERM_PROGRAM: "ghostty" }), true);
@@ -1014,10 +1019,25 @@ describe("todo overlay keeps active subtasks grouped and renders clickable PR UR
       "https://github.com/outputty/pi/pull/101",
     );
 
-    // `/todos` command output and modal list view also swap [layer] for the PR URL.
+    // `/todos` command output, overlay, and modal show only `PR #<number>` instead of the full URL.
     const cmdOut = formatTodosCommandOutput(state);
-    assert.match(cmdOut, /#1 L1 https:\/\/github\.com\/outputty\/pi\/pull\/101$/);
-    assert.doesNotMatch(cmdOut, /\[layer\]/);
+    assert.match(cmdOut, /#1 L1 PR #101$/);
+    assert.doesNotMatch(cmdOut, /\[layer\]|https:\/\/github\.com/);
+
+    const ticketState = run(emptyTaskState(), {
+      action: "create",
+      subject: "#2400 Kysely-native SQL engine bridge (sql execution)",
+      kind: "ticket",
+      url: "https://github.com/outputty/laygo/pull/2416",
+    }).state;
+    const ticketRendered = new TodoOverlay(() => ticketState, undefined, { hyperlinks: true })
+      .renderWidget(plainTheme, 120)
+      .join("\n");
+    assert.match(
+      ticketRendered,
+      /\[ticket\] \x1b\]8;;https:\/\/github\.com\/outputty\/laygo\/pull\/2416\x1b\\PR #2416\x1b\]8;;\x1b\\/,
+    );
+    assert.doesNotMatch(ticketRendered, /\[ticket\] https:\/\//);
 
     const modal = new TodoModalComponent({
       getState: () => state,
@@ -1027,10 +1047,7 @@ describe("todo overlay keeps active subtasks grouped and renders clickable PR UR
       done: () => {},
     });
     const detailLines = modal.render(120).join("\n");
-    assert.match(
-      detailLines,
-      /\x1b\]8;;https:\/\/github\.com\/outputty\/pi\/pull\/101\x1b\\https:\/\/github\.com\/outputty\/pi\/pull\/101\x1b\]8;;\x1b\\/,
-    );
+    assert.match(detailLines, /\x1b\]8;;https:\/\/github\.com\/outputty\/pi\/pull\/101\x1b\\PR #101\x1b\]8;;\x1b\\/);
     assert.doesNotMatch(detailLines, /\[layer\]/);
 
     state = run(state, { action: "update", id: 1, url: null }).state;
