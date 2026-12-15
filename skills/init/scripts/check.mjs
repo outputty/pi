@@ -32,6 +32,7 @@ const CONFIG_ENTRIES = [
   { file: "subagents.json", key: ["maxSubagentDepth"], value: 1 },
   { file: "subagents.json", key: ["toolDescriptionMode"], value: "compact" },
   { file: "subagents.json", key: ["fallbackSubagent"], value: "none" },
+  { file: "subagents.json", key: ["widgetMode"], value: "off" },
   { file: "antigravity-acp-provider/config.json", key: ["toolActivity"], value: "full" },
   {
     file: "antigravity-acp-provider/config.json",

@@ -37,6 +37,7 @@ describe("init's check script reports pi's config and adds only what is missing"
       maxSubagentDepth: 1,
       toolDescriptionMode: "compact",
       fallbackSubagent: "none",
+      widgetMode: "off",
     });
     const antigravity = JSON.parse(readFileSync(join(agentDir, "antigravity-acp-provider/config.json"), "utf8"));
     assert.deepEqual(antigravity, {

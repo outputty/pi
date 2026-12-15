@@ -1,5 +1,15 @@
 # @outputty/pi
 
+## 0.45.0
+
+### Minor Changes
+
+- Rebuild `extensions/todo.ts` as an XState v5 state-machine application with distinct pages (`OverlayPage`, `TaskListPage`, `TaskDetailPage`) and reusable components under `extensions/todo/`:
+
+  - Add blockable tickets/tasks (`blockedBy` + external `blockedReason`, inherited parent blocking, auto-unblocking on completion) with traffic-light highlighting (active green, next pending/unblocked yellow, blocked/completed gray).
+  - Distinguish planned tasks/subtasks (`ticket`, `layer`, `plan`, `ruling`, `research`) from runtime progress steps (`steps[]`, `step`, nested `review`/`fix`) and add separate runtime step collapsing (`Ctrl+Shift+E`, clickable `[▾ steps]` heading toggle, `s` in `/todos`, `includeSteps: false` in `list`, and `collapseSteps` / `collapseStepsKey` in `~/.pi/agent/todo.json`).
+  - Set `widgetMode: "off"` in `skills/init/scripts/check.mjs` so only the below-editor FleetView renders during parallel reviews.
+
 ## 0.44.0
 
 ### Minor Changes

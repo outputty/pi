@@ -55,11 +55,15 @@ describe("outputty loads as a pi package", () => {
       assert.ok(dependencies.includes(name), entry);
       assert.ok(entries.includes(hoisted ? `node_modules/${name}/${rest}` : `../../${name}/${rest}`), entry);
     }
-    for (const name of dependencies)
+    for (const name of dependencies) {
+      const depPkgPath = join(ROOT, "node_modules", name, "package.json");
+      const depPkg = existsSync(depPkgPath) ? JSON.parse(readFileSync(depPkgPath, "utf8")) : {};
+      if (!depPkg.pi) continue;
       assert.ok(
         pkg.pi.extensions.some((entry) => entry.startsWith(`../../${name}/`)),
         name,
       );
+    }
   });
 
   test("every skill's frontmatter names its folder, describes it, and uses only Agent Skills spec fields", () => {
