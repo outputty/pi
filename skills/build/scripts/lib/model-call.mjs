@@ -62,10 +62,20 @@ export function askModel(name, prompt) {
     "-e",
     resolveProviderExtension(),
   ];
-  const reply = execFileSync("pi", [...args, "--model", model, "@" + promptFile, "Answer as the file says."], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: TIMEOUT_MS,
-  });
+  const reply = execFileSync(
+    "pi",
+    [
+      ...args,
+      "--model",
+      model,
+      "@" + promptFile,
+      "Answer as the file says. Do not call any tools or inspect files; answer strictly from the prompt and output only the JSON object.",
+    ],
+    {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: TIMEOUT_MS,
+    },
+  );
   return parseAnswer(reply);
 }

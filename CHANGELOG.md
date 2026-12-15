@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.45.3
+
+### Patch Changes
+
+- Instruct `askModel` in `skills/build/scripts/lib/model-call.mjs` not to call any tools or inspect files so `pi-antigravity` (`agy acp`) classifier calls answer strictly from the prompt and output only the JSON object.
+
 ## 0.45.2
 
 ### Patch Changes

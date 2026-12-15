@@ -576,6 +576,10 @@ describe("the build classifies a ticket", () => {
       hydrogen: "antigravity/gemini-4-hydrogen",
       neon: "antigravity/gemini-4-neon",
     });
+    assert.match(
+      readFileSync(join(BUILD, "lib/model-call.mjs"), "utf8"),
+      /Do not call any tools or inspect files; answer strictly from the prompt and output only the JSON object\./,
+    );
   });
 
   test("unwrap stops on stale drift and otherwise classifies and creates the ticket worktree", () => {
