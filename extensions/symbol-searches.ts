@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 /**
  * Names the TypeScript symbols a shell command searches for, so the search's result can say where each is declared.
  *
@@ -11,10 +13,39 @@
  */
 export function searchedSymbols(command: string): string[] {
   const names = segmentsOf(command)
-    .map(patternOf)
+    .map((segment) => parseSearchSegment(segment)?.pattern)
     .map((pattern) => symbolIn(pattern ?? ""))
     .filter((name): name is string => name !== undefined);
   return [...new Set(names)].slice(0, MAX_SYMBOLS);
+}
+
+/**
+ * Returns the directory a shell search command targets, accounting for leading `cd <dir>`, `git -C <dir> grep`,
+ * or an explicit search path argument, falling back to `cwd`.
+ *
+ * Examples:
+ *   searchedDir("cd /repo/.worktrees/t1 && rg -n stateFor src", "/repo/.worktrees/build-loop") -> "/repo/.worktrees/t1/src"
+ *   searchedDir("git -C /repo/.worktrees/t1 grep stateFor", "/repo/.worktrees/build-loop") -> "/repo/.worktrees/t1"
+ *   searchedDir("rg -n stateFor /repo/.worktrees/t1/src", "/repo/.worktrees/build-loop") -> "/repo/.worktrees/t1/src"
+ */
+export function searchedDir(command: string, cwd: string): string {
+  let currentDir = cwd;
+  for (const words of segmentsOf(command)) {
+    if (words[0] === "cd" && words[1] && words[1] !== "-" && isStaticPath(words[1])) {
+      currentDir = resolve(currentDir, words[1]);
+      continue;
+    }
+    const parsed = parseSearchSegment(words);
+    if (!parsed) continue;
+    const base = parsed.dir && isStaticPath(parsed.dir) ? resolve(currentDir, parsed.dir) : currentDir;
+    if (parsed.targetPath && isStaticPath(parsed.targetPath)) return resolve(base, parsed.targetPath);
+    return base;
+  }
+  return currentDir;
+}
+
+function isStaticPath(value: string): boolean {
+  return !value.startsWith("$") && !value.startsWith("~") && !/[*?[\]]/.test(value);
 }
 
 const MAX_SYMBOLS = 3;
@@ -77,22 +108,62 @@ function segmentsOf(command: string): string[][] {
   return segments;
 }
 
-/** The pattern of an `rg`, `grep` or `git grep` command, or undefined for any other command. */
-function patternOf(words: string[]): string | undefined {
-  const start = words[0] === "git" && words[1] === "grep" ? 2 : SEARCHES.has(words[0]) ? 1 : -1;
-  // Only a text search has a pattern to answer.
-  if (start < 0) return undefined;
-  for (let at = start; at < words.length; at++) {
-    const word = words[at];
-    // -e and -- name the pattern outright.
-    if (word === "-e" || word === "--regexp" || word === "--") return words[at + 1];
-    if (word.startsWith("--regexp=")) return word.slice("--regexp=".length);
-    // An option that takes a value skips that value too.
-    if (VALUE_OPTIONS.has(word)) at++;
-    if (word.startsWith("-")) continue;
-    return word;
+/** Returns the index after `grep` and any `-C <dir>` for `git [-C <dir>] grep`, else undefined. */
+function gitGrepOffset(words: string[]): { start: number; dir?: string } | undefined {
+  if (words[0] !== "git") return undefined;
+  let at = 1;
+  let dir: string | undefined;
+  while (at < words.length) {
+    if (words[at] === "-C" && words[at + 1]) {
+      dir = words[at + 1];
+      at += 2;
+      continue;
+    }
+    if (words[at] === "grep") return { start: at + 1, dir };
+    return undefined;
   }
   return undefined;
+}
+
+/** Extracts the search pattern, optional `git -C` dir, and first path argument from an `rg`, `grep`, or `git grep` command. */
+function parseSearchSegment(words: string[]): { pattern?: string; dir?: string; targetPath?: string } | undefined {
+  const gitGrep = gitGrepOffset(words);
+  const start = gitGrep ? gitGrep.start : SEARCHES.has(words[0]) ? 1 : -1;
+  // Only a text search has a pattern to answer.
+  if (start < 0) return undefined;
+  let pattern: string | undefined;
+  let targetPath: string | undefined;
+  let afterDoubleDash = false;
+  for (let at = start; at < words.length; at++) {
+    const word = words[at];
+    if (!afterDoubleDash && word === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    // -e and --regexp name the pattern outright.
+    if (!afterDoubleDash && (word === "-e" || word === "--regexp")) {
+      if (pattern === undefined) pattern = words[at + 1];
+      at++;
+      continue;
+    }
+    if (!afterDoubleDash && word.startsWith("--regexp=")) {
+      if (pattern === undefined) pattern = word.slice("--regexp=".length);
+      continue;
+    }
+    // An option that takes a value skips that value too.
+    if (!afterDoubleDash && VALUE_OPTIONS.has(word)) {
+      at++;
+      continue;
+    }
+    if (!afterDoubleDash && word.startsWith("-")) continue;
+    if (pattern === undefined) {
+      pattern = word;
+    } else if (targetPath === undefined) {
+      targetPath = word;
+      break;
+    }
+  }
+  return { pattern, dir: gitGrep?.dir, targetPath };
 }
 
 /** The identifier a pattern searches for, with word bounds and a call's parenthesis taken off, or undefined. */

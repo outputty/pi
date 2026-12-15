@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.43.3
+
+### Patch Changes
+
+- Resolve each edited, queried, or searched file's git worktree root in `extensions/lsp.ts` and `extensions/symbol-searches.ts` (with bounded LRU server eviction and an optional `worktree` parameter on `lsp`) so inline builds in `.worktrees/build-loop` receive edit-time TypeScript diagnostics and working LSP lookups inside sibling `.worktrees/ticket-*` worktrees; tighten mid-edit test/check guidance in `skills/ticket/SKILL.md`; and swap `build` and `build-loop` sessions from Hydrogen to `antigravity-acp/gemini-4-neon` (`medium` thinking).
+
 ## 0.43.2
 
 ### Patch Changes

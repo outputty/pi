@@ -20,20 +20,27 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { searchedSymbols } from "./symbol-searches.ts";
+import { searchedDir, searchedSymbols } from "./symbol-searches.ts";
 import { type Diagnostic, TypeScriptServer } from "./typescript-server.ts";
 
 const ACTIONS = ["find", "symbols", "def", "refs", "impls", "hover", "callers", "callees"] as const;
 type Action = (typeof ACTIONS)[number];
 
-interface LspInput {
+export interface LspInput {
   action: Action;
   file?: string;
   name?: string;
+  worktree?: string;
+}
+
+/** A resolved git worktree/repo root and repo-relative TypeScript file path. */
+export interface CheckedTarget {
+  repo: string;
+  file: string;
 }
 
 interface Position {
@@ -230,7 +237,7 @@ class Lookup {
       []) as DocumentSymbol[];
     const declared = flattenSymbols(tree).find((symbol) => symbol.name === name);
     if (declared && !firstUse) return { textDocument, position: declared.selectionRange.start };
-    return { textDocument, position: firstUseOf(join(this.server.repo, file), name) };
+    return { textDocument, position: firstUseOf(this.server.repo, file, name) };
   }
 }
 
@@ -274,13 +281,14 @@ export function searchReport(declared: Map<string, string[]>): string | undefine
   );
 }
 
-/** Returns the position of the first code line in `path` that names `name`. */
-function firstUseOf(path: string, name: string): Position {
+/** Returns the position of the first code line in `file` under `repo` that names `name`. */
+function firstUseOf(repo: string, file: string, name: string): Position {
+  const path = join(repo, file);
   const word = new RegExp("\\b" + name.replace(/[$]/g, "\\$&") + "\\b");
   const lines = readFileSync(path, "utf8").split("\n");
   const line = lines.findIndex((text) => !/^\s*(\/\/|\/\*|\*)/.test(text) && word.test(text));
   // The name must appear in the file the caller pointed at; anything else is a wrong file or a typo.
-  if (line < 0) throw new Error("no '" + name + "' in " + relative(process.cwd(), path));
+  if (line < 0) throw new Error("no '" + name + "' in " + file);
   return { line, character: lines[line].search(word) };
 }
 
@@ -371,15 +379,66 @@ function importersOf(repo: string, file: string): string[] {
     .slice(0, 50);
 }
 
-/** Returns the repo-relative TypeScript file an edit or write changes, or undefined for any other call. */
-function checkedFile(repo: string, toolName: string, input: { path?: unknown }): string | undefined {
+const MAX_SERVERS = 3;
+
+/**
+ * Walks up from `targetPath` to the nearest git checkout or worktree root (`.git` directory or worktree pointer file),
+ * or returns undefined when none exists.
+ */
+export function worktreeRootOf(targetPath: string): string | undefined {
+  let dir =
+    existsSync(targetPath) && statSync(targetPath).isDirectory() ? resolve(targetPath) : dirname(resolve(targetPath));
+  while (true) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+/**
+ * Resolves the worktree/repo root and repo-relative TypeScript file an `edit` or `write` changes, or undefined for
+ * any other call or non-project file.
+ *
+ * Handles inline builds where the session stays in `.worktrees/build-loop` while editing absolute paths inside a
+ * sibling `.worktrees/ticket-<n>` worktree.
+ */
+export function checkedTarget(cwd: string, toolName: string, input: { path?: unknown }): CheckedTarget | undefined {
   // Only edit and write change files; every other tool leaves them as they were.
   if (toolName !== "edit" && toolName !== "write") return undefined;
-  const path = String(input.path ?? "");
-  const file = isAbsolute(path) ? relative(repo, path) : path;
-  // The server checks TypeScript files inside the repo; scratch files under tmp/ are no part of the project.
-  if (!CHECKED_FILE.test(file) || file.startsWith("..") || file.startsWith("tmp/")) return undefined;
-  return file;
+  const raw = String(input.path ?? "");
+  if (!raw) return undefined;
+  const abs = isAbsolute(raw) ? resolve(raw) : resolve(cwd, raw);
+  const repo = worktreeRootOf(abs) ?? cwd;
+  const file = relative(repo, abs);
+  // The server checks TypeScript files inside the repo/worktree; scratch files under tmp/ or node_modules are skipped.
+  if (
+    !CHECKED_FILE.test(file) ||
+    file.startsWith("..") ||
+    file.startsWith("tmp/") ||
+    file.split("/").includes("node_modules")
+  ) {
+    return undefined;
+  }
+  return { repo, file };
+}
+
+/**
+ * Resolves the target worktree/repo root and normalized repo-relative `file` for an `lsp` tool call.
+ *
+ * Accepts repo-relative paths (in `cwd` or `input.worktree`) as well as absolute or `../` sibling-worktree paths.
+ */
+export function resolveLspTarget(cwd: string, input: LspInput): { repo: string; input: LspInput } {
+  const baseRepo = input.worktree ? resolve(cwd, input.worktree) : cwd;
+  if (!input.file) {
+    const repo = input.worktree ? (worktreeRootOf(baseRepo) ?? baseRepo) : cwd;
+    return { repo, input };
+  }
+  const abs = isAbsolute(input.file) ? resolve(input.file) : resolve(baseRepo, input.file);
+  const repo =
+    isAbsolute(input.file) || input.file.startsWith("..") || input.worktree ? (worktreeRootOf(abs) ?? baseRepo) : cwd;
+  const file = relative(repo, abs);
+  return { repo, input: { ...input, file } };
 }
 
 /** Returns a required input, or raises naming it. */
@@ -392,14 +451,44 @@ function required(value: string | undefined, field: string): string {
 /** Registers the `lsp` tool and stops each session's servers when it ends. */
 export default function orchestrateLsp(pi: ExtensionAPI): void {
   const servers = new Map<string, Promise<TypeScriptServer>>();
+  const before = new Map<string, { repo: string; files: string[]; errors: Map<string, Diagnostic[]> }>();
+  const stopServer = (entry: Promise<TypeScriptServer>) => {
+    void entry.then(
+      (server) => server.stop(),
+      () => undefined,
+    );
+  };
+  const evictStaleServers = (keepRepo: string) => {
+    const activeRepos = new Set<string>([keepRepo]);
+    for (const pending of before.values()) activeRepos.add(pending.repo);
+    for (const [repo, entry] of [...servers]) {
+      if (!activeRepos.has(repo) && !existsSync(repo)) {
+        servers.delete(repo);
+        stopServer(entry);
+      }
+    }
+    while (servers.size > MAX_SERVERS) {
+      const oldest = [...servers.keys()].find((repo) => !activeRepos.has(repo));
+      if (!oldest) break;
+      const entry = servers.get(oldest)!;
+      servers.delete(oldest);
+      stopServer(entry);
+    }
+  };
   const serverFor = (repo: string) => {
-    if (servers.has(repo)) return servers.get(repo)!;
+    const existing = servers.get(repo);
+    if (existing) {
+      servers.delete(repo);
+      servers.set(repo, existing);
+      return existing;
+    }
     // A start that fails is forgotten, so the next call starts again once the repo has its tsc.
     const started = TypeScriptServer.start(repo).catch((error: Error) => {
-      servers.delete(repo);
+      if (servers.get(repo) === started) servers.delete(repo);
       throw error;
     });
     servers.set(repo, started);
+    evictStaleServers(repo);
     return started;
   };
   pi.registerTool({
@@ -409,7 +498,7 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
       "Navigates TypeScript and JavaScript code by symbol name through the repo's TypeScript 7 server; other languages need their own server or rg: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. Results are file:line:column, 1-based.",
     promptSnippet: "Navigate TypeScript code by symbol name: definitions, references, callers, callees, types",
     promptGuidelines: [
-      "Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file's declarations (symbols). Name the symbol and a file it is declared or used in; never pass a line or column.",
+      "Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file's declarations (symbols). Name the symbol and a file it is declared or used in; never pass a line or column. When working in another worktree, pass the file's absolute path or set worktree.",
       "Trust what lsp returns: read only the lines it points to rather than searching again. Use rg for strings, logs, docs and config, and for files outside the TypeScript project.",
     ],
     parameters: Type.Object({
@@ -420,33 +509,44 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
             "find: declarations whose name matches name, across the repo. symbols: file's declarations. def, refs, impls, hover, callers, callees: of the symbol name in file",
         },
       ),
-      file: Type.Optional(Type.String({ description: "Repo-relative file that declares or uses the symbol" })),
+      file: Type.Optional(
+        Type.String({ description: "Repo-relative or absolute path to a file that declares or uses the symbol" }),
+      ),
       name: Type.Optional(Type.String({ description: "The symbol's name, such as stateFor; the query for find" })),
+      worktree: Type.Optional(
+        Type.String({
+          description:
+            "Worktree or repo directory to query when outside the session's cwd (optional when file is absolute)",
+        }),
+      ),
     }),
-    execute: async (_id, input: LspInput, _signal, _onUpdate, ctx) => {
-      const text = await new Lookup(await serverFor(ctx.cwd)).run(input);
+    execute: async (_id, rawInput: LspInput, _signal, _onUpdate, ctx) => {
+      const { repo, input } = resolveLspTarget(ctx.cwd, rawInput);
+      const text = await new Lookup(await serverFor(repo)).run(input);
       return { content: [{ type: "text", text }], details: {} };
     },
   });
-  const before = new Map<string, { files: string[]; errors: Map<string, Diagnostic[]> }>();
   // Before the change runs, the errors in the file and its importers are what the change is measured against.
   pi.on("tool_call", async (event, ctx) => {
-    const file = checkedFile(ctx.cwd, event.toolName, event.input as { path?: unknown });
-    if (!file) return;
-    const server = await serverFor(ctx.cwd).catch(() => undefined);
+    const target = checkedTarget(ctx.cwd, event.toolName, event.input as { path?: unknown });
+    if (!target) return;
+    const server = await serverFor(target.repo).catch(() => undefined);
     // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
     if (!server) return;
-    const files = [file, ...importersOf(ctx.cwd, file)];
+    const files = [target.file, ...importersOf(target.repo, target.file)];
     const errors = new Map<string, Diagnostic[]>();
     for (const each of files)
-      errors.set(each, existsSync(join(ctx.cwd, each)) ? errorsOf(await server.diagnostics(each)) : []);
-    before.set(event.toolCallId, { files, errors });
+      errors.set(each, existsSync(join(target.repo, each)) ? errorsOf(await server.diagnostics(each)) : []);
+    before.set(event.toolCallId, { repo: target.repo, files, errors });
   });
   // A text search for a symbol ends with where the symbol is declared and its type, the read that usually follows.
-  const answerSearch = async (event: { input: Record<string, unknown>; isError: boolean }, repo: string) => {
-    const names = searchedSymbols(String(event.input.command ?? ""));
+  const answerSearch = async (event: { input: Record<string, unknown>; isError: boolean }, cwd: string) => {
+    const command = String(event.input.command ?? "");
+    const names = searchedSymbols(command);
     // A search for no single symbol, or one that failed, is left as it came back.
     if (names.length === 0 || event.isError) return undefined;
+    const searchDir = searchedDir(command, cwd);
+    const repo = worktreeRootOf(searchDir) ?? (existsSync(searchDir) ? searchDir : cwd);
     const server = await serverFor(repo).catch(() => undefined);
     // A repo without TypeScript 7's tsc has no server to ask.
     if (!server) return undefined;
@@ -464,11 +564,11 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     before.delete(event.toolCallId);
     // A call measured before it ran, that changed its file, is the one to report on.
     if (!was || event.isError) return;
-    const server = await serverFor(ctx.cwd);
+    const server = await serverFor(was.repo);
     const fresh: Located[] = [];
     const remaining: Located[] = [];
     for (const each of was.files) {
-      const now = existsSync(join(ctx.cwd, each)) ? errorsOf(await server.diagnostics(each)) : [];
+      const now = existsSync(join(was.repo, each)) ? errorsOf(await server.diagnostics(each)) : [];
       for (const diagnostic of newDiagnostics(was.errors.get(each) ?? [], now)) fresh.push({ file: each, diagnostic });
       for (const diagnostic of now) remaining.push({ file: each, diagnostic });
     }
@@ -476,7 +576,12 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     return { content: [...event.content, { type: "text", text: report }] };
   });
   pi.on("session_shutdown", async () => {
-    for (const server of servers.values()) (await server).stop();
+    for (const entry of servers.values()) {
+      await entry.then(
+        (server) => server.stop(),
+        () => undefined,
+      );
+    }
     servers.clear();
   });
 }

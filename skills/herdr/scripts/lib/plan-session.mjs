@@ -70,7 +70,7 @@ const CASES = {
       label: "",
       placement: "agents",
       worktree: "ticket-" + request.ticket,
-      model: HYDROGEN,
+      model: NEON,
       thinking: "medium",
       prompt: buildPrompt(request, request.ticket),
     };
@@ -82,7 +82,7 @@ const CASES = {
       label: "",
       placement: "agents",
       worktree: "build-loop",
-      model: HYDROGEN,
+      model: NEON,
       thinking: "medium",
       prompt: buildPrompt(request, ""),
     };
