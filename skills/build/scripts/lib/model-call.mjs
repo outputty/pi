@@ -6,16 +6,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-const PROVIDER_ENTRY = join("pi-antigravity-acp-provider", "extensions", "index.ts");
+const PROVIDER_ENTRY = join("pi-antigravity", "src", "index.ts");
 
 export const MODELS = {
-  hydrogen: "antigravity-acp/gemini-4-hydrogen",
-  neon: "antigravity-acp/gemini-4-neon",
+  hydrogen: "antigravity/gemini-4-hydrogen",
+  neon: "antigravity/gemini-4-neon",
 };
 
 const TIMEOUT_MS = 15 * 60 * 1000;
 
-/** Finds the installed Antigravity ACP provider extension across local, hoisted, and global pi npm directories. */
+/** Finds the installed Antigravity provider extension across local, hoisted, and global pi npm directories. */
 function resolveProviderExtension() {
   const candidates = [
     join(PACKAGE_ROOT, "node_modules", PROVIDER_ENTRY),

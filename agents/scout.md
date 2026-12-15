@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Read-only Hydrogen medium codebase and research scout. Spawn in parallel for bounded read-only file audits, research questions, or finding triage without editing files.
-model: antigravity-acp/gemini-4-hydrogen
+model: antigravity/gemini-4-hydrogen
 thinking: medium
 run_in_background: true
 prompt_mode: append

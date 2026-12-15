@@ -39,26 +39,14 @@ describe("init's check script reports pi's config and adds only what is missing"
       fallbackSubagent: "none",
       widgetMode: "off",
     });
-    const antigravity = JSON.parse(readFileSync(join(agentDir, "antigravity-acp-provider/config.json"), "utf8"));
-    assert.deepEqual(antigravity, {
-      toolActivity: "full",
-      disabledTools: [
-        "view_file",
-        "write_to_file",
-        "replace_file_content",
-        "multi_replace_file_content",
-        "read_file",
-        "write_file",
-      ],
-    });
     for (const machine of after.machine) assert.equal(typeof machine.fix, "string", machine.check);
     assert.deepEqual(
       after.machine.map((entry) => entry.check),
       [
         "pi package @outputty/pi",
         "herdr pi integration",
-        "model antigravity-acp/gemini-4-neon",
-        "model antigravity-acp/gemini-4-hydrogen",
+        "model antigravity/gemini-4-neon",
+        "model antigravity/gemini-4-hydrogen",
       ],
     );
   });
@@ -80,8 +68,6 @@ describe("init's check script reports pi's config and adds only what is missing"
     assert.equal(after.config.find((entry) => entry.key === "maxSubagentDepth").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "defaultJoinMode").state, "differs");
     assert.equal(after.config.find((entry) => entry.key === "backgroundByDefault").state, "ok");
-    assert.equal(after.config.find((entry) => entry.key === "toolActivity").state, "ok");
-    assert.equal(after.config.find((entry) => entry.key === "disabledTools").state, "ok");
     const written = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
     assert.equal(written["claude-bridge"].type, "oauth");
     assert.equal(written["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");

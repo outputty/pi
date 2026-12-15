@@ -33,19 +33,6 @@ const CONFIG_ENTRIES = [
   { file: "subagents.json", key: ["toolDescriptionMode"], value: "compact" },
   { file: "subagents.json", key: ["fallbackSubagent"], value: "none" },
   { file: "subagents.json", key: ["widgetMode"], value: "off" },
-  { file: "antigravity-acp-provider/config.json", key: ["toolActivity"], value: "full" },
-  {
-    file: "antigravity-acp-provider/config.json",
-    key: ["disabledTools"],
-    value: [
-      "view_file",
-      "write_to_file",
-      "replace_file_content",
-      "multi_replace_file_content",
-      "read_file",
-      "write_file",
-    ],
-  },
 ];
 
 /** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */
@@ -75,14 +62,14 @@ function readMachineChecks() {
     },
     { check: "herdr pi integration", ok: /^pi: current\b/m.test(herdr), fix: "herdr integration install pi" },
     {
-      check: "model antigravity-acp/gemini-4-neon",
-      ok: /^antigravity-acp\s+gemini-4-neon\s/m.test(models),
-      fix: "in pi: /login, then Google Antigravity (ACP)",
+      check: "model antigravity/gemini-4-neon",
+      ok: /^antigravity\s+gemini-4-neon\s/m.test(models),
+      fix: "in pi: /login antigravity (or agy login)",
     },
     {
-      check: "model antigravity-acp/gemini-4-hydrogen",
-      ok: /^antigravity-acp\s+gemini-4-hydrogen\s/m.test(models),
-      fix: "in pi: /login, then Google Antigravity (ACP)",
+      check: "model antigravity/gemini-4-hydrogen",
+      ok: /^antigravity\s+gemini-4-hydrogen\s/m.test(models),
+      fix: "in pi: /login antigravity (or agy login)",
     },
   ];
 }

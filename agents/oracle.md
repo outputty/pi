@@ -1,7 +1,7 @@
 ---
 name: oracle
 description: "Rare last-resort Neon high-effort reasoning agent for two modes only: (1) unresolved cross-cutting HALT/principles conflicts or twice-failed blockers during a build (never routine review findings or local fixes), and (2) headless auto re-planning of a drifted or halted ticket via the plan skill's Auto mode."
-model: antigravity-acp/gemini-4-neon
+model: antigravity/gemini-4-neon
 thinking: high
 run_in_background: true
 persist_session: true

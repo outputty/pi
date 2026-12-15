@@ -1489,31 +1489,11 @@ describe("XState v5 machines, traffic-light blockable tickets, and collapsible r
     appActor.stop();
   });
 
-  test("TodoParamsSchema and RespondParamsSchema project cleanly through pi-antigravity-acp-provider without unsupported keywords", async () => {
-    const schemaSrc = join(ROOT, "node_modules/pi-antigravity-acp-provider/src/mcp/schema.ts");
-    assert.equal(existsSync(schemaSrc), true, "expected installed pi-antigravity-acp-provider schema projector");
-    const tmpSchema = join(tmpdir(), `outputty-antigravity-schema-${process.pid}-${Date.now()}.ts`);
-    copyFileSync(schemaSrc, tmpSchema);
-    try {
-      const { projectToolSchema } = await import(tmpSchema);
-      const todoProjection = projectToolSchema(TodoParamsSchema);
-      assert.equal(
-        "schema" in todoProjection,
-        true,
-        `todo schema omitted by Antigravity: ${JSON.stringify(todoProjection)}`,
-      );
-      assert.equal(todoProjection.schema.type, "object");
-      assert.equal(todoProjection.schema.properties.metadata.type, "object");
-      assert.equal(todoProjection.schema.properties.metadata.additionalProperties, true);
-
-      const respondProjection = projectToolSchema(RespondParamsSchema);
-      assert.equal(
-        "schema" in respondProjection,
-        true,
-        `respond schema omitted by Antigravity: ${JSON.stringify(respondProjection)}`,
-      );
-    } finally {
-      unlinkSync(tmpSchema);
-    }
+  test("TodoParamsSchema and RespondParamsSchema are valid JSON Schema objects for pi-antigravity MCP bridge", () => {
+    assert.equal(TodoParamsSchema.type, "object");
+    assert.equal(TodoParamsSchema.properties.metadata.type, "object");
+    assert.equal(TodoParamsSchema.properties.metadata.additionalProperties, true);
+    assert.equal(RespondParamsSchema.type, "object");
+    assert.equal(typeof RespondParamsSchema.properties, "object");
   });
 });

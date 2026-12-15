@@ -137,11 +137,11 @@ describe("outputty loads as a pi package", () => {
   });
 });
 
-test("subagent model strings use Gemini antigravity-acp models without @effort syntax", () => {
+test("subagent model strings use Gemini antigravity models without @effort syntax", () => {
   for (const name of ["build"]) {
     const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
-    assert.doesNotMatch(text, /(claude-bridge|antigravity-acp)\/[a-z0-9.-]+@(low|medium|high)/, name);
-    assert.match(text, /antigravity-acp\/gemini-[a-z0-9.-]+:(low|medium|high)/, name);
+    assert.doesNotMatch(text, /(claude-bridge|antigravity)\/[a-z0-9.-]+@(low|medium|high)/, name);
+    assert.match(text, /antigravity\/gemini-[a-z0-9.-]+:(low|medium|high)/, name);
   }
 });
 
@@ -184,7 +184,7 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
 
   test("reviewer and scout are read-only on Hydrogen medium (with todo disallowed), and oracle is unified Neon high for rulings and auto re-planning", () => {
     for (const name of ["reviewer", "scout"]) {
-      assert.equal(field(name, "model"), "antigravity-acp/gemini-4-hydrogen", name);
+      assert.equal(field(name, "model"), "antigravity/gemini-4-hydrogen", name);
       assert.equal(field(name, "thinking"), "medium", name);
       assert.equal(field(name, "tools"), "read, grep, find, ls, bash", name);
       const denied = field(name, "disallowed_tools").split(", ");
@@ -195,7 +195,7 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
     assert.match(reviewerBody, /Do not create `todo` items/);
     assert.match(reviewerBody, /Edit nothing in the worktree/);
 
-    assert.equal(field("oracle", "model"), "antigravity-acp/gemini-4-neon");
+    assert.equal(field("oracle", "model"), "antigravity/gemini-4-neon");
     assert.equal(field("oracle", "thinking"), "high");
     assert.equal(field("oracle", "persist_session"), "true");
     assert.equal(field("oracle", "tools"), "read, grep, find, ls, bash, edit, write");
@@ -204,7 +204,7 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
     assert.match(oracleBody, /Mode 2: Auto re-planning/);
     assert.match(oracleBody, /Read the `plan` skill \(from `<available_skills>`\) first/);
     const buildSkill = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
-    assert.match(buildSkill, /antigravity-acp\/gemini-4-neon:high/);
+    assert.match(buildSkill, /antigravity\/gemini-4-neon:high/);
     assert.doesNotMatch(buildSkill, /claude-bridge|gemini-4-carbon/);
     assert.match(buildSkill, /the repo's pre-push hook checks format and lint on the files the push sends/);
     assert.match(buildSkill, /Run no knip and no full `pnpm check`: knip is a task of its own/);
@@ -556,21 +556,18 @@ describe("the skills name pi's tools, not another harness's or removed extension
 
   test("every agent, skill, and script runs on Gemini with no Claude model calls", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
-    assert.match(build, /\*\*Build session \(this session\)\*\*: `antigravity-acp\/gemini-4-neon`/);
+    assert.match(build, /\*\*Build session \(this session\)\*\*: `antigravity\/gemini-4-neon`/);
     assert.match(
       build,
-      /\*\*Specialist reviewers\*\*: `Agent\(\{ subagent_type: "reviewer", \.\.\. \}\)` on `antigravity-acp\/gemini-4-hydrogen:medium`/,
+      /\*\*Specialist reviewers\*\*: `Agent\(\{ subagent_type: "reviewer", \.\.\. \}\)` on `antigravity\/gemini-4-hydrogen:medium`/,
     );
     assert.match(
       build,
-      /\*\*Oracle \(rare last-resort rulings & auto re-planning\)\*\*: `Agent\(\{ subagent_type: "oracle", \.\.\. \}\)` on `antigravity-acp\/gemini-4-neon:high`/,
+      /\*\*Oracle \(rare last-resort rulings & auto re-planning\)\*\*: `Agent\(\{ subagent_type: "oracle", \.\.\. \}\)` on `antigravity\/gemini-4-neon:high`/,
     );
-    assert.match(
-      readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"),
-      /^model: antigravity-acp\/gemini-4-hydrogen$/m,
-    );
-    assert.match(readFileSync(join(ROOT, "agents/scout.md"), "utf8"), /^model: antigravity-acp\/gemini-4-hydrogen$/m);
-    assert.match(readFileSync(join(ROOT, "agents/oracle.md"), "utf8"), /^model: antigravity-acp\/gemini-4-neon$/m);
+    assert.match(readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"), /^model: antigravity\/gemini-4-hydrogen$/m);
+    assert.match(readFileSync(join(ROOT, "agents/scout.md"), "utf8"), /^model: antigravity\/gemini-4-hydrogen$/m);
+    assert.match(readFileSync(join(ROOT, "agents/oracle.md"), "utf8"), /^model: antigravity\/gemini-4-neon$/m);
 
     const walk = (dir) => {
       const files = [];

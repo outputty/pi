@@ -44,7 +44,7 @@ describe("the herdr session script starts each case by its rules", () => {
     assert.equal(started.kind, "pi");
     assert.equal(started.name, "plan-1769");
     assert.equal(started.worktree, "plan-1769");
-    assert.deepEqual(started.args, ["--name", "plan-1769", "--model", "antigravity-acp/gemini-4-neon"]);
+    assert.deepEqual(started.args, ["--name", "plan-1769", "--model", "antigravity/gemini-4-neon"]);
     assert.equal(started.prompt, "/skill:plan 1769 Why: a ruling is open. What: decide it.");
     // A ticket with neither a send-back comment nor a Problem line has no reason to give.
     const dir = mkdtempSync(join(tmpdir(), "empty-ticket-"));
@@ -73,7 +73,7 @@ describe("the herdr session script starts each case by its rules", () => {
       "--name",
       "shop-builder-2",
       "--model",
-      "antigravity-acp/gemini-4-neon",
+      "antigravity/gemini-4-neon",
       "--thinking",
       "medium",
     ]);
@@ -88,7 +88,7 @@ describe("the herdr session script starts each case by its rules", () => {
       "--name",
       "plan-2145",
       "--model",
-      "antigravity-acp/gemini-4-neon",
+      "antigravity/gemini-4-neon",
       "--fork",
       "/runs/planner/session.jsonl",
     ]);
@@ -129,7 +129,7 @@ describe("the herdr session script starts each case by its rules", () => {
     assert.equal(session(["orchestrator", "--agents", "shop-orchestrator"]).status, "exists");
     const started = session(["orchestrator", "--agents", "x"]);
     assert.equal(started.name, "shop-orchestrator");
-    assert.deepEqual(started.args, ["--name", "shop-orchestrator", "--model", "antigravity-acp/gemini-4-hydrogen"]);
+    assert.deepEqual(started.args, ["--name", "shop-orchestrator", "--model", "antigravity/gemini-4-hydrogen"]);
   });
 
   test("a plan session with --base records the target base branch and includes it in the prompt", () => {
@@ -155,19 +155,19 @@ describe("the herdr session script starts each case by its rules", () => {
       "--name",
       "research-cache",
       "--model",
-      "antigravity-acp/gemini-4-neon",
+      "antigravity/gemini-4-neon",
       "--thinking",
       "high",
     ]);
     const proto = session(["proto", "--slug", "export", "--idea", "csv export", "--agents", "x"]);
-    assert.deepEqual(proto.args, ["--name", "proto-export", "--model", "antigravity-acp/gemini-4-hydrogen"]);
+    assert.deepEqual(proto.args, ["--name", "proto-export", "--model", "antigravity/gemini-4-hydrogen"]);
   });
 
   test("a build loop names no ticket, so the build takes every buildable one, and it needs its feature branch", () => {
     const started = session(["build-loop", "--feature", "feature/x", "--agents", "x"]);
     assert.equal(started.worktree, "build-loop");
     assert.equal(started.prompt, "/skill:build Feature branch: feature/x");
-    assert.deepEqual(started.args.slice(2), ["--model", "antigravity-acp/gemini-4-neon", "--thinking", "medium"]);
+    assert.deepEqual(started.args.slice(2), ["--model", "antigravity/gemini-4-neon", "--thinking", "medium"]);
     assert.throws(() => session(["build-loop", "--agents", "x"]), /needs --feature/);
   });
 });
@@ -573,8 +573,8 @@ describe("the build classifies a ticket", () => {
       findings: [],
     });
     assert.deepEqual(call.MODELS, {
-      hydrogen: "antigravity-acp/gemini-4-hydrogen",
-      neon: "antigravity-acp/gemini-4-neon",
+      hydrogen: "antigravity/gemini-4-hydrogen",
+      neon: "antigravity/gemini-4-neon",
     });
   });
 

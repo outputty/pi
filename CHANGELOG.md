@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.45.2
+
+### Patch Changes
+
+- Migrate from `pi-antigravity-acp-provider` (`antigravity-acp/...`, `extensions/index.ts`) to `pi-antigravity` (`antigravity/...`, `src/index.ts`) across `package.json`, agents, skills, `model-call.mjs`, `plan-session.mjs`, `init/scripts/check.mjs`, `extensions/context-cap.ts`, `README.md`, and tests.
+
 ## 0.45.1
 
 ### Patch Changes

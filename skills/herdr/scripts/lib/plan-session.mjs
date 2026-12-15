@@ -1,7 +1,7 @@
 /** Plans a pi session in Herdr: name, tab, worktree, model, thinking level, and first message. */
 
-export const NEON = "antigravity-acp/gemini-4-neon";
-export const HYDROGEN = "antigravity-acp/gemini-4-hydrogen";
+export const NEON = "antigravity/gemini-4-neon";
+export const HYDROGEN = "antigravity/gemini-4-hydrogen";
 
 /** Collapses runs of whitespace and newlines to a single space. */
 export function flatten(text) {

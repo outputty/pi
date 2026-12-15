@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Read-only specialist PR reviewer on Hydrogen medium. Spawn one per .pi/skills/review-<axis>/SKILL.md in parallel to audit a PR diff or folder against the specialist lens and shared code.md bar without editing files.
-model: antigravity-acp/gemini-4-hydrogen
+model: antigravity/gemini-4-hydrogen
 thinking: medium
 run_in_background: true
 prompt_mode: append

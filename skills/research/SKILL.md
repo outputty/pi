@@ -7,7 +7,7 @@ description: 'Researches a topic with many agents, grills the user until every b
 
 Turns a topic into a source-verified reference document `docs/research/<slug>.md` (opened as a PR) so `/plan` decides from evidence instead of guesses. `<slug>` is the topic in kebab case.
 
-**Edit scope:** End at the research document PR (tickets stay with planning). Run on `antigravity-acp/gemini-4-neon` with `--thinking high`.
+**Edit scope:** End at the research document PR (tickets stay with planning). Run on `antigravity/gemini-4-neon` with `--thinking high`.
 
 ## 1. Think before researching
 

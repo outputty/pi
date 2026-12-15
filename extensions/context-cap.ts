@@ -4,7 +4,7 @@
  *    never re-read 450-600k tokens per turn.
  * 2. Provides `compact_session` and enforces compaction before starting a new ticket (never between stack layers of
  *    the same ticket) so sequential multi-ticket builds start each new ticket with a clean context.
- * 3. Bounds serialized compaction payloads on `antigravity-acp` via `session_before_compact` so summarization prompts
+ * 3. Bounds serialized compaction payloads on `antigravity` via `session_before_compact` so summarization prompts
  *    never exceed Antigravity ACP's 180,000-byte single-request limit.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -13,9 +13,9 @@ import { Type } from "typebox";
 const DEFAULT_CAP = 200_000;
 
 /**
- * Total byte ceiling for a single `antigravity-acp` compaction request's conversation + instructions + previous summary.
+ * Total byte ceiling for a single `antigravity` compaction request's conversation + instructions + previous summary.
  *
- * Leaves ~25 KB of guaranteed headroom below `pi-antigravity-acp-provider`'s 180,000-byte `MAX_PROMPT_BYTES` cap for
+ * Leaves ~25 KB of guaranteed headroom below Antigravity ACP's 180,000-byte single-request cap for
  * Pi's summarization system/user prompt templates and ACP framing.
  */
 export const ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES = 155_000;
@@ -557,7 +557,7 @@ export default function orchestrateContextCap(
   });
 
   pi.on("session_before_compact", (event, ctx) => {
-    if (ctx.model?.provider !== "antigravity-acp") return;
+    if (ctx.model?.provider !== "antigravity") return;
     fitCompactionPreparation(event.preparation, event.customInstructions);
   });
 

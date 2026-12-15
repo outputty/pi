@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import orchestrateContextCap, {
@@ -16,20 +16,11 @@ import orchestrateContextCap, {
 } from "../extensions/context-cap.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
+const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity/src/index.ts");
 
-// A sandbox agent folder holding only the Antigravity provider's auth entry, so the real model answers and no user package loads.
+// A sandbox agent folder with compaction settings so the real model answers and no user package loads.
 function sandboxAgentDir() {
   const agentDir = mkdtempSync(join(tmpdir(), "outputty-cap-"));
-  const auth = JSON.parse(readFileSync(join(homedir(), ".pi/agent/auth.json"), "utf8"));
-  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ "antigravity-acp": auth["antigravity-acp"] }));
-  const providerSource = join(homedir(), ".pi/agent/antigravity-acp-provider");
-  const providerTarget = join(agentDir, "antigravity-acp-provider");
-  mkdirSync(providerTarget, { recursive: true, mode: 0o700 });
-  const geminiSource = join(providerSource, "gemini");
-  if (existsSync(geminiSource)) symlinkSync(geminiSource, join(providerTarget, "gemini"));
-  const configSource = join(providerSource, "config.json");
-  if (existsSync(configSource)) copyFileSync(configSource, join(providerTarget, "config.json"));
   writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 0 } }));
   return agentDir;
 }
@@ -39,7 +30,7 @@ function sandboxAgentDir() {
 function promptPi(env, message) {
   const extensions = ["-e", ANTIGRAVITY, "-e", join(ROOT, "extensions/context-cap.ts")];
   const args = ["--mode", "rpc", "--no-session", "--no-extensions", ...extensions];
-  const child = spawn("pi", [...args, "--model", "antigravity-acp/gemini-4-neon"], {
+  const child = spawn("pi", [...args, "--model", "antigravity/gemini-4-neon"], {
     env: { ...process.env, ...env },
   });
   const events = [];
@@ -228,7 +219,7 @@ test("compact_session runs on agent_settled, wakes automatically, and guards new
   );
 });
 
-test("fitCompactionPreparation bounds huge antigravity-acp transcripts below 180KB while leaving other providers untouched", async () => {
+test("fitCompactionPreparation bounds huge antigravity transcripts below 180KB while leaving other providers untouched", async () => {
   const bigSkill = `<skill name="build">\n${"rule line\n".repeat(2500)}</skill>\n\nFeature branch: feature/consistency-pass`;
   const messages = [{ role: "user", content: bigSkill }];
   for (let i = 0; i < 180; i++) {
@@ -277,10 +268,10 @@ test("fitCompactionPreparation bounds huge antigravity-acp transcripts below 180
   assert.equal(untouched.messagesToSummarize.length, messages.length);
   assert.equal(untouched.previousSummary.length, preparation.previousSummary.length);
 
-  // antigravity-acp bounds messages and previousSummary strictly below ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES (<180KB).
+  // antigravity bounds messages and previousSummary strictly below ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES (<180KB).
   await handlers.session_before_compact(
     { preparation, customInstructions: "Keep ticket queue" },
-    { model: { provider: "antigravity-acp" } },
+    { model: { provider: "antigravity" } },
   );
   const fittedBytes = preparation.messagesToSummarize.reduce(
     (sum, msg) => sum + estimateSerializedMessageBytes(msg),
