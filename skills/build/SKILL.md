@@ -30,7 +30,7 @@ Each turn ends on one line when waiting or done:
 
 ## Models and subagents
 
-- **Build session (this session) & orchestrator**: `antigravity-acp/gemini-4-hydrogen` (`medium` thinking for build sessions, started by the `herdr` skill).
+- **Build session (this session)**: `antigravity-acp/gemini-4-neon` (`medium` thinking, started by the `herdr` skill); **orchestrator**: `antigravity-acp/gemini-4-hydrogen`.
 - **Specialist reviewers**: `Agent({ subagent_type: "reviewer", ... })` on `antigravity-acp/gemini-4-hydrogen:medium` (read-only, background, one per `.pi/skills/review-<axis>/SKILL.md`, spawned in parallel in one turn; grouped completion wakes this session once; create no `todo` items).
 - **Oracle (rare last-resort rulings & auto re-planning)**: `Agent({ subagent_type: "oracle", ... })` on `antigravity-acp/gemini-4-neon:high` (background; target `0` ruling calls on most tickets — used **only** for unresolved cross-cutting `VERDICT: HALT` / `principles.md` conflicts, twice-failed blockers, or headless `auto` re-planning).
 - **No `builder` or `review` coordinator subagents**: build, review synthesis, validation, fixes, and merges happen directly in this session.

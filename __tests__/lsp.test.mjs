@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
-import orchestrateLsp from "../extensions/lsp.ts";
+import orchestrateLsp, { checkedTarget, resolveLspTarget, worktreeRootOf } from "../extensions/lsp.ts";
+import { searchedDir, searchedSymbols } from "../extensions/symbol-searches.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
@@ -271,6 +272,161 @@ describe("a text search for a symbol ends with where it is declared and its type
     assert.equal(await searched("rg -n memory src"), undefined);
     assert.equal(await searched("rg -n stateFor src", true), undefined);
   });
+});
+
+describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search hints from their own worktree", () => {
+  const mainRepo = makeRepo();
+  const git = (args, cwd = mainRepo) => {
+    const res = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
+      cwd,
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+  };
+  git(["commit", "-q", "-m", "init"]);
+
+  const buildLoop = join(mainRepo, ".worktrees", "build-loop");
+  const ticketWt = join(mainRepo, ".worktrees", "ticket-1");
+  git(["worktree", "add", "-q", buildLoop, "-b", "build-loop"]);
+  git(["worktree", "add", "-q", ticketWt, "-b", "ticket-1"]);
+
+  // Add a file that exists ONLY in ticket-1 (absent in build-loop), reproducing inline builds.
+  writeFileSync(
+    join(ticketWt, "src/ticket-only.ts"),
+    'import { stateFor } from "./engine.ts";\n\nexport function ticketOnlyHelper(id: string): string {\n  return stateFor(id);\n}\n',
+  );
+  writeFileSync(
+    join(ticketWt, "src/ticket-caller.ts"),
+    'import { ticketOnlyHelper } from "./ticket-only.ts";\n\nexport const used = ticketOnlyHelper("ok");\n',
+  );
+  git(["add", "src/ticket-only.ts", "src/ticket-caller.ts"], ticketWt);
+
+  const loaded = loadTool();
+  after(() => loaded.session_shutdown());
+
+  test("checkedTarget, resolveLspTarget, worktreeRootOf, and searchedDir resolve sibling worktrees", () => {
+    const absFile = join(ticketWt, "src/ticket-only.ts");
+    assert.equal(worktreeRootOf(absFile), ticketWt);
+    assert.deepEqual(checkedTarget(buildLoop, "edit", { path: absFile }), {
+      repo: ticketWt,
+      file: "src/ticket-only.ts",
+    });
+    assert.equal(checkedTarget(buildLoop, "write", { path: join(ticketWt, "tmp/scratch.ts") }), undefined);
+    assert.deepEqual(resolveLspTarget(buildLoop, { action: "refs", file: absFile, name: "ticketOnlyHelper" }), {
+      repo: ticketWt,
+      input: { action: "refs", file: "src/ticket-only.ts", name: "ticketOnlyHelper" },
+    });
+    assert.deepEqual(resolveLspTarget(buildLoop, { action: "find", name: "ticketOnlyHelper", worktree: ticketWt }), {
+      repo: ticketWt,
+      input: { action: "find", name: "ticketOnlyHelper", worktree: ticketWt },
+    });
+    assert.equal(searchedDir(`cd ${ticketWt} && rg -n 'ticketOnlyHelper' src`, buildLoop), join(ticketWt, "src"));
+    assert.equal(searchedDir(`git -C ${ticketWt} grep -n ticketOnlyHelper`, buildLoop), ticketWt);
+    assert.deepEqual(searchedSymbols(`git -C ${ticketWt} grep -n ticketOnlyHelper`), ["ticketOnlyHelper"]);
+  });
+
+  test(
+    "editing an absolute path in a sibling worktree from build-loop reports TypeScript diagnostics",
+    { timeout: 60_000 },
+    async () => {
+      const absFile = join(ticketWt, "src/ticket-only.ts");
+      const event = { toolName: "edit", toolCallId: "wt-edit-1", input: { path: absFile } };
+      await loaded.tool_call(event, { cwd: buildLoop });
+      writeFileSync(
+        absFile,
+        'import { stateFor } from "./engine.ts";\n\nexport function ticketOnlyHelper(id: number): string {\n  return stateFor(String(id));\n}\n',
+      );
+      const result = await loaded.tool_result(
+        { ...event, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false },
+        { cwd: buildLoop },
+      );
+      assert.ok(result, "expected TypeScript diagnostic footer on sibling worktree edit");
+      assert.match(
+        result.content.at(-1).text,
+        /^TypeScript after this change, in src\/ticket-only\.ts and the 1 file that imports it: 1 new error\./,
+      );
+      assert.match(result.content.at(-1).text, /src\/ticket-caller\.ts:3 TS2345/);
+
+      // Fix the caller so subsequent tests see a clean worktree.
+      const fixEvent = {
+        toolName: "edit",
+        toolCallId: "wt-edit-2",
+        input: { path: join(ticketWt, "src/ticket-caller.ts") },
+      };
+      await loaded.tool_call(fixEvent, { cwd: buildLoop });
+      writeFileSync(
+        join(ticketWt, "src/ticket-caller.ts"),
+        'import { ticketOnlyHelper } from "./ticket-only.ts";\n\nexport const used = ticketOnlyHelper(42);\n',
+      );
+      const fixed = await loaded.tool_result(
+        { ...fixEvent, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false },
+        { cwd: buildLoop },
+      );
+      assert.match(fixed.content.at(-1).text, /no errors\.$/);
+    },
+  );
+
+  test(
+    "lsp tool queries a sibling worktree via absolute file or worktree parameter from build-loop",
+    { timeout: 60_000 },
+    async () => {
+      const refs = await loaded.tool.execute(
+        "call-wt-refs",
+        { action: "refs", file: join(ticketWt, "src/ticket-only.ts"), name: "ticketOnlyHelper" },
+        undefined,
+        undefined,
+        { cwd: buildLoop },
+      );
+      assert.equal(refs.content[0].text, "src/ticket-caller.ts:3:21");
+
+      const found = await loaded.tool.execute(
+        "call-wt-find",
+        { action: "find", name: "ticketOnlyHelper", worktree: ticketWt },
+        undefined,
+        undefined,
+        { cwd: buildLoop },
+      );
+      assert.equal(found.content[0].text, "src/ticket-only.ts:3:17  ticketOnlyHelper");
+    },
+  );
+
+  test(
+    "bash cd <worktree> && rg and git -C <worktree> grep resolve symbols in that worktree",
+    { timeout: 60_000 },
+    async () => {
+      const rgResult = await loaded.tool_result(
+        {
+          toolName: "bash",
+          toolCallId: "wt-rg-1",
+          input: { command: `cd ${ticketWt} && rg -n 'ticketOnlyHelper\\(' src` },
+          content: [{ type: "text", text: "src/ticket-caller.ts:3:..." }],
+          isError: false,
+        },
+        { cwd: buildLoop },
+      );
+      assert.ok(rgResult, "expected lsp declaration hint for cd <worktree> && rg");
+      assert.match(
+        rgResult.content.at(-1).text,
+        /^lsp: ticketOnlyHelper is declared at src\/ticket-only\.ts:3:17  function ticketOnlyHelper\(id: number\): string/,
+      );
+
+      const gitGrepResult = await loaded.tool_result(
+        {
+          toolName: "bash",
+          toolCallId: "wt-gg-1",
+          input: { command: `git -C ${ticketWt} grep -n ticketOnlyHelper` },
+          content: [{ type: "text", text: "src/ticket-caller.ts:3:..." }],
+          isError: false,
+        },
+        { cwd: buildLoop },
+      );
+      assert.ok(gitGrepResult, "expected lsp declaration hint for git -C <worktree> grep");
+      assert.match(
+        gitGrepResult.content.at(-1).text,
+        /^lsp: ticketOnlyHelper is declared at src\/ticket-only\.ts:3:17/,
+      );
+    },
+  );
 });
 
 describe("a session reaches for lsp to navigate code", () => {

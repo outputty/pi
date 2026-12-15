@@ -53,7 +53,7 @@ The build session's tab ends with a PR into a feature branch, and the orchestrat
 flowchart LR
   you([you]) --> plan[plan session<br/>Neon]
   plan -->|ticket| tracker[(the repo's tracker)]
-  tracker --> build[build session, builds & fixes inline<br/>Hydrogen medium]
+  tracker --> build[build session, builds & fixes inline<br/>Neon medium]
   build -->|parallel Agent calls| specialists[reviewer subagents, review-* skills<br/>Hydrogen medium]
   specialists -->|grouped completion| build
   build -.->|HALT / auto re-plan| oracle[oracle subagent<br/>Neon high]
@@ -85,7 +85,7 @@ A build session runs `/skill:build` with the tickets it names, or every buildabl
 
 ### Models
 
-- **Build session (builds, reviews synthesis, fixes, merges) & orchestrator**: `antigravity-acp/gemini-4-hydrogen` (`medium` thinking for build sessions).
+- **Build session (builds, reviews synthesis, fixes, merges)**: `antigravity-acp/gemini-4-neon` (`medium` thinking); **orchestrator**: `antigravity-acp/gemini-4-hydrogen`.
 - **Specialist reviewers (`agents/reviewer.md`)**: `antigravity-acp/gemini-4-hydrogen:medium` (read-only, background, one per `.pi/skills/review-*/SKILL.md`, spawned directly in parallel; create no `todo` items).
 - **Oracle (`agents/oracle.md`)**: `antigravity-acp/gemini-4-neon:high` (rare last-resort escalation only — target `0` calls on most tickets, capped at `1` ruling call per ticket by `extensions/builder-runs.ts` — for unresolved cross-cutting HALT/`principles.md` conflicts, twice-failed blockers, and headless `auto` re-planning).
 - **Plan & research sessions**: `antigravity-acp/gemini-4-neon` (`high` thinking for research).

@@ -55,7 +55,7 @@ describe("the herdr session script starts each case by its rules", () => {
     );
   });
 
-  test("a builder takes the lowest free number, in the agents tab, on Hydrogen at medium thinking, with /skill:build as the first message", () => {
+  test("a builder takes the lowest free number, in the agents tab, on Neon at medium thinking, with /skill:build as the first message", () => {
     const started = session([
       "build",
       "--ticket",
@@ -73,7 +73,7 @@ describe("the herdr session script starts each case by its rules", () => {
       "--name",
       "shop-builder-2",
       "--model",
-      "antigravity-acp/gemini-4-hydrogen",
+      "antigravity-acp/gemini-4-neon",
       "--thinking",
       "medium",
     ]);
@@ -167,7 +167,7 @@ describe("the herdr session script starts each case by its rules", () => {
     const started = session(["build-loop", "--feature", "feature/x", "--agents", "x"]);
     assert.equal(started.worktree, "build-loop");
     assert.equal(started.prompt, "/skill:build Feature branch: feature/x");
-    assert.deepEqual(started.args.slice(2), ["--model", "antigravity-acp/gemini-4-hydrogen", "--thinking", "medium"]);
+    assert.deepEqual(started.args.slice(2), ["--model", "antigravity-acp/gemini-4-neon", "--thinking", "medium"]);
     assert.throws(() => session(["build-loop", "--agents", "x"]), /needs --feature/);
   });
 });

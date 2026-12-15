@@ -576,7 +576,7 @@ describe("the skills name pi's tools, not another harness's or removed extension
   test("every agent, skill, and script runs on Gemini with no Claude model calls", () => {
     const build = readFileSync(join(SKILLS, "build/SKILL.md"), "utf8");
     const ticket = readFileSync(join(SKILLS, "ticket/SKILL.md"), "utf8");
-    assert.match(build, /\*\*Build session \(this session\) & orchestrator\*\*: `antigravity-acp\/gemini-4-hydrogen`/);
+    assert.match(build, /\*\*Build session \(this session\)\*\*: `antigravity-acp\/gemini-4-neon`/);
     assert.match(
       build,
       /\*\*Specialist reviewers\*\*: `Agent\(\{ subagent_type: "reviewer", \.\.\. \}\)` on `antigravity-acp\/gemini-4-hydrogen:medium`/,
