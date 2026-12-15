@@ -21,10 +21,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { searchedDir, searchedSymbols } from "./symbol-searches.ts";
+import { cdTargetOf, searchedDir, searchedSymbols } from "./symbol-searches.ts";
 import { type Diagnostic, TypeScriptServer } from "./typescript-server.ts";
 
 const ACTIONS = ["find", "symbols", "def", "refs", "impls", "hover", "callers", "callees"] as const;
@@ -118,19 +118,55 @@ class Lookup {
 
   async run(input: LspInput): Promise<string> {
     if (input.action === "find") return this.find(required(input.name, "name"));
-    const file = required(input.file, "file");
-    // tsc --lsp answers TypeScript and JavaScript; another language needs its own server, or rg.
-    if (!SERVED_EXTENSION.test(file))
-      throw new Error(
-        "lsp answers TypeScript and JavaScript files only; " + file + " needs its language's server or rg",
-      );
-    if (input.action === "symbols") return this.symbols(file);
+    if (input.action === "symbols") {
+      const file = assertServedFile(required(input.file, "file"));
+      return this.symbols(file);
+    }
     const name = required(input.name, "name");
-    if (input.action === "refs") return this.refs(file, name);
-    if (input.action === "def") return this.locations("textDocument/definition", file, name, true);
-    if (input.action === "impls") return this.locations("textDocument/implementation", file, name, false);
-    if (input.action === "hover") return this.hover(file, name);
-    return this.calls(input.action, file, name);
+    if (input.file) {
+      const file = assertServedFile(input.file);
+      return this.runInFile(input.action, file, name);
+    }
+    const locations = await this.declarationLocations(name);
+    if (input.action === "def") return listPlaces(this.server.repo, locations);
+    const files = [
+      ...new Set(
+        locations
+          .map((location) => relative(this.server.repo, fileURLToPath((location.uri ?? location.targetUri)!)))
+          .filter((file) => SERVED_EXTENSION.test(file)),
+      ),
+    ];
+    if (files.length === 0) throw new Error("lsp found no declaration of '" + name + "'; pass file to resolve a use");
+    if (files.length === 1) return this.runInFile(input.action, files[0], name);
+    const results: string[] = [];
+    for (const file of files) {
+      const output = await this.runInFile(input.action, file, name);
+      if (output === "(none)") continue;
+      if (input.action === "hover") results.push(file + ":\n" + output);
+      else results.push(...output.split("\n"));
+    }
+    if (results.length === 0) return "(none)";
+    return input.action === "hover" ? results.join("\n\n") : [...new Set(results)].sort().join("\n");
+  }
+
+  private async runInFile(action: Exclude<Action, "find" | "symbols">, file: string, name: string): Promise<string> {
+    if (action === "refs") return this.refs(file, name);
+    if (action === "def") return this.locations("textDocument/definition", file, name, true);
+    if (action === "impls") return this.locations("textDocument/implementation", file, name, false);
+    if (action === "hover") return this.hover(file, name);
+    return this.calls(action, file, name);
+  }
+
+  private async declarationLocations(name: string): Promise<Location[]> {
+    this.server.open(anchorFile(this.server.repo));
+    const hits = ((await this.server.request("workspace/symbol", { query: name })) ?? []) as {
+      name: string;
+      location: Location;
+    }[];
+    return hits
+      .filter((hit) => hit.name === name && inRepo(this.server.repo, hit.location.uri!))
+      .slice(0, MAX_DECLARATIONS)
+      .map((hit) => hit.location);
   }
 
   private async find(query: string): Promise<string> {
@@ -145,15 +181,10 @@ class Lookup {
 
   /** Returns each declaration in the repo named exactly `name`, at most three, as `file:line:column  type`. */
   async declarations(name: string): Promise<string[]> {
-    this.server.open(anchorFile(this.server.repo));
-    const hits = ((await this.server.request("workspace/symbol", { query: name })) ?? []) as {
-      name: string;
-      location: Location;
-    }[];
-    const declared = hits.filter((hit) => hit.name === name && inRepo(this.server.repo, hit.location.uri!));
+    const locations = await this.declarationLocations(name);
     const lines: string[] = [];
-    for (const hit of declared.slice(0, MAX_DECLARATIONS))
-      lines.push(listPlaces(this.server.repo, [hit.location]) + "  " + (await this.typeOf(hit.location, name)));
+    for (const location of locations)
+      lines.push(listPlaces(this.server.repo, [location]) + "  " + (await this.typeOf(location, name)));
     return lines;
   }
 
@@ -268,17 +299,21 @@ function inRepo(repo: string, uri: string): boolean {
  */
 export function searchReport(declared: Map<string, string[]>): string | undefined {
   const lines: string[] = [];
+  let firstName: string | undefined;
   for (const [name, places] of declared) {
     // A name with no declaration in the repo is a string, a log line or a library's symbol.
     if (places.length === 0) continue;
+    if (!firstName) firstName = name;
     if (places.length === 1) lines.push("lsp: " + name + " is declared at " + places[0]);
     else lines.push("lsp: " + name + " is declared at:", ...places);
   }
   // Nothing declared means the search was for text, which rg answers alone.
   if (lines.length === 0) return undefined;
-  return [...lines, "lsp refs, callers and hover give a symbol's uses, callers and type without another search."].join(
-    "\n",
-  );
+  const example = firstName ? ` (e.g. lsp({ action: "refs", name: "${firstName}" }))` : "";
+  return [
+    ...lines,
+    "lsp refs, callers and hover give a symbol's uses, callers and type without another search" + example + ".",
+  ].join("\n");
 }
 
 /** Returns the position of the first code line in `file` under `repo` that names `name`. */
@@ -423,27 +458,55 @@ export function checkedTarget(cwd: string, toolName: string, input: { path?: unk
   return { repo, file };
 }
 
+/** Ensures `file` is a TypeScript or JavaScript source file served by `tsc --lsp`. */
+function assertServedFile(file: string): string {
+  // tsc --lsp answers TypeScript and JavaScript; another language needs its own server, or rg.
+  if (!SERVED_EXTENSION.test(file))
+    throw new Error("lsp answers TypeScript and JavaScript files only; " + file + " needs its language's server or rg");
+  return file;
+}
+
 /**
  * Resolves the target worktree/repo root and normalized repo-relative `file` for an `lsp` tool call.
  *
  * Accepts repo-relative paths (in `cwd` or `input.worktree`) as well as absolute or `../` sibling-worktree paths.
+ * When a build-loop session has an `activeWorktree` from recent edits or `cd` commands and no explicit `worktree` or
+ * absolute path is given, routes relative and name-only calls to that active worktree so stale `build-loop` checkouts
+ * never mask ticket files.
  */
-export function resolveLspTarget(cwd: string, input: LspInput): { repo: string; input: LspInput } {
-  const baseRepo = input.worktree ? resolve(cwd, input.worktree) : cwd;
+export function resolveLspTarget(
+  cwd: string,
+  input: LspInput,
+  activeWorktree?: string,
+): { repo: string; input: LspInput } {
+  const useActive =
+    !input.worktree &&
+    Boolean(activeWorktree) &&
+    activeWorktree !== cwd &&
+    existsSync(activeWorktree!) &&
+    (basename(cwd) === "build-loop" ||
+      (Boolean(input.file) &&
+        !isAbsolute(input.file!) &&
+        !input.file!.startsWith("..") &&
+        !existsSync(join(cwd, input.file!)) &&
+        existsSync(join(activeWorktree!, input.file!))));
+  const baseRepo = input.worktree ? resolve(cwd, input.worktree) : useActive ? activeWorktree! : cwd;
   if (!input.file) {
-    const repo = input.worktree ? (worktreeRootOf(baseRepo) ?? baseRepo) : cwd;
+    const repo = input.worktree ? (worktreeRootOf(baseRepo) ?? baseRepo) : baseRepo;
     return { repo, input };
   }
   const abs = isAbsolute(input.file) ? resolve(input.file) : resolve(baseRepo, input.file);
   const repo =
-    isAbsolute(input.file) || input.file.startsWith("..") || input.worktree ? (worktreeRootOf(abs) ?? baseRepo) : cwd;
+    isAbsolute(input.file) || input.file.startsWith("..") || input.worktree
+      ? (worktreeRootOf(abs) ?? baseRepo)
+      : baseRepo;
   const file = relative(repo, abs);
   return { repo, input: { ...input, file } };
 }
 
 /** Returns a required input, or raises naming it. */
 function required(value: string | undefined, field: string): string {
-  // Every action but find takes a file, and every action but symbols takes a name.
+  // symbols needs file; every other action needs name.
   if (!value) throw new Error("lsp needs " + field + " for this action");
   return value;
 }
@@ -452,6 +515,10 @@ function required(value: string | undefined, field: string): string {
 export default function orchestrateLsp(pi: ExtensionAPI): void {
   const servers = new Map<string, Promise<TypeScriptServer>>();
   const before = new Map<string, { repo: string; files: string[]; errors: Map<string, Diagnostic[]> }>();
+  let activeWorktree: string | undefined;
+  const rememberWorktree = (repo: string, cwd: string) => {
+    if (repo !== cwd && existsSync(repo)) activeWorktree = repo;
+  };
   const stopServer = (entry: Promise<TypeScriptServer>) => {
     void entry.then(
       (server) => server.stop(),
@@ -495,33 +562,37 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     name: "lsp",
     label: "LSP",
     description:
-      "Navigates TypeScript and JavaScript code by symbol name through the repo's TypeScript 7 server; other languages need their own server or rg: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. Results are file:line:column, 1-based.",
-    promptSnippet: "Navigate TypeScript code by symbol name: definitions, references, callers, callees, types",
+      "Navigates TypeScript and JavaScript code by symbol name through the repo's TypeScript 7 server (~100-200ms); other languages need their own server or rg: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. `file` is optional for def/refs/impls/hover/callers/callees when the symbol is declared in the repo. Results are file:line:column, 1-based.",
+    promptSnippet: "Navigate TypeScript code by symbol name (refs, callers, def, hover, find, symbols; file optional)",
     promptGuidelines: [
-      "Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file's declarations (symbols). Name the symbol and a file it is declared or used in; never pass a line or column. When working in another worktree, pass the file's absolute path or set worktree.",
-      "Trust what lsp returns: read only the lines it points to rather than searching again. Use rg for strings, logs, docs and config, and for files outside the TypeScript project.",
+      'Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file\'s declarations (symbols). You can call lsp({ action: "refs", name: "myFn" }) or lsp({ action: "callers", name: "myFn" }) directly without knowing the file; pass file only for symbols or local disambiguation, and never pass a line or column. In another worktree, pass worktree or an absolute file path (or omit after editing/cd-ing into that worktree).',
+      "Trust what lsp returns: read only the lines it points to rather than searching again. Use rg for strings, logs, docs, config, regexes, and non-TypeScript files.",
     ],
     parameters: Type.Object({
       action: Type.Union(
         ACTIONS.map((action) => Type.Literal(action)),
         {
           description:
-            "find: declarations whose name matches name, across the repo. symbols: file's declarations. def, refs, impls, hover, callers, callees: of the symbol name in file",
+            "find: declarations matching name across the repo. symbols: file's declarations. def, refs, impls, hover, callers, callees: of symbol name (file optional when declared in repo)",
         },
       ),
       file: Type.Optional(
-        Type.String({ description: "Repo-relative or absolute path to a file that declares or uses the symbol" }),
+        Type.String({
+          description:
+            "Optional repo-relative or absolute path to a file that declares or uses the symbol (required only for symbols)",
+        }),
       ),
       name: Type.Optional(Type.String({ description: "The symbol's name, such as stateFor; the query for find" })),
       worktree: Type.Optional(
         Type.String({
           description:
-            "Worktree or repo directory to query when outside the session's cwd (optional when file is absolute)",
+            "Worktree or repo directory to query when outside the session's cwd (optional when file is absolute or after working in that worktree)",
         }),
       ),
     }),
     execute: async (_id, rawInput: LspInput, _signal, _onUpdate, ctx) => {
-      const { repo, input } = resolveLspTarget(ctx.cwd, rawInput);
+      const { repo, input } = resolveLspTarget(ctx.cwd, rawInput, activeWorktree);
+      rememberWorktree(repo, ctx.cwd);
       const text = await new Lookup(await serverFor(repo)).run(input);
       return { content: [{ type: "text", text }], details: {} };
     },
@@ -530,6 +601,7 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
     const target = checkedTarget(ctx.cwd, event.toolName, event.input as { path?: unknown });
     if (!target) return;
+    rememberWorktree(target.repo, ctx.cwd);
     const server = await serverFor(target.repo).catch(() => undefined);
     // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
     if (!server) return;
@@ -542,11 +614,17 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
   // A text search for a symbol ends with where the symbol is declared and its type, the read that usually follows.
   const answerSearch = async (event: { input: Record<string, unknown>; isError: boolean }, cwd: string) => {
     const command = String(event.input.command ?? "");
+    const movedDir = cdTargetOf(command, cwd);
+    if (movedDir) {
+      const movedRepo = worktreeRootOf(movedDir);
+      if (movedRepo) rememberWorktree(movedRepo, cwd);
+    }
     const names = searchedSymbols(command);
     // A search for no single symbol, or one that failed, is left as it came back.
     if (names.length === 0 || event.isError) return undefined;
     const searchDir = searchedDir(command, cwd);
     const repo = worktreeRootOf(searchDir) ?? (existsSync(searchDir) ? searchDir : cwd);
+    rememberWorktree(repo, cwd);
     const server = await serverFor(repo).catch(() => undefined);
     // A repo without TypeScript 7's tsc has no server to ask.
     if (!server) return undefined;

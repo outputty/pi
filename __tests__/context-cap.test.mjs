@@ -5,8 +5,12 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import orchestrateContextCap, {
+  ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES,
   COMPACT_RESUME_TYPE,
   COMPACT_SESSION_TOOL,
+  estimateSerializedMessageBytes,
+  fitCompactionPreparation,
+  fitMessagesToByteBudget,
   parseUnwrapCommand,
   shouldCompactSession,
 } from "../extensions/context-cap.ts";
@@ -221,6 +225,91 @@ test("compact_session runs on agent_settled, wakes automatically, and guards new
       input: { command: "node ../build/scripts/unwrap.mjs 12 --base feature/a" },
     }),
     undefined,
+  );
+});
+
+test("fitCompactionPreparation bounds huge antigravity-acp transcripts below 180KB while leaving other providers untouched", async () => {
+  const bigSkill = `<skill name="build">\n${"rule line\n".repeat(2500)}</skill>\n\nFeature branch: feature/consistency-pass`;
+  const messages = [{ role: "user", content: bigSkill }];
+  for (let i = 0; i < 180; i++) {
+    messages.push({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "secret reasoning ".repeat(200) },
+        { type: "text", text: `Applying edit #${i} to src/file-${i}.ts` },
+        {
+          type: "toolCall",
+          id: `tc-${i}`,
+          name: "edit",
+          arguments: {
+            path: `/repo/.worktrees/ticket-2401/src/file-${i}.ts`,
+            oldText: `export function oldFn${i}() {\n${"  const x = 1;\n".repeat(120)}}\n`,
+            newText: `export function newFn${i}() {\n${"  const x = 2;\n".repeat(120)}}\n`,
+          },
+        },
+      ],
+    });
+    messages.push({
+      role: "toolResult",
+      toolCallId: `tc-${i}`,
+      content: [{ type: "text", text: `Successfully replaced 1 block.\n${"log line\n".repeat(250)}` }],
+    });
+  }
+
+  const rawBytes = messages.reduce((sum, msg) => sum + estimateSerializedMessageBytes(msg), 0);
+  assert.ok(rawBytes > 400_000, `expected raw transcript >400KB, got ${rawBytes}`);
+
+  const preparation = {
+    messagesToSummarize: messages.map((m) => structuredClone(m)),
+    turnPrefixMessages: [],
+    previousSummary: "Summary ".repeat(4000),
+  };
+
+  const handlers = {};
+  orchestrateContextCap({ on: (event, handler) => (handlers[event] = handler) }, { OUTPUTTY_CONTEXT_CAP: "900000" });
+
+  // Non-antigravity providers are left untouched.
+  const untouched = structuredClone(preparation);
+  await handlers.session_before_compact(
+    { preparation: untouched, customInstructions: "Keep ticket queue" },
+    { model: { provider: "anthropic" } },
+  );
+  assert.equal(untouched.messagesToSummarize.length, messages.length);
+  assert.equal(untouched.previousSummary.length, preparation.previousSummary.length);
+
+  // antigravity-acp bounds messages and previousSummary strictly below ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES (<180KB).
+  await handlers.session_before_compact(
+    { preparation, customInstructions: "Keep ticket queue" },
+    { model: { provider: "antigravity-acp" } },
+  );
+  const fittedBytes = preparation.messagesToSummarize.reduce(
+    (sum, msg) => sum + estimateSerializedMessageBytes(msg),
+    0,
+  );
+  const totalBytes = fittedBytes + Buffer.byteLength(preparation.previousSummary, "utf8");
+  assert.ok(
+    totalBytes < ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES,
+    `expected total < ${ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES}, got ${totalBytes}`,
+  );
+  assert.ok(Buffer.byteLength(preparation.previousSummary, "utf8") <= 20_000);
+  assert.match(
+    preparation.messagesToSummarize[0].content,
+    /<skill name="build">\[skill instructions omitted\]<\/skill>/,
+  );
+  assert.match(preparation.messagesToSummarize[0].content, /Feature branch: feature\/consistency-pass/);
+
+  // Extreme marathon history (>1200 messages) triggers tail retention and stays within a tight budget.
+  const marathon = Array.from({ length: 1200 }, (_, i) => ({
+    role: i % 2 === 0 ? "user" : "toolResult",
+    content: [{ type: "text", text: `turn-${i} ${"payload ".repeat(150)}` }],
+  }));
+  const fittedMarathon = fitMessagesToByteBudget(marathon, 24_000);
+  const marathonBytes = fittedMarathon.reduce((sum, msg) => sum + estimateSerializedMessageBytes(msg), 0);
+  assert.ok(marathonBytes <= 24_000, `expected marathon <= 24000, got ${marathonBytes}`);
+  assert.match(JSON.stringify(fittedMarathon), /turn-1199/);
+  assert.equal(
+    fitCompactionPreparation({ messagesToSummarize: [{ role: "user", content: "tiny" }], turnPrefixMessages: [] }),
+    false,
   );
 });
 

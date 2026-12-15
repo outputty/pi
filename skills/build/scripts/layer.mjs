@@ -12,15 +12,38 @@
  * Why it exists: a 29-layer stack was one hand-typed branch, push, PR and link per layer, and one stack was never linked.
  * Every command reads the state first and does only what is missing, so running it again is safe.
  */
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
-import { ticketClosedBy } from "./lib/closing.mjs";
-import { requireTemplate } from "./lib/pr-body.mjs";
-import { readFileSync } from "node:fs";
 import { print, run } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
 const git = (...args) => run("git", args).trim();
+
+/** The parts every PR body carries, as `.github/PULL_REQUEST_TEMPLATE.md` lays them out. */
+const PR_BODY_PARTS = ["## Problem", "## Assumptions", "## Solution", "How to verify:", "## Attempted", "## Next"];
+
+/** The template parts a PR body lacks, in template order; empty when it has them all. */
+export function missingParts(body) {
+  return PR_BODY_PARTS.filter((part) => !body.split("\n").some((line) => line.trim().startsWith(part)));
+}
+
+/** Refuses a PR body that lacks a part of the template, naming each part it lacks. */
+export function requireTemplate(body, pr) {
+  const missing = missingParts(body);
+  // A body without these parts tells the user nothing of what was done or how to check it.
+  if (missing.length)
+    throw new Error(
+      pr + " lacks " + missing.join(", ") + ": write it in the shape of .github/PULL_REQUEST_TEMPLATE.md",
+    );
+}
+
+/** The ticket number in a "Closes #n" line of a PR body, or null when the body closes none. */
+export function ticketClosedBy(body) {
+  const match = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/i.exec(body || "");
+  return match ? Number(match[1]) : null;
+}
 
 function openPrs() {
   return JSON.parse(
@@ -118,22 +141,24 @@ function merge(number, flags) {
   return { merged: Number(number), into: target, closed };
 }
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    base: { type: "string" },
-    below: { type: "string" },
-    top: { type: "string" },
-    changed: { type: "string" },
-    title: { type: "string" },
-    "body-file": { type: "string" },
-    stack: { type: "boolean" },
-    layer: { type: "string" },
-    into: { type: "string" },
-  },
-});
-const [command, argument] = positionals;
-if (command === "publish") print(publish(values));
-else if (command === "restack") print(restack(values));
-else if (command === "merge") print(merge(argument, values));
-else throw new Error("usage: layer.mjs publish|restack|merge ...");
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      base: { type: "string" },
+      below: { type: "string" },
+      top: { type: "string" },
+      changed: { type: "string" },
+      title: { type: "string" },
+      "body-file": { type: "string" },
+      stack: { type: "boolean" },
+      layer: { type: "string" },
+      into: { type: "string" },
+    },
+  });
+  const [command, argument] = positionals;
+  if (command === "publish") print(publish(values));
+  else if (command === "restack") print(restack(values));
+  else if (command === "merge") print(merge(argument, values));
+  else throw new Error("usage: layer.mjs publish|restack|merge ...");
+}

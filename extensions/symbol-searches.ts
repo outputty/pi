@@ -14,9 +14,40 @@ import { resolve } from "node:path";
 export function searchedSymbols(command: string): string[] {
   const names = segmentsOf(command)
     .map((segment) => parseSearchSegment(segment)?.pattern)
-    .map((pattern) => symbolIn(pattern ?? ""))
-    .filter((name): name is string => name !== undefined);
+    .flatMap((pattern) => symbolsIn(pattern ?? ""));
   return [...new Set(names)].slice(0, MAX_SYMBOLS);
+}
+
+/**
+ * Returns the static directory targeted by a leading `cd <dir>` or `git -C <dir>` in a shell command,
+ * or undefined when the command stays in `cwd`.
+ *
+ * Examples:
+ *   cdTargetOf("cd /repo/.worktrees/t1 && pnpm test", "/repo/.worktrees/build-loop") -> "/repo/.worktrees/t1"
+ *   cdTargetOf("git -C /repo/.worktrees/t1 status", "/repo/.worktrees/build-loop") -> "/repo/.worktrees/t1"
+ *   cdTargetOf("pnpm test", "/repo") -> undefined
+ */
+export function cdTargetOf(command: string, cwd: string): string | undefined {
+  let currentDir = cwd;
+  let moved = false;
+  for (const words of segmentsOf(command)) {
+    if (words[0] === "cd" && words[1] && words[1] !== "-" && isStaticPath(words[1])) {
+      currentDir = resolve(currentDir, words[1]);
+      moved = true;
+      continue;
+    }
+    if (words[0] === "git") {
+      for (let at = 1; at < words.length - 1; at++) {
+        if (words[at] === "-C" && isStaticPath(words[at + 1])) {
+          currentDir = resolve(currentDir, words[at + 1]);
+          moved = true;
+          break;
+        }
+        if (!words[at].startsWith("-")) break;
+      }
+    }
+  }
+  return moved ? currentDir : undefined;
 }
 
 /**
@@ -166,10 +197,21 @@ function parseSearchSegment(words: string[]): { pattern?: string; dir?: string; 
   return { pattern, dir: gitGrep?.dir, targetPath };
 }
 
-/** The identifier a pattern searches for, with word bounds and a call's parenthesis taken off, or undefined. */
-function symbolIn(pattern: string): string | undefined {
-  const bare = pattern.replace(/^\\b/, "").replace(/(\\b|\\?\(|\\s\*\\\(|\\s\*\()$/, "");
-  // A pattern with any other regex or text in it searches for more than one symbol.
-  if (!/^[A-Za-z_$][\w$]{2,}$/.test(bare)) return undefined;
-  return bare;
+const IDENTIFIER = /^[A-Za-z_$][\w$]{2,}$/;
+
+/**
+ * Extracts TypeScript identifier(s) a search pattern targets: either one bare symbol (with optional word bounds or
+ * call parenthesis) or a simple alternation of mixed-case/lowercase identifiers such as `foo|bar` or `\b(foo|bar)\b`.
+ */
+function symbolsIn(pattern: string): string[] {
+  const unwrapped = pattern
+    .replace(/^\\b/, "")
+    .replace(/(\\b|\\?\(|\\s\*\\\(|\\s\*\()$/, "")
+    .replace(/^\(([^()]+)\)$/, "$1");
+  if (!unwrapped) return [];
+  if (!unwrapped.includes("|")) return IDENTIFIER.test(unwrapped) ? [unwrapped] : [];
+  const parts = unwrapped.split("|").map((part) => part.replace(/^\\b|\\b$/g, ""));
+  // All-uppercase alternations like TODO|FIXME are comment tags, not TypeScript symbol lookups.
+  if (parts.length > 8 || parts.some((part) => !IDENTIFIER.test(part) || !/[a-z]/.test(part))) return [];
+  return parts.slice(0, MAX_SYMBOLS);
 }

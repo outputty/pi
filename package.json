@@ -1,7 +1,7 @@
 {
   "name": "@outputty/pi",
-  "version": "0.43.3",
-  "description": "outputty for pi: the plan, build, ticket, create-review-skill and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
+  "version": "0.44.0",
+  "description": "outputty for pi: the plan, build, init and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
   ],
@@ -76,17 +76,14 @@
       "node_modules/pi-web-access/dist"
     ],
     "skills": [
-      "./skills/audit",
       "./skills/build",
       "./skills/charts",
-      "./skills/create-review-skill",
       "./skills/documentation",
       "./skills/herdr",
       "./skills/init",
       "./skills/plan",
       "./skills/prototype",
       "./skills/research",
-      "./skills/ticket",
       "./skills/typescript",
       "../../@outputty/piqa/skills",
       "node_modules/@outputty/piqa/skills"

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import orchestrateLsp, { checkedTarget, resolveLspTarget, worktreeRootOf } from "../extensions/lsp.ts";
-import { searchedDir, searchedSymbols } from "../extensions/symbol-searches.ts";
+import { cdTargetOf, searchedDir, searchedSymbols } from "../extensions/symbol-searches.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity-acp-provider");
@@ -104,6 +104,17 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
     );
     assert.equal(await lsp({ action: "find", name: "MemoryStore" }), "src/memory-store.ts:3:14  MemoryStore");
     assert.equal(await lsp({ action: "symbols", file: "src/memory-store.ts" }), "1  Store\n3  MemoryStore\n  4  read");
+  });
+
+  test("refs, callers, def, impls, and hover work in one shot without passing file when the symbol is declared in the repo", async () => {
+    assert.equal(
+      await lsp({ action: "refs", name: "stateFor" }),
+      ["__tests__/engine.test.ts:3:24", "src/claims.ts:3:23", "src/layer.ts:4:10"].join("\n"),
+    );
+    assert.match(await lsp({ action: "callers", name: "stateFor" }), /src\/layer\.ts:3:17  buildLayer/);
+    assert.equal(await lsp({ action: "def", name: "stateFor" }), "src/engine.ts:1:17");
+    assert.equal(await lsp({ action: "impls", name: "Store" }), "src/memory-store.ts:3:14");
+    assert.match(await lsp({ action: "hover", name: "stateFor" }), /function stateFor\(name: string\): string/);
   });
 
   test("a file outside TypeScript and JavaScript is refused, so another language goes to its own server or rg", async () => {
@@ -272,6 +283,20 @@ describe("a text search for a symbol ends with where it is declared and its type
     assert.equal(await searched("rg -n memory src"), undefined);
     assert.equal(await searched("rg -n stateFor src", true), undefined);
   });
+
+  test(
+    "a multi-symbol identifier alternation gets lsp declaration hints while TODO|FIXME stays skipped",
+    { timeout: 60_000 },
+    async () => {
+      assert.deepEqual(searchedSymbols("rg -n 'stateFor|rounded' src"), ["stateFor", "rounded"]);
+      assert.deepEqual(searchedSymbols("rg -n '\\b(stateFor|rounded)\\b' src"), ["stateFor", "rounded"]);
+      assert.deepEqual(searchedSymbols("rg -n 'TODO|FIXME' src"), []);
+      const result = await searched("rg -n 'stateFor|rounded' src");
+      assert.ok(result);
+      assert.match(result.content.at(-1).text, /lsp: stateFor is declared at src\/engine\.ts:1:17/);
+      assert.match(result.content.at(-1).text, /lsp: rounded is declared at src\/money\.ts:2:17/);
+    },
+  );
 });
 
 describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search hints from their own worktree", () => {
@@ -322,7 +347,12 @@ describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search
     });
     assert.equal(searchedDir(`cd ${ticketWt} && rg -n 'ticketOnlyHelper' src`, buildLoop), join(ticketWt, "src"));
     assert.equal(searchedDir(`git -C ${ticketWt} grep -n ticketOnlyHelper`, buildLoop), ticketWt);
+    assert.equal(cdTargetOf(`cd ${ticketWt} && pnpm vitest run`, buildLoop), ticketWt);
     assert.deepEqual(searchedSymbols(`git -C ${ticketWt} grep -n ticketOnlyHelper`), ["ticketOnlyHelper"]);
+    assert.deepEqual(resolveLspTarget(buildLoop, { action: "refs", name: "ticketOnlyHelper" }, ticketWt), {
+      repo: ticketWt,
+      input: { action: "refs", name: "ticketOnlyHelper" },
+    });
   });
 
   test(
@@ -387,6 +417,16 @@ describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search
         { cwd: buildLoop },
       );
       assert.equal(found.content[0].text, "src/ticket-only.ts:3:17  ticketOnlyHelper");
+
+      // After working in ticket-1, one-shot lsp without file or worktree still resolves inside ticket-1 from build-loop.
+      const autoRefs = await loaded.tool.execute(
+        "call-wt-auto-refs",
+        { action: "refs", name: "ticketOnlyHelper" },
+        undefined,
+        undefined,
+        { cwd: buildLoop },
+      );
+      assert.equal(autoRefs.content[0].text, "src/ticket-caller.ts:3:21");
     },
   );
 

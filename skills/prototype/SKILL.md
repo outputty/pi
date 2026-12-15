@@ -5,54 +5,43 @@ description: 'Prototypes an idea or a ticket on a prototype branch: tests first,
 
 # Prototype an idea on a branch
 
-A prototype shows an idea working before anyone plans it, so planning starts from tests that pass instead of from guesses. Input: an idea, or a ticket number. Output: a branch `prototype/<name>` on GitHub whose tests state every requirement and pass, with every new concept stubbed. `<name>` is the ticket number, or the idea in kebab case.
+Proves an idea or ticket on `prototype/<name>` with passing tests and stubbed unknowns, so planning starts from working code instead of guesses. `<name>` is the ticket number or the idea in kebab case.
 
-## Edit scope
+**Edit scope:** Commit only on `prototype/<name>` (tests included as real tests); change only what tests need; run tests alone (lint, typecheck, and review belong to the build). The ticket's **Base** line is the only ticket edit.
 
-- Commit only on `prototype/<name>`, the tests included as real tests.
-- Change only what the tests need, leaving the rest of the code as it is.
-- End at the pushed `prototype/<name>` branch; the ticket's **Base** line is the only ticket edit.
-- Run the tests alone: lint, typecheck, review and the build-story artifact belong to the build.
+## 1. Think before coding
 
-## What to hand back
+**Pin the real example first. Find the nearest sibling pattern.**
 
-The report in the shape of [references/report.md](references/report.md) (step 19).
+- Read requirements: for a ticket, read its body, labels, and comments (`tracker` skill) - `## Solution` and **Done when** are the requirements; for an idea, the user's words are the requirements.
+- If an idea carries no end-to-end example, ask for one with blocking `ask` (your best guess as option 1).
+- Find the **Sibling** (nearest existing pattern to copy) and start `prototype/<name>` from `main`: `git fetch origin main && git switch -c prototype/<name> origin/main`.
 
-## Steps
+## 2. Goal-driven tests first
 
-1. **Read the requirements.** A ticket: read its body, labels and comments per the `tracker` skill; its `## Solution` and its **Done when** checks are the requirements. An idea: the user's words are the requirements.
-2. **Ask for an end-to-end example when an idea carries none.** Use a blocking `ask`, your best guess as the first option.
-3. **Find the Sibling.**
-4. **Start `prototype/<name>` from `main`.** `git fetch origin main`, then `git switch -c prototype/<name> origin/main`.
-5. **Write the tests first: one per requirement, per the code rules' Tests.** When a requirement changes existing behaviour, change the test that pins it instead of adding one.
-6. **Run them.** Each new or changed test fails, for the reason its requirement names.
-7. **Stop at a test that already passes.** Rewrite it, or report the requirement as already met.
-8. **Commit: `test(prototype): <requirement>`.**
-9. **Wire it.** Make each failing test pass by copying the Sibling's pattern, in the fewest lines. Run the tests after each change, and commit as each test turns green: `feat(prototype): <what works now>`.
-10. **Offer a trial when two existing patterns give about the same diff.** When which is better is unclear, such as the faster one or the cleaner design, name the observable that would decide it and offer a trial.
-11. **On the user's yes, run one trial fork per pattern.** Each is judged on that observable.
-12. **Commit first, then start each fork with `isolation: "worktree"`.** Each gets its own worktree from the last commit.
-13. **Cherry-pick the winning trial's commit from the branch its result names, and remove every fork's worktree.** Without a yes, copy the simpler pattern.
-14. **Take the choice the nearest code or the diff size already settles.** It is no judgement call.
-15. **Stub a test still failing after two attempts.**
-16. **Run the end-to-end example, the user's or the ticket's, on the branch, and keep its real output.** A UI change starts the dev or preview server with `--host 0.0.0.0` and prints its LAN URL.
-17. **Commit everything and publish the branch.** Run `git push -u origin prototype/<name>`, and list the stubs it added with `git diff origin/main...HEAD | grep '^+.*TODO: stub'`, which prints nothing when none is left.
-18. **A ticket: set its Base to the branch.** Write its body with `gh issue view <n> --json body --jq .body > tmp/issue.md`, change its `- Base:` line, then `gh issue edit <n> --body-file tmp/issue.md`.
-19. **Report in the shape of [references/report.md](references/report.md).**
-20. **When the user says it is not what they meant, ask what they expected.** Go again from step 5.
+**Write failing tests before wiring. A test that already passes proves nothing.**
 
-## Guardrails
+- Write real tests first - one per requirement, per the code rules' **Tests**. When changing existing behaviour, update the test that pins it instead of adding a duplicate.
+- Run them: every new or changed test must fail for the reason its requirement names.
+- Stop at any test that already passes: rewrite it or report the requirement as already met.
+- Commit: `test(prototype): <requirement>`.
 
-- Copy and compose the nearest existing pattern, and take the shortest diff that passes the tests.
-- Use the seams, types, abstractions and dependencies the repo already has; a concept it lacks is a stub.
-- Stub a concept the repo lacks: hard-code or fake the smallest thing that makes its test pass, and mark that line exactly `TODO: stub - <what the build must design>`.
+## 3. Simplicity first & surgical wiring
 
-## Glossary
+**Shortest diff that turns tests green. Copy existing seams; stub everything new.**
 
-- **Sibling** - the existing code nearest to the requirement, which the wiring copies.
-- **Stub** - a hard-coded or faked line marked `TODO: stub - <what the build must design>`; a build replaces it.
-- **Seam** - the place in the code where new behaviour plugs in.
-- **Base** - the ticket's line naming the branch the build starts from.
-- **Observable** - the measurement that decides between two patterns, such as run time.
-- **Trial fork** - a subagent that builds one pattern in its own worktree, judged on the observable.
-- **Build-story artifact** - the page a build session publishes about what it built.
+- Wire each failing test by copying the Sibling's pattern in the fewest lines; run tests after each change and commit each green test (`feat(prototype): <what works now>`).
+- Use seams, types, abstractions, and dependencies the repo already has. Never invent a new abstraction in a prototype: hard-code or fake the smallest thing that passes and mark the line `TODO: stub - <what the build must design>`.
+- Stub any test still failing after two attempts.
+- **Ties between two existing patterns**: if nearest code or diff size already settles it, take it without asking. Only when two patterns have similar diff size and an unclear winner, name the deciding **observable** (e.g. run time) and offer a trial:
+  - On yes: commit first, spawn one `isolation: "worktree"` fork per pattern judged on that observable, cherry-pick the winner, and delete every fork's worktree.
+  - On no: copy the simpler pattern.
+
+## 4. Prove, publish & hand back
+
+**Run the real end-to-end example before pushing.**
+
+- Run the end-to-end example (user's or ticket's) on the branch and capture its real output. For UI changes, start the dev/preview server with `--host 0.0.0.0` and print its LAN URL.
+- Push (`git push -u origin prototype/<name>`) and list added stubs (`git diff origin/main...HEAD | grep '^+.*TODO: stub'`).
+- For a ticket, point its `- Base:` line at `prototype/<name>` (`gh issue view <n> --json body --jq .body > tmp/issue.md`, edit, `gh issue edit <n> --body-file tmp/issue.md`).
+- Report in the shape of [references/report.md](references/report.md). If the user says it is not what they meant, ask what they expected and loop from section 2.
