@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import orchestrateBuilderRuns, {
+  ADVISOR_BUILD_GUIDELINE,
+  ADVISOR_IN_BUILD_REFUSED,
   BG_RUN_GUIDELINE,
   BG_TESTS_REFUSED,
   isBackgroundTestOrCheckCall,
+  isBuildSessionName,
   isOracleRulingCall,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
   readsBuildSkill,
   readsPlanSkill,
   rewriteBgRunToolGuidelines,
+  suppressAdvisorGuidelinesForBuild,
 } from "../extensions/builder-runs.ts";
 
 // pi has no way to run one tool call without a model, so this stands in for pi's extension API and keeps the handler.
@@ -18,7 +22,8 @@ function loaded(env = {}) {
   orchestrateBuilderRuns({ on: (event, handler) => (handlers[event] = handler) }, env);
   return {
     handlers,
-    call: (input, toolName = "read", toolCallId = "tc") => handlers.tool_call({ toolName, input, toolCallId }),
+    call: (input, toolName = "read", toolCallId = "tc", ctx = undefined) =>
+      handlers.tool_call({ toolName, input, toolCallId }, ctx),
   };
 }
 
@@ -143,4 +148,50 @@ test("tests and checks are refused in bg_run and bg_run prompt guidelines steer 
   rewriteBgRunToolGuidelines(custom);
   rewriteBgRunToolGuidelines(custom);
   assert.deepEqual(custom.bg_run, [BG_RUN_GUIDELINE, "Keep name short."]);
+});
+
+test("build sessions suppress pi-advisor-flow planning guidelines and refuse ask_advisor while non-build sessions keep it", async () => {
+  assert.equal(isBuildSessionName("laygo-builder-1"), true);
+  assert.equal(isBuildSessionName("builder-2"), true);
+  assert.equal(isBuildSessionName("plan-2433"), false);
+  assert.equal(isBuildSessionName("laygo-orchestrator"), false);
+
+  // Non-build session keeps ask_advisor and its guidelines intact.
+  const nonBuild = loaded();
+  const nonBuildPrompt = {
+    sections: { advisor_invocation_settings: "Advisor invocation settings:\n- Call ask_advisor before planning." },
+    toolGuidelines: { ask_advisor: ["Call ask_advisor with a draft."] },
+  };
+  nonBuild.handlers.before_agent_start({ systemPromptOptions: nonBuildPrompt });
+  assert.ok("advisor_invocation_settings" in nonBuildPrompt.sections);
+  assert.equal(await nonBuild.call({ question: "Review design" }, "ask_advisor", "tc-adv-ok"), undefined);
+
+  // Build session detected via Herdr session name suppresses advisor prompt injection and blocks ask_advisor.
+  const builderCtx = { sessionManager: { getSessionName: () => "laygo-builder-1" } };
+  const build = loaded();
+  const buildPrompt = {
+    sections: {
+      advisor_invocation_settings: "Advisor invocation settings:\n- Before committing to a plan, use ask_advisor.",
+      other: "keep",
+    },
+    toolGuidelines: { ask_advisor: ["Call ask_advisor with a draft."] },
+  };
+  build.handlers.before_agent_start({ systemPromptOptions: buildPrompt }, builderCtx);
+  assert.equal("advisor_invocation_settings" in buildPrompt.sections, false);
+  assert.equal(buildPrompt.sections.other, "keep");
+  assert.deepEqual(buildPrompt.toolGuidelines.ask_advisor, [ADVISOR_BUILD_GUIDELINE]);
+
+  const refused = await build.call({ draft: "5-part plan" }, "ask_advisor", "tc-adv-1", builderCtx);
+  assert.equal(refused?.block, true);
+  assert.equal(refused.reason, ADVISOR_IN_BUILD_REFUSED);
+
+  // Also works when entering a build via unwrap.mjs even without a builder session name.
+  const viaUnwrap = loaded();
+  assert.equal(await viaUnwrap.call({ command: "node scripts/unwrap.mjs 2440 --base feature/x" }, "bash"), undefined);
+  const refusedAfterUnwrap = await viaUnwrap.call({ draft: "plan" }, "ask_advisor", "tc-adv-2");
+  assert.equal(refusedAfterUnwrap?.block, true);
+  assert.equal(refusedAfterUnwrap.reason, ADVISOR_IN_BUILD_REFUSED);
+
+  // Standalone helper safely handles missing sections/toolGuidelines.
+  suppressAdvisorGuidelinesForBuild(undefined);
 });

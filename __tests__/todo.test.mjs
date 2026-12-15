@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { createActor } from "xstate";
@@ -60,7 +62,13 @@ import {
   TOOL_NAME,
   validateCodeExample,
 } from "../extensions/todo/state/task-store.ts";
-import orchestrateTodo, { COMMAND_NAME, parseTodosCommandArg, prepareTodoArguments } from "../extensions/todo.ts";
+import orchestrateTodo, {
+  COMMAND_NAME,
+  parseTodosCommandArg,
+  prepareTodoArguments,
+  RespondParamsSchema,
+  TodoParamsSchema,
+} from "../extensions/todo.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -1479,5 +1487,33 @@ describe("XState v5 machines, traffic-light blockable tickets, and collapsible r
     assert.equal(selectStepsCollapsed(appActor.getSnapshot()), false);
     assert.match(widget.render(100).join("\n"), /Step A/);
     appActor.stop();
+  });
+
+  test("TodoParamsSchema and RespondParamsSchema project cleanly through pi-antigravity-acp-provider without unsupported keywords", async () => {
+    const schemaSrc = join(ROOT, "node_modules/pi-antigravity-acp-provider/src/mcp/schema.ts");
+    assert.equal(existsSync(schemaSrc), true, "expected installed pi-antigravity-acp-provider schema projector");
+    const tmpSchema = join(tmpdir(), `outputty-antigravity-schema-${process.pid}-${Date.now()}.ts`);
+    copyFileSync(schemaSrc, tmpSchema);
+    try {
+      const { projectToolSchema } = await import(tmpSchema);
+      const todoProjection = projectToolSchema(TodoParamsSchema);
+      assert.equal(
+        "schema" in todoProjection,
+        true,
+        `todo schema omitted by Antigravity: ${JSON.stringify(todoProjection)}`,
+      );
+      assert.equal(todoProjection.schema.type, "object");
+      assert.equal(todoProjection.schema.properties.metadata.type, "object");
+      assert.equal(todoProjection.schema.properties.metadata.additionalProperties, true);
+
+      const respondProjection = projectToolSchema(RespondParamsSchema);
+      assert.equal(
+        "schema" in respondProjection,
+        true,
+        `respond schema omitted by Antigravity: ${JSON.stringify(respondProjection)}`,
+      );
+    } finally {
+      unlinkSync(tmpSchema);
+    }
   });
 });

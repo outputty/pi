@@ -1,11 +1,13 @@
 /**
- * Guards build sessions and shell execution against three costly leaks:
+ * Guards build sessions and shell execution against four costly leaks:
  * 1. Refuses inline planning (`read` of `skills/plan/SKILL.md`) once `build` starts, pointing straight at
  *    `skills/herdr/scripts/session.mjs plan`.
- * 2. Caps `oracle` ruling escalations to at most one per ticket (default `1`, never counting headless `auto`
+ * 2. Suppresses `pi-advisor-flow` planning prompts and refuses `ask_advisor` inside build sessions so builders do not
+ *    burn 10+ minutes reading the whole repo to draft a pre-edit plan for a ticket that is already planned.
+ * 3. Caps `oracle` ruling escalations to at most one per ticket (default `1`, never counting headless `auto`
  *    re-planning) so build sessions fix clear local findings and settle routine rulings directly instead of calling
  *    `oracle` on every finding.
- * 3. Rewrites `bg_run`'s system-prompt guideline and refuses running tests, typechecks, linters, formatters, or checks
+ * 4. Rewrites `bg_run`'s system-prompt guideline and refuses running tests, typechecks, linters, formatters, or checks
  *    via `bg_run` so they run synchronously in `bash` instead of as background tasks.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -137,7 +139,48 @@ export function rewriteBgRunToolGuidelines(toolGuidelines: Record<string, string
   }
 }
 
-/** Refuses inline planning, caps repeated `oracle` rulings, and keeps tests/checks synchronous in `bash`. */
+/**
+ * Returns whether a Pi session name identifies a Herdr build pane (`<repo>-builder-<k>`).
+ *
+ * @example
+ * isBuildSessionName("laygo-builder-1") // true
+ * isBuildSessionName("plan-2433") // false
+ */
+export function isBuildSessionName(name: unknown): boolean {
+  return typeof name === "string" && /(?:^|-)builder-\d+$/i.test(name.trim());
+}
+
+/** Guideline replacing `ask_advisor` prompts during build sessions so already-planned tickets execute incrementally. */
+export const ADVISOR_BUILD_GUIDELINE =
+  "Do not call ask_advisor in a build session: the ticket is already planned; edit one subsystem at a time without whole-ticket upfront investigation.";
+
+/** The reason `ask_advisor` is refused inside a build session. */
+export const ADVISOR_IN_BUILD_REFUSED =
+  "Refused: do not call `ask_advisor` inside a build session. " +
+  "The ticket's Solution, Decisions, Done when, and Next files are already the plan - pick the first subsystem, " +
+  "read only the 1-3 files it directly touches, edit, and run its targeted test immediately. " +
+  "Settle routine questions via blocked.md section 1, call `ask` for user-facing choices, or use `oracle` only on HALT/REACHES.";
+
+/**
+ * Strips `pi-advisor-flow` planning prompts during build sessions so builders do not pre-read the whole repo to draft
+ * an upfront advisor plan for an already-planned ticket.
+ *
+ * @example
+ * suppressAdvisorGuidelinesForBuild({ sections: { advisor_invocation_settings: "..." }, toolGuidelines: { ask_advisor: ["..."] } })
+ */
+export function suppressAdvisorGuidelinesForBuild(
+  systemPromptOptions: { sections?: Record<string, string>; toolGuidelines?: Record<string, string[]> } | undefined,
+): void {
+  if (!systemPromptOptions) return;
+  if (systemPromptOptions.sections && "advisor_invocation_settings" in systemPromptOptions.sections) {
+    delete systemPromptOptions.sections.advisor_invocation_settings;
+  }
+  if (systemPromptOptions.toolGuidelines && Array.isArray(systemPromptOptions.toolGuidelines.ask_advisor)) {
+    systemPromptOptions.toolGuidelines.ask_advisor = [ADVISOR_BUILD_GUIDELINE];
+  }
+}
+
+/** Refuses inline planning, suppresses advisor re-planning in builds, caps `oracle` rulings, and keeps tests in `bash`. */
 export default function orchestrateBuilderRuns(
   pi: ExtensionAPI,
   env: Record<string, string | undefined> = process.env,
@@ -148,26 +191,44 @@ export default function orchestrateBuilderRuns(
   let activeTicket: string | null = null;
   const pendingOracleCallIds = new Set<string>();
 
-  pi.on("before_agent_start", (event) => {
+  const detectBuildSession = (ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined) => {
+    if (isBuildSessionName(ctx?.sessionManager?.getSessionName?.())) inBuildSession = true;
+  };
+
+  pi.on("before_agent_start", (event, ctx) => {
+    detectBuildSession(ctx);
     rewriteBgRunToolGuidelines(event.systemPromptOptions?.toolGuidelines);
+    if (inBuildSession) {
+      suppressAdvisorGuidelinesForBuild(
+        event.systemPromptOptions as
+          { sections?: Record<string, string>; toolGuidelines?: Record<string, string[]> } | undefined,
+      );
+    }
   });
 
-  pi.on("session_start", () => {
+  pi.on("session_start", (_event, ctx) => {
+    detectBuildSession(ctx);
     oracleRulingsInTicket = 0;
     activeTicket = null;
     pendingOracleCallIds.clear();
   });
 
-  pi.on("session_compact", () => {
+  pi.on("session_compact", (_event, ctx) => {
+    detectBuildSession(ctx);
     oracleRulingsInTicket = 0;
     pendingOracleCallIds.clear();
   });
 
-  pi.on("tool_call", async (event) => {
+  pi.on("tool_call", async (event, ctx) => {
+    detectBuildSession(ctx);
     const input = (event.input ?? {}) as Record<string, unknown>;
 
     if (isBackgroundTestOrCheckCall(event.toolName, input)) {
       return { block: true, reason: BG_TESTS_REFUSED };
+    }
+
+    if (inBuildSession && event.toolName === "ask_advisor") {
+      return { block: true, reason: ADVISOR_IN_BUILD_REFUSED };
     }
 
     if (event.toolName === "read") {
@@ -182,10 +243,13 @@ export default function orchestrateBuilderRuns(
     if (event.toolName === "bash" || event.toolName === "codemode") {
       const source = event.toolName === "bash" ? input.command : input.code;
       const target = parseUnwrapCommand(source);
-      if (target && !target.isLayer && target.ticket !== activeTicket) {
-        activeTicket = target.ticket;
-        oracleRulingsInTicket = 0;
-        pendingOracleCallIds.clear();
+      if (target) {
+        inBuildSession = true;
+        if (!target.isLayer && target.ticket !== activeTicket) {
+          activeTicket = target.ticket;
+          oracleRulingsInTicket = 0;
+          pendingOracleCallIds.clear();
+        }
       }
       return;
     }
