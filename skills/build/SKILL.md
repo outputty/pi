@@ -5,7 +5,7 @@ description: 'Runs a build of one or more tickets sequentially in this session: 
 
 # Run a build
 
-A build turns a feature's tickets into merged PRs sequentially inside this session: you unwrap each ticket into its worktree, build each layer directly using the `ticket` skill, spawn the repo's parallel specialist `reviewer` subagents directly on each PR, validate and fix their findings yourself, merge each PR into the feature branch, and keep the ledger and reconciliation up to date. GitHub shows progress: a claimed ticket is assigned, a merged one is closed with its PR. Write to the user only to answer a question they asked or to ask one that needs them (via `ask`).
+A build turns a feature's tickets into merged PRs sequentially inside this session: you unwrap each ticket into its worktree, build each layer directly using the `ticket` skill, spawn the repo's parallel read-only specialist `reviewer` subagents directly on each PR, validate and fix their findings yourself under one consolidated follow-up todo, merge each PR into the feature branch, and keep the ledger and reconciliation up to date. GitHub shows progress: a claimed ticket is assigned, a merged one is closed with its PR. Write to the user only to answer a question they asked or to ask one that needs them (via `ask`).
 
 ## Outcomes
 
@@ -31,7 +31,7 @@ Each turn ends on one line when waiting or done:
 ## Models and subagents
 
 - **Build session (this session) & orchestrator**: `antigravity-acp/gemini-4-hydrogen` (`medium` thinking for build sessions, started by the `herdr` skill).
-- **Specialist reviewers**: `Agent({ subagent_type: "reviewer", ... })` on `antigravity-acp/gemini-4-hydrogen:medium` (read-only, background, one per `.pi/skills/review-<axis>/SKILL.md`, spawned in parallel in one turn; grouped completion wakes this session once).
+- **Specialist reviewers**: `Agent({ subagent_type: "reviewer", ... })` on `antigravity-acp/gemini-4-hydrogen:medium` (read-only, background, one per `.pi/skills/review-<axis>/SKILL.md`, spawned in parallel in one turn; grouped completion wakes this session once; create no `todo` items).
 - **Oracle (rare last-resort rulings & auto re-planning)**: `Agent({ subagent_type: "oracle", ... })` on `antigravity-acp/gemini-4-neon:high` (background; target `0` ruling calls on most tickets — used **only** for unresolved cross-cutting `VERDICT: HALT` / `principles.md` conflicts, twice-failed blockers, or headless `auto` re-planning).
 - **No `builder` or `review` coordinator subagents**: build, review synthesis, validation, fixes, and merges happen directly in this session.
 
@@ -68,7 +68,7 @@ Each turn ends on one line when waiting or done:
 ## Guardrails
 
 - Never end a turn with only a status sentence while a step can run: call the next tool in the same turn. End the turn only while background `reviewer`/`oracle` subagents run, `compact_session` is scheduled, or a question waits for the user.
-- Keep the `todo` tree accurate at every transition (tickets, layers, planning, parallel specialist reviews, rulings, fixes, merges): set each item's `plan` as work starts, complete each small subtask immediately with a concise one-paragraph `summary` (why + what) plus a granular before/after production `codeExample` when applicable (never test or doc snippets), incorporate or prune `kind: "fix"` items added live by `reviewer` subagents, and add/edit/delete subsequent pending items when finished work reshapes what remains.
+- Keep the `todo` tree accurate at every transition (tickets, layers, planning, parallel specialist reviews, rulings, fixes, merges): set each item's `plan` as work starts, complete each small subtask immediately with a concise one-paragraph `summary` (why + what) plus a granular before/after production `codeExample` when applicable (never test or doc snippets), consolidate all post-review follow-ups into one single `kind: "fix"` todo item after review finishes (listing every item out rather than creating one todo per finding), and add/edit/delete subsequent pending items when finished work reshapes what remains.
 - Use `respond` (available to both this session and background `reviewer`/`oracle`/`scout` subagents) when sending a concise live update mid-work without ending the turn or adding to LLM context.
 - Keep what enters context small across sequential tickets: compact before each new ticket (not between stack layers), save each ticket once to `tmp/ticket-<n>.md`, batch reads/lookups with `codemode`, keep `read` slices narrow (`<=150` lines), and write text to the user only to answer a question they asked or to ask one that needs them (no Recap unless asked).
 - When the user names more tickets or edits a pending todo item in the modal, incorporate their direction into the `todo` tree and pick/update downstream items accordingly.

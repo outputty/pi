@@ -1,10 +1,12 @@
 /**
- * Guards build sessions against two costly context leaks:
+ * Guards build sessions and shell execution against three costly leaks:
  * 1. Refuses inline planning (`read` of `skills/plan/SKILL.md`) once `build` or `ticket` starts, pointing straight at
  *    `skills/herdr/scripts/session.mjs plan`.
  * 2. Caps `oracle` ruling escalations to at most one per ticket (default `1`, never counting headless `auto`
  *    re-planning) so build sessions fix clear local findings and settle routine rulings directly instead of calling
  *    `oracle` on every finding.
+ * 3. Rewrites `bg_run`'s system-prompt guideline and refuses running tests, typechecks, linters, formatters, or checks
+ *    via `bg_run` so they run synchronously in `bash` instead of as background tasks.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { dirname, join } from "node:path";
@@ -81,7 +83,61 @@ export function getMaxOracleRulings(env: Record<string, string | undefined> = pr
   return parsed;
 }
 
-/** Refuses inline planning and caps repeated `oracle` ruling escalations once a session enters build or ticket execution. */
+/** Guideline replacing `pi-background-tasks`'s default rule that steered test suites into `bg_run`. */
+export const BG_RUN_GUIDELINE =
+  "Use bash (not bg_run) for tests, typechecks, linters, formatters, and checks; reserve bg_run for persistent processes such as dev servers or watchers.";
+
+/** The reason running tests or checks via `bg_run` is refused. */
+export const BG_TESTS_REFUSED =
+  "Refused: do not run tests or checks as a background task (`bg_run`). " +
+  "Run tests, typechecks, linters, formatters, and checks synchronously in `bash` instead; " +
+  "reserve `bg_run` for persistent processes such as dev servers or watchers.";
+
+const WATCH_OR_SERVER = /(?:^|\s)(?:--watch|-w|watch|dev|serve|storybook|start-server)(?=\s|$)/i;
+const TEST_OR_CHECK_RUNNER =
+  /\b(?:vitest|jest|mocha|ava|pytest|playwright|cypress|rspec|phpunit|tsc|tsgo|eslint|oxlint|biome|prettier|knip|ruff|mypy|pyright|flake8|clippy|shellcheck)\b/i;
+const NODE_TEST = /\bnode\s+(?:[^\n|&;]*\s)?--test\b/i;
+const PKG_TEST_OR_CHECK =
+  /\b(?:pnpm|npm|yarn|bun|deno|cargo|go|uv|poetry)\s+(?:run\s+)?(?:test|tests|test:[a-z0-9:_-]+|check|check:[a-z0-9:_-]+|typecheck|type-check|lint|lint:[a-z0-9:_-]+|format|format:[a-z0-9:_-]+|fmt|verify|vet|ci)\b/i;
+
+/**
+ * Returns whether a `bg_run` call attempts to run non-watch tests or checks in the background instead of in `bash`.
+ *
+ * @example
+ * isBackgroundTestOrCheckCall("bg_run", { command: "pnpm vitest run", isAgent: false }) // true
+ * isBackgroundTestOrCheckCall("bg_run", { command: "pnpm dev", isAgent: false }) // false
+ */
+export function isBackgroundTestOrCheckCall(toolName: string, input: Record<string, unknown>): boolean {
+  if (toolName !== "bg_run") return false;
+  if (input.isAgent === true) return false;
+  const command = typeof input.command === "string" ? input.command : "";
+  if (!command.trim()) return false;
+  if (WATCH_OR_SERVER.test(command) && !/\s--run\b/.test(command) && !/\bvitest\s+run\b/i.test(command)) return false;
+  return TEST_OR_CHECK_RUNNER.test(command) || NODE_TEST.test(command) || PKG_TEST_OR_CHECK.test(command);
+}
+
+/**
+ * Rewrites `pi-background-tasks`'s `bg_run` prompt guidelines in place so sessions run tests and checks in `bash`.
+ *
+ * @example
+ * rewriteBgRunToolGuidelines({ bg_run: ["Use bg_run instead of bash for commands expected to run for a long time, such as test suites, dev servers, watchers, or builds."] })
+ */
+export function rewriteBgRunToolGuidelines(toolGuidelines: Record<string, string[]> | undefined): void {
+  if (!toolGuidelines || !Array.isArray(toolGuidelines.bg_run)) return;
+  let replaced = false;
+  toolGuidelines.bg_run = toolGuidelines.bg_run.map((line) => {
+    if (/use bg_run instead of bash/i.test(line)) {
+      replaced = true;
+      return BG_RUN_GUIDELINE;
+    }
+    return line.replace("for scripts, tests, dev servers", "for scripts, dev servers");
+  });
+  if (!replaced && !toolGuidelines.bg_run.includes(BG_RUN_GUIDELINE)) {
+    toolGuidelines.bg_run.unshift(BG_RUN_GUIDELINE);
+  }
+}
+
+/** Refuses inline planning, caps repeated `oracle` rulings, and keeps tests/checks synchronous in `bash`. */
 export default function orchestrateBuilderRuns(
   pi: ExtensionAPI,
   env: Record<string, string | undefined> = process.env,
@@ -91,6 +147,10 @@ export default function orchestrateBuilderRuns(
   let oracleRulingsInTicket = 0;
   let activeTicket: string | null = null;
   const pendingOracleCallIds = new Set<string>();
+
+  pi.on("before_agent_start", (event) => {
+    rewriteBgRunToolGuidelines(event.systemPromptOptions?.toolGuidelines);
+  });
 
   pi.on("session_start", () => {
     oracleRulingsInTicket = 0;
@@ -105,6 +165,10 @@ export default function orchestrateBuilderRuns(
 
   pi.on("tool_call", async (event) => {
     const input = (event.input ?? {}) as Record<string, unknown>;
+
+    if (isBackgroundTestOrCheckCall(event.toolName, input)) {
+      return { block: true, reason: BG_TESTS_REFUSED };
+    }
 
     if (event.toolName === "read") {
       if (readsBuildSkill(input.path)) {

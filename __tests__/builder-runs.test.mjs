@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import orchestrateBuilderRuns, {
+  BG_RUN_GUIDELINE,
+  BG_TESTS_REFUSED,
+  isBackgroundTestOrCheckCall,
   isOracleRulingCall,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
   readsBuildSkill,
   readsPlanSkill,
+  rewriteBgRunToolGuidelines,
 } from "../extensions/builder-runs.ts";
 
 // pi has no way to run one tool call without a model, so this stands in for pi's extension API and keeps the handler.
@@ -85,4 +89,61 @@ test("oracle ruling calls are capped at one per ticket while auto re-planning an
   // Unwrapping a distinct new ticket also resets the budget.
   assert.equal(await call({ command: "node ../build/scripts/unwrap.mjs 11 --base feature/x" }, "bash"), undefined);
   assert.equal(await call(rulingInput, "Agent", "tc-7"), undefined);
+});
+
+test("tests and checks are refused in bg_run and bg_run prompt guidelines steer them to bash", async () => {
+  for (const command of [
+    "pnpm vitest run src/foo.test.ts",
+    "pnpm vitest related src/foo.ts --run --reporter=dot",
+    "pnpm typecheck",
+    "pnpm check",
+    "pnpm format:check && pnpm test",
+    "node --test '__tests__/*.test.mjs'",
+    "npx tsc --noEmit",
+    "oxlint src/",
+    "pytest tests/",
+    "cargo test",
+    "go test ./...",
+  ]) {
+    assert.equal(isBackgroundTestOrCheckCall("bg_run", { command, isAgent: false }), true, command);
+  }
+
+  for (const command of [
+    "pnpm dev",
+    "pnpm vitest --watch",
+    "vite serve",
+    "storybook dev -p 6006",
+    "docker compose up",
+  ]) {
+    assert.equal(isBackgroundTestOrCheckCall("bg_run", { command, isAgent: false }), false, command);
+  }
+  assert.equal(isBackgroundTestOrCheckCall("bg_run", { command: "pnpm test", isAgent: true }), false);
+  assert.equal(isBackgroundTestOrCheckCall("bash", { command: "pnpm test" }), false);
+
+  const { handlers, call } = loaded();
+  const refused = await call({ name: "Run vitest", command: "pnpm vitest run", isAgent: false }, "bg_run", "tc-bg-1");
+  assert.equal(refused?.block, true);
+  assert.equal(refused?.reason, BG_TESTS_REFUSED);
+  assert.equal(
+    await call({ name: "Start dev server", command: "pnpm dev", isAgent: false }, "bg_run", "tc-bg-2"),
+    undefined,
+  );
+
+  const systemPromptOptions = {
+    toolGuidelines: {
+      bg_run: [
+        "Use bg_run instead of bash for commands expected to run for a long time, such as test suites, dev servers, watchers, or builds.",
+        "Always set isAgent: true only when the background task launches an LLM/agent process; set isAgent: false for scripts, tests, dev servers, sleeps, and ordinary shell commands.",
+      ],
+    },
+  };
+  handlers.before_agent_start({ systemPromptOptions });
+  assert.equal(systemPromptOptions.toolGuidelines.bg_run[0], BG_RUN_GUIDELINE);
+  assert.doesNotMatch(systemPromptOptions.toolGuidelines.bg_run[1], /tests,/);
+
+  // Calling rewriteBgRunToolGuidelines directly when no default rule was present prepends BG_RUN_GUIDELINE once.
+  const custom = { bg_run: ["Keep name short."] };
+  rewriteBgRunToolGuidelines(custom);
+  rewriteBgRunToolGuidelines(custom);
+  assert.deepEqual(custom.bg_run, [BG_RUN_GUIDELINE, "Keep name short."]);
 });

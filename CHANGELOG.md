@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.43.2
+
+### Patch Changes
+
+- Keep specialist `reviewer` subagents read-only with `todo` disallowed so the build session consolidates all surviving post-review findings into one single follow-up `kind: "fix"` todo, render PR links in the todo overlay, `/todos`, and modal as compact clickable `PR #<number>` labels instead of the full URL, and keep tests, typechecks, linters, formatters, and checks synchronous in `bash` instead of `bg_run` (rewriting `bg_run`'s prompt guideline and blocking non-watch test/check commands in `bg_run`).
+
 ## 0.43.1
 
 ### Patch Changes

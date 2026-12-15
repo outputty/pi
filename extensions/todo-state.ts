@@ -149,6 +149,19 @@ export function sanitizeTerminalText(text: string): string {
 const MAX_HYPERLINK_URL_LENGTH = 8192;
 const PR_URL_IN_TEXT = /https?:\/\/[^\s)\]>]+?\/pull\/\d+(?:\/[^\s)\]>]*)?/i;
 const PR_REF_IN_TEXT = /\bPR\s*#(\d+)\b|\bPR\s+(\d+)\b/i;
+const PR_NUMBER_IN_URL = /^https?:\/\/[^/?#]+\/[^\s?#]*\/(?:pull|pull-requests|merge_requests)\/(\d+)(?:\/|[?#]|$)/i;
+
+/**
+ * Formats a compact display label for a task URL so PR links render as `PR #<number>` instead of the full URL.
+ *
+ * @example
+ * formatTaskUrlLabel("https://github.com/outputty/laygo/pull/2416") // "PR #2416"
+ */
+export function formatTaskUrlLabel(url: string): string {
+  const match = PR_NUMBER_IN_URL.exec(url);
+  if (match) return `PR #${match[1]}`;
+  return url;
+}
 
 /**
  * Normalizes an optional `http(s)://` URL so stored task links cannot inject terminal escapes or invalid schemes.
