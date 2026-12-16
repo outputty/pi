@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.45.4
+
+### Patch Changes
+
+- Migrate from `pi-antigravity` to `@estebanforge/pi-antigravity-bridge` (`^1.23.4`, `extensions/index.ts`) across `package.json`, `skills/build/scripts/lib/model-call.mjs`, `README.md`, and tests.
+
 ## 0.45.3
 
 ### Patch Changes

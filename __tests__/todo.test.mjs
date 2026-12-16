@@ -1489,7 +1489,7 @@ describe("XState v5 machines, traffic-light blockable tickets, and collapsible r
     appActor.stop();
   });
 
-  test("TodoParamsSchema and RespondParamsSchema are valid JSON Schema objects for pi-antigravity MCP bridge", () => {
+  test("TodoParamsSchema and RespondParamsSchema are valid JSON Schema objects for @estebanforge/pi-antigravity-bridge MCP bridge", () => {
     assert.equal(TodoParamsSchema.type, "object");
     assert.equal(TodoParamsSchema.properties.metadata.type, "object");
     assert.equal(TodoParamsSchema.properties.metadata.additionalProperties, true);

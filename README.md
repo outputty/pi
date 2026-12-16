@@ -24,7 +24,7 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | Package | Gives |
 | --- | --- |
 | `pi-claude-bridge` | Claude models through your Claude Code login |
-| `pi-antigravity` | Gemini Neon and Hydrogen through Google Antigravity |
+| `@estebanforge/pi-antigravity-bridge` | Gemini Neon and Hydrogen through Google Antigravity |
 | `@tintinweb/pi-subagents` | `Agent`, `get_subagent_result`, and `steer_subagent`, loading `reviewer`, `oracle`, and `scout` from `agents/` with background execution and grouped parallel wakeups |
 | `pi-background-tasks` | background shell tasks |
 | `pi-web-access` | `web_search`, `fetch_content` |
@@ -69,7 +69,7 @@ flowchart LR
 - **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/` and `.pi/rules/`. `templates/rules.json` keeps Claude Code's user and repo `.claude/rules/` out of pi; TypeScript rules load through the `typescript` skill.
 - **The `lsp` tool** navigates TypeScript by symbol name: `lsp({ action: "refs", file: "src/engine.ts", name: "stateFor" })` lists every call site as `file:line:column`, tests included; `find`, `symbols`, `def`, `impls`, `hover`, `callers` and `callees` work the same way. It asks the repo's own TypeScript 7 server, `node_modules/.bin/tsc --lsp`, else the global one from `npm install -g typescript@7` in a worktree with no node_modules yet, started on the first call and kept for the session. A `bash` search for one symbol, such as `rg -n 'stateFor\(' src`, ends with `lsp: stateFor is declared at src/engine.ts:1:17  function stateFor(name: string): string`, and a search for text is left as it came back. Every session's rules send symbol lookups to the language server for the code's language, `lsp` for TypeScript and JavaScript, and keep `rg` for text and for languages with no server.
 - **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the build sessions. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
-- **Models** run on Gemini Neon and Hydrogen through Google Antigravity (`pi-antigravity`); `pi-claude-bridge` stays installed if you also use Claude manually in pi.
+- **Models** run on Gemini Neon and Hydrogen through Google Antigravity (`@estebanforge/pi-antigravity-bridge`); `pi-claude-bridge` stays installed if you also use Claude manually in pi.
 - **The tracker** is each repo's own `tracker` skill, which `/skill:init` copies from `templates/skills/tracker/` into the repo's `.agents/skills/tracker/`; pi loads it once you trust the repo. The template files tickets as GitHub issues, each labelled `feature:<slug>` for the feature branch it targets, so a build takes only its feature's tickets and you filter them with `gh issue list --label feature:<slug>`; there is no project board. It can be edited per repo.
 - **GitHub** holds the work as PRs.
 
@@ -97,7 +97,7 @@ The build session settles routine questions itself from the ticket, `principles.
 
 ## Configuration
 
-Subagents run in the background through `@tintinweb/pi-subagents`, configured in `~/.pi/agent/subagents.json` (`backgroundByDefault: true`, `defaultJoinMode: "smart"`, `workflowsEnabled: false`, `schedulingEnabled: false`, `maxSubagentDepth: 1`, `toolDescriptionMode: "compact"`, `fallbackSubagent: "none"`, `widgetMode: "off"` so only the clickable below-editor FleetView renders). Antigravity runs through `pi-antigravity`, which bridges Pi's active tools over a local loopback MCP server so file reads/edits route through Pi's `read`/`write`/`edit` tools with live progress and diffs. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
+Subagents run in the background through `@tintinweb/pi-subagents`, configured in `~/.pi/agent/subagents.json` (`backgroundByDefault: true`, `defaultJoinMode: "smart"`, `workflowsEnabled: false`, `schedulingEnabled: false`, `maxSubagentDepth: 1`, `toolDescriptionMode: "compact"`, `fallbackSubagent: "none"`, `widgetMode: "off"` so only the clickable below-editor FleetView renders). Antigravity runs through `@estebanforge/pi-antigravity-bridge`, which bridges Pi's active tools over a local loopback MCP server so file reads/edits route through Pi's `read`/`write`/`edit` tools with live progress and diffs. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
 
 ```json
 { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
@@ -127,7 +127,7 @@ pi -p --model antigravity/gemini-4-hydrogen "Use the charts skill: read its SKIL
 
 1. **pi** finds the skills through `package.json`'s `pi.skills`, and also picks up `~/.agents/skills/` and the skills other pi packages ship. `init` sets `disable-model-invocation: true`, so the model is not offered it; you run it as `/skill:init`.
 2. **Claude** runs as Claude Code through `pi-claude-bridge`: pi's whole prompt, skill list included, is appended to Claude Code's, and pi's tools reach it as `mcp__custom-tools__*`. Claude Code's own skills and plugins stay out because of `CLAUDE_CODE_SAFE_MODE` (see [Configuration](#configuration)); without it, the output style of a Claude Code plugin reached the model in testing.
-3. **Gemini Neon** runs through `pi-antigravity` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
+3. **Gemini Neon** runs through `@estebanforge/pi-antigravity-bridge` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
 4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `Agent`, `todo`, `ask`, `lsp`.
 
 ## Skills

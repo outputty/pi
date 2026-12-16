@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-const PROVIDER_ENTRY = join("pi-antigravity", "src", "index.ts");
+const PROVIDER_ENTRY = join("@estebanforge", "pi-antigravity-bridge", "extensions", "index.ts");
 
 export const MODELS = {
   hydrogen: "antigravity/gemini-4-hydrogen",

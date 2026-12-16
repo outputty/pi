@@ -8,7 +8,7 @@ import orchestrateLsp, { checkedTarget, resolveLspTarget, worktreeRootOf } from 
 import { cdTargetOf, searchedDir, searchedSymbols } from "../extensions/symbol-searches.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity/src/index.ts");
+const ANTIGRAVITY = join(ROOT, "node_modules/@estebanforge/pi-antigravity-bridge/extensions/index.ts");
 
 // A TypeScript 7 repo: engine.ts declares stateFor and the Store interface; layer.ts, claims.ts and a test call
 // stateFor; MemoryStore implements Store. It borrows this package's node_modules for TypeScript 7's tsc.

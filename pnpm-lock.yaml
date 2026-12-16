@@ -11,6 +11,9 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: '*'
         version: 1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+      '@estebanforge/pi-antigravity-bridge':
+        specifier: ^1.23.4
+        version: 1.23.4(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(zod@4.6.7)
       '@outputty/piqa':
         specifier: ^0.11.0
         version: 0.11.0(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(typebox@1.4.8)
@@ -20,9 +23,6 @@ importers:
       '@tintinweb/pi-subagents':
         specifier: ^0.27.0
         version: 0.27.0(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(typebox@1.4.8)
-      pi-antigravity:
-        specifier: ^0.17.0
-        version: 0.17.0(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(typebox@1.4.8)
       pi-background-tasks:
         specifier: ^2.6.10
         version: 2.6.10(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(typebox@1.4.8)
@@ -307,6 +307,29 @@ packages:
   '@earendil-works/pi-tui@1.8.0':
     resolution: {integrity: sha512-e3h1m8G9t3D7YlbqjqrukVurH6aAuzzSepNbyP6b8xsyvxEUNe4IKLbxXKMd5g6nHhwbvgZmp8LeKdFZVan6gw==}
     engines: {node: '>=22.19.0'}
+
+  '@estebanforge/pi-antigravity-bridge@1.23.4':
+    resolution: {integrity: sha512-/4icxat0NFcvgikDCEAR9nqd8YhO9TlRWl/6gBDIZt4ZKQn1J/DmjPSsJl7BT9eGchPNC1+nHXqLI1LjXjlPug==}
+    peerDependencies:
+      '@earendil-works/pi-coding-agent': ^1.9.0
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent':
+        optional: true
+
+  '@estebanforge/pi-ask-shared@0.1.7':
+    resolution: {integrity: sha512-8AdmZ6QqkPEhEPC2416shb5k68mrjpMj5CTtSmWAr1NKXgmfrb0OUfANVbq+ITK6BR/62UE0XjDBmowQeK27PA==}
+
+  '@estebanforge/pi-tui-dialogs@0.1.3':
+    resolution: {integrity: sha512-QEKzBArasuwlYjlAE1Hgb1rFfiSCs2I3STSNE3osdW1ZGHRADKpUXXf/83+Q+QN0RcwITaWSYmMtnrik7RXj9A==}
+    engines: {node: '>=22.0.0'}
+    peerDependencies:
+      '@earendil-works/pi-coding-agent': ^1.5.1
+      '@earendil-works/pi-tui': ^1.0.0
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent':
+        optional: true
+      '@earendil-works/pi-tui':
+        optional: true
 
   '@google/genai@3.6.1':
     resolution: {integrity: sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==}
@@ -1415,14 +1438,6 @@ packages:
   path-to-regexp@8.4.2:
     resolution: {integrity: sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==}
 
-  pi-antigravity@0.17.0:
-    resolution: {integrity: sha512-FlqMDdv0inQ4yZ4eLOvlv0cf6GRy99Bp8gGsNuXr217+3NJY01CADt0XISBFd0ukEB82+TGaPLZjS6hA7tgQDg==}
-    engines: {node: '>=22.19.0'}
-    peerDependencies:
-      '@earendil-works/pi-ai': '>=0.80.0'
-      '@earendil-works/pi-coding-agent': '>=0.80.0'
-      typebox: '*'
-
   pi-background-tasks@2.6.10:
     resolution: {integrity: sha512-ank/oCRst44FVCr4zwDvedzAxpf+Ttmm4XwB9SfKFJtvFWWX9T2YC+g2pWCdQnbGy/4X+BgoSr6YFCW+fWuhSw==}
     engines: {node: '>=22.19.0'}
@@ -1671,9 +1686,6 @@ packages:
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
-
-  turndown-plugin-gfm@1.0.2:
-    resolution: {integrity: sha512-vwz9tfvF7XN/jE0dGoBei3FXWuvll78ohzCZQuOb+ZjWrs3a0XhQVomJEb2Qh4VHTPNRO4GPZh0V7VRbiWwkRg==}
 
   turndown@7.2.4:
     resolution: {integrity: sha512-I8yFsfRzmzK0WV1pNNOA4A7y4RDfFxPRxb3t+e3ui14qSGOxGtiSP6GjeX+Y6CHb7HYaFj7ECUD7VE5kQMZWGQ==}
@@ -2273,6 +2285,25 @@ snapshots:
       get-east-asian-width: 1.6.0
       marked: 18.0.11
       marked-cjk-friendly: 0.1.2(marked@18.0.11)
+
+  '@estebanforge/pi-antigravity-bridge@1.23.4(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(zod@4.6.7)':
+    dependencies:
+      '@estebanforge/pi-ask-shared': 0.1.7
+      '@estebanforge/pi-tui-dialogs': 0.1.3(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))
+      '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
+    optionalDependencies:
+      '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
+    transitivePeerDependencies:
+      - '@cfworker/json-schema'
+      - '@earendil-works/pi-tui'
+      - supports-color
+      - zod
+
+  '@estebanforge/pi-ask-shared@0.1.7': {}
+
+  '@estebanforge/pi-tui-dialogs@0.1.3(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))':
+    optionalDependencies:
+      '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
 
   '@google/genai@3.6.1(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
@@ -3438,15 +3469,6 @@ snapshots:
 
   path-to-regexp@8.4.2: {}
 
-  pi-antigravity@0.17.0(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(typebox@1.4.8):
-    dependencies:
-      '@earendil-works/pi-ai': 1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
-      '@earendil-works/pi-coding-agent': 1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7)
-      '@mixmark-io/domino': 2.3.0
-      turndown: 7.2.5
-      turndown-plugin-gfm: 1.0.2
-      typebox: 1.4.8
-
   pi-background-tasks@2.6.10(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.1)(zod@4.6.7))(typebox@1.4.8):
     dependencies:
       '@earendil-works/pi-ai': 1.8.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
@@ -3755,8 +3777,6 @@ snapshots:
   ts-algebra@2.0.0: {}
 
   tslib@2.9.1: {}
-
-  turndown-plugin-gfm@1.0.2: {}
 
   turndown@7.2.4:
     dependencies:

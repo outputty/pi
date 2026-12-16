@@ -16,7 +16,7 @@ import orchestrateContextCap, {
 } from "../extensions/context-cap.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const ANTIGRAVITY = join(ROOT, "node_modules/pi-antigravity/src/index.ts");
+const ANTIGRAVITY = join(ROOT, "node_modules/@estebanforge/pi-antigravity-bridge/extensions/index.ts");
 
 // A sandbox agent folder with compaction settings so the real model answers and no user package loads.
 function sandboxAgentDir() {
