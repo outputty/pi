@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.46.0
+
+### Minor Changes
+
+- Evolve `init`, `plan`, `build`, `reviewer`, `oracle`, `pick.mjs`, `system/`, and `templates/` from `principles.md` to `prd.md`, `trd.md`, and `glossary.md`.
+
 ## 0.45.4
 
 ### Patch Changes

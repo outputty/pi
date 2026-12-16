@@ -1,6 +1,6 @@
 ---
 name: init
-description: 'Sets up a repo for outputty under pi: checks the machine and config, copies templates, drafts AGENTS.md and principles.md, and generates the repo''s direct-fanout review playbook (.pi/skills/review/) and specialist skills (.pi/skills/review-<axis>/SKILL.md). Use for /skill:init, /skill:init review, "set up outputty here", or when a build stops because the repo has no review skill.'
+description: 'Sets up a repo for outputty under pi: checks the machine and config, copies templates, drafts AGENTS.md, prd.md, trd.md, and glossary.md, and generates the repo''s direct-fanout review playbook (.pi/skills/review/) and specialist skills (.pi/skills/review-<axis>/SKILL.md). Use for /skill:init, /skill:init review, "set up outputty here", or when a build stops because the repo has no review skill.'
 disable-model-invocation: true
 ---
 
@@ -33,12 +33,16 @@ Sets up the machine once and each repo once for `@outputty/pi`, including the re
   - `<root>/templates/githooks/pre-commit` → `.githooks/pre-commit` (executable; set `git config core.hooksPath .githooks` unless hooks are already configured)
 - Ensure `plans/.gitkeep` exists and `plans/` and `.worktrees/` are gitignored. Ensure `.pi/skills/` is **not** gitignored.
 
-## 3. Draft AGENTS.md, principles.md & labels
+## 3. Draft AGENTS.md, prd.md, trd.md, glossary.md & labels
 
-**Keep project docs short and owner-approved.**
+**Keep project docs short, non-overlapping, and owner-approved.**
 
-- Read entry points, tests, lint/typecheck commands, and any existing `AGENTS.md`/`CLAUDE.md`; draft a concise `AGENTS.md` (under ~3 KB: **Where things live**, **Toolchain**, **This repo** - no glossary wall, nothing duplicating `principles.md` or `docs/`). Write only on the user's yes.
-- When the repo has no root `principles.md`, draft one from issues, PRs, and docs; write only on the user's yes. Mention optional `<repo>/code.md` only if the repo has repo-specific coding conventions extending `@outputty/pi`'s `system/code.md`.
+- Read entry points, tests, lint/typecheck commands, and any existing `AGENTS.md`/`CLAUDE.md`; draft a concise `AGENTS.md` (under ~3 KB: **Where things live**, **Toolchain**, **This repo** - no glossary wall, nothing duplicating `prd.md`, `trd.md`, `glossary.md`, or `docs/`). Write only on the user's yes.
+- When absent, draft three root source-of-truth documents from issues, PRs, and docs (writing only on the user's yes), each owning one non-overlapping concern:
+  - `prd.md`: example-driven dev-tool spec with `## Vision & Non-Goals`, `## Core Workflows` (illustrative north-star examples, not test-gated so it can illustrate unsolved problems), and `## User-Observable Guarantees`.
+  - `trd.md`: technical architecture invariants (package topology & module boundaries, core architecture/DI model, execution lifecycle & state machine, engine/data-plane contracts).
+  - `glossary.md`: concise canonical definitions of the repo's domain terms.
+- Mention optional `<repo>/code.md` only if the repo has repo-specific coding conventions extending `@outputty/pi`'s `system/code.md`.
 - Create tracker labels (`ready`, `priority:high`, `priority:low`, `needs-planning`, `spike`, `stack`, `no-stack`, `high`, `parked`; `feature:<slug>` is created on first feature ticket). Create no project board.
 
 ## 4. Set up the repo's review playbook & specialist skills
@@ -52,7 +56,7 @@ Run this section when `.pi/skills/review/SKILL.md` is missing or when invoked as
 Ask with `ask`, one question per call, offering no repo-derived defaults yet:
 
 - **Proof:** what must a review prove before a PR merges, and with which checks?
-- **Axes:** which independent specialist lenses should run in parallel (e.g. done-when + breakage, principles + architecture, DX + public API, hygiene + simplicity/surgical diff)?
+- **Axes:** which independent specialist lenses should run in parallel (e.g. done-when + breakage, architecture + `trd.md`, DX/public API + `prd.md`, hygiene + simplicity/surgical diff)?
 - **Blocking:** which finding tags trigger `VERDICT: HALT`, and which stay `VERDICT: PASS` as fixes?
 - **Out of bounds:** what should a review ignore because something else owns it (user docs, formatting, linter `"error"` rules, builder gates)?
 - **Budget:** how long may one review take (or no limit)?
@@ -61,7 +65,7 @@ Read the confirmed answers back as one short list, write `tmp/review-brief.md`, 
 
 ### 4b. Read the repo against the answers
 
-- **Rules & linter boundaries:** read `principles.md`, optional `code.md` (extending `@outputty/pi`'s `system/code.md`), `AGENTS.md`/`CLAUDE.md`, linter/tsconfig/pre-push configs; list linter `"error"` rules so specialists never duplicate them, and note `"warn"` rules new lines must not grow.
+- **Rules & linter boundaries:** read `prd.md`, `trd.md`, `glossary.md`, optional `code.md` (extending `@outputty/pi`'s `system/code.md`), `AGENTS.md`/`CLAUDE.md`, linter/tsconfig/pre-push configs; list linter `"error"` rules so specialists never duplicate them, and note `"warn"` rules new lines must not grow.
 - **Public API & surfaces:** check `package.json` (`exports`), entry barrels, wire/storage schemas, and parity siblings.
 - **Checks:** verify the exact commands that prove the brief (targeted tests, build prereqs, scripts) and note what passing output looks like.
 - Ask the user only what cannot be observed from code. If the checkout fails to build or checks fail to run, fix or report it before writing anything.
@@ -75,15 +79,15 @@ Write three artefacts under `.pi/skills/` with no placeholders, ensure `.pi/skil
 2. **Specialist review skills** `.pi/skills/review-<axis>/SKILL.md` (one per confirmed axis, typically 3-4):
    - Frontmatter: `name: review-<axis>` and a concise `description` naming scope, tags, and HALT/PASS role. Never set `disable-model-invocation: true` on specialist skills.
    - Give each specialist its own **Strict Out of Bounds** (zero overlap with linter `"error"` rules, builder gates, user docs, or sibling specialists), concrete commands to run in the prompt's `Worktree`, and exact output (`Done when` + `Fact` + `Findings` for done-when/breakage; `Findings` for others).
-   - Reference `@outputty/pi`'s `system/code.md` (and optional `<repo>/code.md` override) instead of duplicating coding-standard prose in each specialist skill, citing `code.md:<line>` for violations (primitives reuse, pattern consistency, justified abstractions, competing patterns, surgical diffs).
+   - Reference `@outputty/pi`'s `system/code.md` (and optional `<repo>/code.md` override) instead of duplicating coding-standard prose in each specialist skill, citing `code.md:<line>` for violations (primitives reuse, pattern consistency, justified abstractions, competing patterns, surgical diffs). Instruct public API/DX specialists to audit against `prd.md:<n>` + `glossary.md`, and architectural/DI specialists to audit against `trd.md:<n>` + `glossary.md`.
    - State clearly that the reviewer edits nothing, creates no `todo` items, and spawns no subagents.
 3. **Review playbook** `.pi/skills/review/SKILL.md`:
    - Frontmatter: write `.pi/skills/review/SKILL.md` with frontmatter `name: review` and a description naming the repo, specialist skills, HALT gate, PR review trigger, and folder audit mode.
    - **Out of bounds:** user docs, builder gates (Done when lines running only a gate report `skipped - owned by the builder`), and linter `"error"` rules.
    - **Phase 1 - Pre-fetch shared context (once):** inside `<worktree>`, create `/tmp/<repo>-review-pr-<pr>.XXXXXX` (`XXXXXX` at the end for BSD/macOS `mktemp -d`; never mutate the worktree) holding `diff.patch` (`gh pr diff <pr>`, or with `from <branch>`: `git fetch origin <branch> && git diff origin/<branch>...HEAD`), `hunks.txt` (`node .pi/skills/review/scripts/hunks.mjs < "$DIFF_FILE"`), and `brief.md` (PR metadata, ticket **Done when**/**Decisions**/amendments, and settled rulings from any `earlier <pr>`).
    - **Phase 2 - Direct parallel specialist fanout:** list every `.pi/skills/review-<axis>/SKILL.md` axis so the build session spawns all of them in **one turn** with `Agent({ subagent_type: "reviewer", name: "review-<axis>", description: "PR <pr> <axis> review", prompt: "Worktree: <abs-worktree>\nSkill: <abs-worktree>/.pi/skills/review-<axis>/SKILL.md\nPR: <pr>, Ticket: #<n>, tmpDir: <$TMP_DIR>\nRead the specialist skill file and the shared context files in tmpDir first. Edit nothing and create no todo items; return only your structured sections and evidence-backed findings." })`, then ends its turn for grouped completion wakeup. Retry a failed specialist **only** once (optionally on `antigravity/gemini-4-neon`).
-   - **Phase 3 - Validate, consolidate, gate & fix:** spot-check every candidate finding against `file:line`, diff hunk, `principles.md:<n>`, or command output; drop false positives, unproven claims, Out of Bounds leaks, and re-litigated Decisions; deduplicate (higher severity + combined proof); order by priority; apply the HALT gate; remove `$TMP_DIR` (`rm -rf "$TMP_DIR"`). Create **one single** follow-up `kind: "fix"` todo listing every surviving finding out, fix clear local bugs and `principles.md` violations directly (one commit per axis), settle routine `needs a ruling` items via `blocked.md` section 1, and escalate to `oracle` only as a rare last resort on cross-cutting HALT conflicts.
-   - **Folder audit mode (standalone read-only audit):** when invoked on file/folder paths instead of a PR (e.g. `/skill:review src/foo` or `"audit src/foo"`), skip PR pre-fetch and fan out the same `.pi/skills/review-<axis>/SKILL.md` specialists in parallel over the named paths against `system/code.md`, optional `<repo>/code.md`, `principles.md`, and `AGENTS.md`, validate findings, ask unclear cases via `ask`, and return findings with `file:line` plus an ordered refactor plan without editing files.
+   - **Phase 3 - Validate, consolidate, gate & fix:** spot-check every candidate finding against `file:line`, diff hunk, `prd.md:<n>`, `trd.md:<n>`, `glossary.md:<n>`, or command output; drop false positives, unproven claims, Out of Bounds leaks, and re-litigated Decisions; deduplicate (higher severity + combined proof); order by priority; apply the HALT gate; remove `$TMP_DIR` (`rm -rf "$TMP_DIR"`). Create **one single** follow-up `kind: "fix"` todo listing every surviving finding out, fix clear local bugs and `prd.md` / `trd.md` / `glossary.md` violations directly (one commit per axis), settle routine `needs a ruling` items via `blocked.md` section 1, and escalate to `oracle` only as a rare last resort on cross-cutting HALT conflicts.
+   - **Folder audit mode (standalone read-only audit):** when invoked on file/folder paths instead of a PR (e.g. `/skill:review src/foo` or `"audit src/foo"`), skip PR pre-fetch and fan out the same `.pi/skills/review-<axis>/SKILL.md` specialists in parallel over the named paths against `system/code.md`, optional `<repo>/code.md`, `prd.md`, `trd.md`, `glossary.md`, and `AGENTS.md`, validate findings, ask unclear cases via `ask`, and return findings with `file:line` plus an ordered refactor plan without editing files.
    - **Finding line format:** `<tag> <file:line> - <what> - proof: <command and output, or quoted line> - fix: <the change>` (add `- needs a ruling` if unsettled by the ticket).
    - **Verdict:** `VERDICT: HALT` when a surviving finding blocks the merge as the brief defines blocking, else `VERDICT: PASS`.
 

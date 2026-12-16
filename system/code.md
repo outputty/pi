@@ -1,6 +1,6 @@
 # Outputty coding standards
 
-Shared coding bar read by both `build` and `reviewer` (plus `.pi/skills/review-*/SKILL.md`). A repo's root `code.md` extends or overrides this file where they disagree, alongside `principles.md`.
+Shared coding bar read by both `build` and `reviewer` (plus `.pi/skills/review-*/SKILL.md`). A repo's root `code.md` extends or overrides this file where they disagree, alongside `prd.md`, `trd.md`, and `glossary.md`.
 
 ## 1. Think before coding
 

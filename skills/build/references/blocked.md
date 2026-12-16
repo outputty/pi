@@ -20,13 +20,13 @@ Record `Inferred: <ruling> - <source>` in the PR's Assumptions and report. Leave
 - **Amend** small work serving the ticket's goal: `gh issue edit`, comment what changed, record `Amended: <what> - <why>`.
 - **Defer** edge cases, hardening, pre-existing defects, or out-of-scope work: file with `tickets.mjs file` (`ready` when decided, `--blocked-by` if needed) and record `Deferred: <part> - #<m>`.
 
-## 3. Principles and review halt
+## 3. Specs and review halt
 
 **Fix local bugs directly. Reserve `oracle` for cross-cutting conflicts.**
 
-- Fix clear bugs and unambiguous local `principles.md` violations directly without calling `oracle`.
+- Fix clear bugs and unambiguous local `prd.md`, `trd.md`, or `glossary.md` violations directly without calling `oracle`.
 - Settle routine questions via section 1 (`Inferred: <ruling> - <source>`), or call `ask` directly for unsettled user-facing choices.
-- Escalate to `oracle` **only as a rare last resort** (at most `1` batched ruling call per ticket) when a blocking conflict contradicts ticket **Decisions** / **Done when**, may change merged code or another open ticket (`REACHES`), or a fix failed twice after two real diagnoses: start `Agent({ subagent_type: "oracle", name: "ruling-<n>", description: "Rule on #<n> halt", prompt: "Worktree: <abs-worktree>\n<conflict at file:line>; ticket #<n>; checked: <section 1 sources>; options: <each>; recommend: <one>. Rule from principles.md and the ticket; answer REACHES <tickets> when the fix changes merged code or another open ticket, or ASK USER when it changes what the user sees or ships." })`.
+- Escalate to `oracle` **only as a rare last resort** (at most `1` batched ruling call per ticket) when a blocking conflict contradicts ticket **Decisions** / **Done when**, may change merged code or another open ticket (`REACHES`), or a fix failed twice after two real diagnoses: start `Agent({ subagent_type: "oracle", name: "ruling-<n>", description: "Rule on #<n> halt", prompt: "Worktree: <abs-worktree>\n<conflict at file:line>; ticket #<n>; checked: <section 1 sources>; options: <each>; recommend: <one>. Rule from prd.md, trd.md, glossary.md, and the ticket; answer REACHES <tickets> when the fix changes merged code or another open ticket, or ASK USER when it changes what the user sees or ships." })`.
 - Apply a **Ruling** on the same branch (`gh issue edit` under **Decisions**, `Amended: <ruling> - <source>`). On **`REACHES <tickets>`**, send the ticket back (section 4). **`ASK USER`**: call `ask` directly (`section: "#<n> <ticket title>"`) and wait for the answer.
 
 ## 4. Send back or pause mid-build

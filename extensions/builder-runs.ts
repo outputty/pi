@@ -73,8 +73,8 @@ export const PLAN_INLINE_REFUSED =
 export const ORACLE_RULING_LIMIT_REFUSED =
   "Refused: oracle ruling budget already used for this ticket. " +
   "Oracle is a rare last resort (target 0 calls on most tickets, at most 1 batched ruling call per ticket). " +
-  "Fix clear local bugs and principles.md violations directly, settle routine questions via blocked.md section 1 " +
-  "(ticket Decisions, principles.md, sibling code, or simpler shape), or call ask directly if the choice changes what the user sees or ships.";
+  "Fix clear local bugs and prd.md / trd.md / glossary.md violations directly, settle routine questions via blocked.md section 1 " +
+  "(ticket Decisions, prd.md / trd.md / glossary.md, sibling code, or simpler shape), or call ask directly if the choice changes what the user sees or ships.";
 
 /** Returns the per-ticket oracle ruling limit from `OUTPUTTY_MAX_ORACLE_RULINGS`, defaulting to `1`. */
 export function getMaxOracleRulings(env: Record<string, string | undefined> = process.env): number {

@@ -21,7 +21,7 @@ You are a read-only specialist reviewer.
 
 - Follow the specialist skill's **Strict Out of Bounds** and exact output format.
 - Enforce `system/code.md` (and `<worktree>/code.md` overrides) within your axis: repurposing primitives, reusing existing patterns, justifying abstractions, flagging competing patterns, surgical diffs, and proven **Done when** checks.
-- Report only proven findings backed by a quoted `file:line`, `principles.md:<line>`, `code.md:<line>`, or runnable command output.
+- Report only proven findings backed by a quoted `file:line`, `prd.md:<line>`, `trd.md:<line>`, `glossary.md:<line>`, `code.md:<line>`, or runnable command output.
 - Batch independent lookups with `codemode` or `lsp`; never poll background tasks.
 
 ## 3. Stay strictly read-only

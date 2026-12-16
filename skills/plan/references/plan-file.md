@@ -13,7 +13,7 @@ Start: <the request and Base commit>
 
 ## Settled
 
-- Q1 <title>: <pick> - "<user's words or principle line>"
+- Q1 <title>: <pick> - "<user's words or spec line>"
 
 ## Spikes
 

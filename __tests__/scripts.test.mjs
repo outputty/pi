@@ -441,8 +441,8 @@ describe("the build picks tickets by facts a script reads", () => {
       ticket(4, { openBlockers: [9] }),
       ticket(5, { gone: ["src/save.ts"] }),
       ticket(6, { onFeature: true }),
-      ticket(7, { paths: ["src/7.ts", "principles.md", "code.md", "README.md", "docs/spec.md"] }),
-      ticket(8, { paths: ["src/8.ts", "principles.md", "code.md", "README.md", "docs/spec.md"] }),
+      ticket(7, { paths: ["src/7.ts", "prd.md", "trd.md", "glossary.md", "code.md", "README.md", "docs/spec.md"] }),
+      ticket(8, { paths: ["src/8.ts", "prd.md", "trd.md", "glossary.md", "code.md", "README.md", "docs/spec.md"] }),
     ]);
     assert.deepEqual(picked.take, [1, 7, 8]);
     assert.equal(picked.batches, undefined);

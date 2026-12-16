@@ -44,7 +44,7 @@ function findRejection(info) {
   return null;
 }
 
-const READ_ONLY_DOCS = new Set(["principles.md", "code.md", "README.md", "AGENTS.md", "CLAUDE.md"]);
+const READ_ONLY_DOCS = new Set(["prd.md", "trd.md", "glossary.md", "code.md", "README.md", "AGENTS.md", "CLAUDE.md"]);
 
 /** Returns whether builders may edit `filePath` and therefore cannot run in parallel when two tickets name it. */
 export function isEditableOverlapPath(filePath) {

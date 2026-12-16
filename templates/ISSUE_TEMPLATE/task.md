@@ -6,7 +6,7 @@ labels: ready
 
 ## Problem
 
-<The goal in one or two sentences: what changes for the user, and why. Only what the repo and principles.md do not already say.>
+<The goal in one or two sentences: what changes for the user, and why. Only what the repo and prd.md / trd.md / glossary.md do not already say.>
 
 ## Assumptions
 
@@ -28,7 +28,7 @@ labels: ready
 
 ### Decisions
 
-<Only the rulings the code and principles.md do not settle: an edge case's outcome, a convention, what stays out of scope. "None" when there are none.>
+<Only the rulings the code and prd.md / trd.md / glossary.md do not settle: an edge case's outcome, a convention, what stays out of scope. "None" when there are none.>
 
 ## Attempted
 
