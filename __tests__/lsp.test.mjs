@@ -4,7 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
-import orchestrateLsp, { checkedTarget, resolveLspTarget, worktreeRootOf } from "../extensions/lsp.ts";
+import orchestrateLsp, {
+  checkedTarget,
+  collectDiagnosticsWithinBudget,
+  resolveLspTarget,
+  worktreeRootOf,
+} from "../extensions/lsp.ts";
 import { cdTargetOf, searchedDir, searchedSymbols } from "../extensions/symbol-searches.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -498,4 +503,28 @@ describe("a session reaches for lsp to navigate code", () => {
       .map((line) => JSON.parse(line).toolName);
     assert.ok(tools.includes("lsp"), "the session called " + tools.join(", "));
   });
+});
+
+test("collectDiagnosticsWithinBudget runs concurrently and stops cleanly at budgetMs", async () => {
+  const repo = makeRepo();
+  try {
+    const started = Date.now();
+    const { errors, timedOut } = await collectDiagnosticsWithinBudget(
+      repo,
+      ["src/engine.ts", "src/layer.ts"],
+      async (file) => {
+        if (file === "src/engine.ts") return [];
+        await new Promise((r) => setTimeout(r, 500));
+        return [];
+      },
+      60,
+    );
+    const elapsed = Date.now() - started;
+    assert.equal(timedOut, true);
+    assert.equal(errors.has("src/engine.ts"), true);
+    assert.equal(errors.has("src/layer.ts"), false);
+    assert.ok(elapsed < 300, `expected timeout near 60ms, got ${elapsed}ms`);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

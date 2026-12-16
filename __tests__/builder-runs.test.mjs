@@ -5,8 +5,12 @@ import orchestrateBuilderRuns, {
   ADVISOR_IN_BUILD_REFUSED,
   BG_RUN_GUIDELINE,
   BG_TESTS_REFUSED,
+  BLOCKING_SUBAGENT_WAIT_REFUSED,
+  COORDINATOR_SUBAGENT_REFUSED,
   isBackgroundTestOrCheckCall,
+  isBlockingSubagentWait,
   isBuildSessionName,
+  isDisallowedCoordinatorSubagent,
   isOracleRulingCall,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
@@ -194,4 +198,44 @@ test("build sessions suppress pi-advisor-flow planning guidelines and refuse ask
 
   // Standalone helper safely handles missing sections/toolGuidelines.
   suppressAdvisorGuidelinesForBuild(undefined);
+});
+
+test("build sessions refuse monolithic review/builder subagents and blocking get_subagent_result waits", async () => {
+  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "review" }), true);
+  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "builder" }), true);
+  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "reviewer" }), false);
+  assert.equal(isBlockingSubagentWait("get_subagent_result", { agent_id: "r1", wait: true }), true);
+  assert.equal(isBlockingSubagentWait("get_subagent_result", { agent_id: "r1" }), false);
+
+  const build = loaded();
+  const builderCtx = { sessionManager: { getSessionName: () => "laygo-builder-1" } };
+
+  const blockedReview = await build.call(
+    { subagent_type: "review", prompt: "review PR #1" },
+    "Agent",
+    "tc-r1",
+    builderCtx,
+  );
+  assert.equal(blockedReview?.block, true);
+  assert.equal(blockedReview.reason, COORDINATOR_SUBAGENT_REFUSED);
+
+  const allowedSpecialist = await build.call(
+    { subagent_type: "reviewer", prompt: "axis review" },
+    "Agent",
+    "tc-r2",
+    builderCtx,
+  );
+  assert.equal(allowedSpecialist, undefined);
+
+  const blockedWait = await build.call(
+    { agent_id: "review-1", wait: true },
+    "get_subagent_result",
+    "tc-w1",
+    builderCtx,
+  );
+  assert.equal(blockedWait?.block, true);
+  assert.equal(blockedWait.reason, BLOCKING_SUBAGENT_WAIT_REFUSED);
+
+  const allowedFetch = await build.call({ agent_id: "review-1" }, "get_subagent_result", "tc-w2", builderCtx);
+  assert.equal(allowedFetch, undefined);
 });

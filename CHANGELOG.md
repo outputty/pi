@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.46.1
+
+### Patch Changes
+
+- Eliminate build-session bottlenecks: bound concurrent LSP post-edit diagnostics to 12 importers with a 4s wall-clock budget, add an in-flight guard and 120s cooldown to auto-compaction to prevent double/triple compaction storms after reviewer bursts, block monolithic `review`/`builder` subagents and `get_subagent_result({ wait: true })` inside build sessions, and cap reviewer report length with batched-edit/narrow-test build guidance.
+
 ## 0.46.0
 
 ### Minor Changes

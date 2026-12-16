@@ -11,6 +11,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 const DEFAULT_CAP = 200_000;
+/** Minimum gap between automatic over-cap compactions unless context exceeds `2 * cap`, preventing compaction storms on reviewer bursts. */
+export const AUTO_COMPACT_COOLDOWN_MS = 120_000;
 
 /**
  * Total byte ceiling for a single `antigravity` compaction request's conversation + instructions + previous summary.
@@ -497,11 +499,14 @@ function buildTicketCompactRefusal(nextTicket: string, previousTicket: string): 
 export default function orchestrateContextCap(
   pi: ExtensionAPI,
   env: Record<string, string | undefined> = process.env,
+  now: () => number = () => Date.now(),
 ): void {
   if (!shouldCompactSession(env)) return;
   const cap = getContextCap(env);
   let disposed = false;
   let pendingCompaction: PendingCompaction | null = null;
+  let autoCompacting = false;
+  let lastAutoCompactAt = 0;
   let lastUnwrappedTicket: string | null = null;
   let compactedSinceTicket = false;
 
@@ -552,6 +557,8 @@ export default function orchestrateContextCap(
 
   pi.on("session_start", () => {
     pendingCompaction = null;
+    autoCompacting = false;
+    lastAutoCompactAt = 0;
     lastUnwrappedTicket = null;
     compactedSinceTicket = false;
   });
@@ -568,6 +575,7 @@ export default function orchestrateContextCap(
   pi.on("session_shutdown", () => {
     disposed = true;
     pendingCompaction = null;
+    autoCompacting = false;
   });
 
   pi.on("tool_call", async (event) => {
@@ -616,10 +624,23 @@ export default function orchestrateContextCap(
       return;
     }
 
+    if (autoCompacting) return;
     const usage = ctx.getContextUsage();
     if (!usage || !isOverCap(usage.tokens, usage.contextWindow, cap)) return;
+    // Prevent double/triple compaction storms when parallel subagent notifications settle back-to-back.
+    const elapsed = lastAutoCompactAt > 0 ? now() - lastAutoCompactAt : Number.POSITIVE_INFINITY;
+    if (elapsed < AUTO_COMPACT_COOLDOWN_MS && (usage.tokens ?? 0) < cap * 2) return;
+    autoCompacting = true;
     ctx.compact({
-      onError: (error) => notifyCompactionFailure(ctx, `past ${cap} tokens`, error, () => disposed),
+      onComplete: () => {
+        autoCompacting = false;
+        lastAutoCompactAt = now();
+      },
+      onError: (error) => {
+        autoCompacting = false;
+        lastAutoCompactAt = now();
+        notifyCompactionFailure(ctx, `past ${cap} tokens`, error, () => disposed);
+      },
     });
   });
 }

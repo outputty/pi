@@ -154,6 +154,30 @@ export function isBuildSessionName(name: unknown): boolean {
 export const ADVISOR_BUILD_GUIDELINE =
   "Do not call ask_advisor in a build session: the ticket is already planned; edit one subsystem at a time without whole-ticket upfront investigation.";
 
+/** The reason spawning a monolithic `review` or `builder` coordinator subagent inside a build session is refused. */
+export const COORDINATOR_SUBAGENT_REFUSED =
+  "Refused: do not spawn a monolithic `review` or `builder` subagent inside a build session. " +
+  'Fan out parallel `Agent({ subagent_type: "reviewer", ... })` calls (one per `.pi/skills/review-<axis>/SKILL.md`) ' +
+  "and end your turn for grouped completion instead of waiting serially on one agent.";
+
+/** The reason blocking `get_subagent_result({ wait: true })` inside a build session is refused. */
+export const BLOCKING_SUBAGENT_WAIT_REFUSED =
+  "Refused: do not call `get_subagent_result` with `wait: true` inside a build session. " +
+  "Background subagents notify automatically on completion; end your turn to receive grouped results, " +
+  "then call `get_subagent_result({ agent_id })` without `wait: true` only when you need the full report.";
+
+/** Returns whether a tool call spawns a disallowed `review` or `builder` coordinator subagent. */
+export function isDisallowedCoordinatorSubagent(toolName: string, input: Record<string, unknown>): boolean {
+  if (toolName !== "Agent") return false;
+  const kind = typeof input.subagent_type === "string" ? input.subagent_type.trim().toLowerCase() : "";
+  return kind === "review" || kind === "builder";
+}
+
+/** Returns whether a tool call blocks synchronously via `get_subagent_result({ wait: true })`. */
+export function isBlockingSubagentWait(toolName: string, input: Record<string, unknown>): boolean {
+  return toolName === "get_subagent_result" && input.wait === true;
+}
+
 /** The reason `ask_advisor` is refused inside a build session. */
 export const ADVISOR_IN_BUILD_REFUSED =
   "Refused: do not call `ask_advisor` inside a build session. " +
@@ -229,6 +253,14 @@ export default function orchestrateBuilderRuns(
 
     if (inBuildSession && event.toolName === "ask_advisor") {
       return { block: true, reason: ADVISOR_IN_BUILD_REFUSED };
+    }
+
+    if (inBuildSession && isDisallowedCoordinatorSubagent(event.toolName, input)) {
+      return { block: true, reason: COORDINATOR_SUBAGENT_REFUSED };
+    }
+
+    if (inBuildSession && isBlockingSubagentWait(event.toolName, input)) {
+      return { block: true, reason: BLOCKING_SUBAGENT_WAIT_REFUSED };
     }
 
     if (event.toolName === "read") {

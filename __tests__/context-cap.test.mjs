@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import orchestrateContextCap, {
   ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES,
+  AUTO_COMPACT_COOLDOWN_MS,
   COMPACT_RESUME_TYPE,
   COMPACT_SESSION_TOOL,
   estimateSerializedMessageBytes,
@@ -302,6 +303,47 @@ test("fitCompactionPreparation bounds huge antigravity transcripts below 180KB w
     fitCompactionPreparation({ messagesToSummarize: [{ role: "user", content: "tiny" }], turnPrefixMessages: [] }),
     false,
   );
+});
+
+test("auto-compaction guards against concurrent calls and cools down after reviewer bursts", async () => {
+  const handlers = {};
+  let clock = 1_000_000;
+  orchestrateContextCap(
+    { on: (event, handler) => (handlers[event] = handler), registerTool: () => {} },
+    { OUTPUTTY_CONTEXT_CAP: "200000" },
+    () => clock,
+  );
+
+  let compactCalls = 0;
+  let pendingCallback = null;
+  const makeCtx = (tokens) => ({
+    getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
+    compact: (opts) => {
+      compactCalls++;
+      pendingCallback = opts.onComplete;
+    },
+  });
+
+  // First settle over cap starts compaction; a second settle while still in-flight is skipped.
+  await handlers.agent_settled({}, makeCtx(220_000));
+  await handlers.agent_settled({}, makeCtx(230_000));
+  assert.equal(compactCalls, 1);
+
+  // Complete first compaction; another settle 30s later (within cooldown) is skipped.
+  pendingCallback();
+  clock += 30_000;
+  await handlers.agent_settled({}, makeCtx(240_000));
+  assert.equal(compactCalls, 1);
+
+  // Critically high usage (>= 2 * cap) bypasses cooldown.
+  await handlers.agent_settled({}, makeCtx(420_000));
+  assert.equal(compactCalls, 2);
+  pendingCallback();
+
+  // After cooldown elapses, normal over-cap compaction resumes.
+  clock += AUTO_COMPACT_COOLDOWN_MS + 1_000;
+  await handlers.agent_settled({}, makeCtx(210_000));
+  assert.equal(compactCalls, 3);
 });
 
 test("a session that settles past OUTPUTTY_CONTEXT_CAP compacts, and one under the cap does not", async () => {

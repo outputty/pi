@@ -400,7 +400,10 @@ export interface Located {
   diagnostic: Diagnostic;
 }
 
-/** Returns the repo's TypeScript files that import `file`, at most 50, so a changed signature shows where it breaks. */
+/** Returns the repo's TypeScript files that import `file`, at most `MAX_IMPORTERS`, so a changed signature shows where it breaks without stalling hub-file edits. */
+export const MAX_IMPORTERS = 12;
+export const DIAGNOSTIC_BUDGET_MS = 4_000;
+
 function importersOf(repo: string, file: string): string[] {
   const module = file.replace(/^.*\//, "").replace(/\.(ts|tsx|mts|cts)$/, "");
   const pattern = "from ['\"][^'\"]*/" + module.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + "(\\.[cm]?[jt]sx?)?['\"]";
@@ -411,7 +414,39 @@ function importersOf(repo: string, file: string): string[] {
   return search.stdout
     .split("\n")
     .filter((each) => each && each !== file)
-    .slice(0, 50);
+    .slice(0, MAX_IMPORTERS);
+}
+
+/** Collects diagnostics concurrently for `files` under a wall-clock budget so a slow LSP never stalls an edit. */
+export async function collectDiagnosticsWithinBudget(
+  repo: string,
+  files: string[],
+  fetchDiagnostics: (file: string) => Promise<Diagnostic[]>,
+  budgetMs = DIAGNOSTIC_BUDGET_MS,
+): Promise<{ errors: Map<string, Diagnostic[]>; timedOut: boolean }> {
+  const errors = new Map<string, Diagnostic[]>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const work = Promise.all(
+    files.map(async (each) => {
+      if (!existsSync(join(repo, each))) {
+        errors.set(each, []);
+        return;
+      }
+      const list = await fetchDiagnostics(each).catch(() => [] as Diagnostic[]);
+      if (!timedOut) errors.set(each, errorsOf(list));
+    }),
+  );
+  const timeout = new Promise<void>((resolveTimeout) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolveTimeout();
+    }, budgetMs);
+    timer.unref?.();
+  });
+  await Promise.race([work, timeout]);
+  if (timer) clearTimeout(timer);
+  return { errors, timedOut };
 }
 
 const MAX_SERVERS = 3;
@@ -606,10 +641,12 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
     if (!server) return;
     const files = [target.file, ...importersOf(target.repo, target.file)];
-    const errors = new Map<string, Diagnostic[]>();
-    for (const each of files)
-      errors.set(each, existsSync(join(target.repo, each)) ? errorsOf(await server.diagnostics(each)) : []);
-    before.set(event.toolCallId, { repo: target.repo, files, errors });
+    const { errors, timedOut } = await collectDiagnosticsWithinBudget(target.repo, files, (each) =>
+      server.diagnostics(each),
+    );
+    if (timedOut && !errors.has(target.file)) return;
+    const checkedFiles = files.filter((each) => errors.has(each));
+    before.set(event.toolCallId, { repo: target.repo, files: checkedFiles, errors });
   });
   // A text search for a symbol ends with where the symbol is declared and its type, the read that usually follows.
   const answerSearch = async (event: { input: Record<string, unknown>; isError: boolean }, cwd: string) => {
@@ -643,14 +680,19 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     // A call measured before it ran, that changed its file, is the one to report on.
     if (!was || event.isError) return;
     const server = await serverFor(was.repo);
+    const { errors: afterErrors, timedOut } = await collectDiagnosticsWithinBudget(was.repo, was.files, (each) =>
+      server.diagnostics(each),
+    );
+    if (timedOut && !afterErrors.has(was.files[0])) return;
+    const checkedFiles = was.files.filter((each) => afterErrors.has(each));
     const fresh: Located[] = [];
     const remaining: Located[] = [];
-    for (const each of was.files) {
-      const now = existsSync(join(was.repo, each)) ? errorsOf(await server.diagnostics(each)) : [];
+    for (const each of checkedFiles) {
+      const now = afterErrors.get(each) ?? [];
       for (const diagnostic of newDiagnostics(was.errors.get(each) ?? [], now)) fresh.push({ file: each, diagnostic });
       for (const diagnostic of now) remaining.push({ file: each, diagnostic });
     }
-    const report = diagnosticReport(was.files[0], was.files.length - 1, fresh, remaining);
+    const report = diagnosticReport(checkedFiles[0], checkedFiles.length - 1, fresh, remaining);
     return { content: [...event.content, { type: "text", text: report }] };
   });
   pi.on("session_shutdown", async () => {
