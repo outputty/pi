@@ -22,7 +22,7 @@ import { print, run } from "./lib/shell.mjs";
  * @example
  * checkDrift({ ticket: 42, body: "- Base: main\n- Drafted against: abc123", base: "main" })
  */
-export function checkDrift({ ticket, body, base }) {
+export function checkDrift({ ticket, body, base, skipFetch = false }) {
   const targetBase = base || baseOf(body);
   const drafted = draftedAgainst(body);
   // Without a draft commit there is nothing to compare against, so the build reads the ticket's paths itself.
@@ -36,7 +36,7 @@ export function checkDrift({ ticket, body, base }) {
       reasons: ["no Drafted against line"],
     };
   }
-  run("git", ["fetch", "origin", targetBase]);
+  if (!skipFetch) run("git", ["fetch", "origin", targetBase]);
   const exists = (filePath) => {
     try {
       run("git", ["cat-file", "-e", "origin/" + targetBase + ":" + filePath]);

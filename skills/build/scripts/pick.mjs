@@ -11,19 +11,18 @@
  * Why it exists: two subagents read the queue and the branch for every ticket and cost a turn each; a closed
  * ticket, an open blocker, a gone path and a shared path are facts a script reads.
  */
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { checkDrift } from "./drift.mjs";
 import { orchestratePick } from "./lib/pick.mjs";
 import { pathsIn } from "./lib/ticket-body.mjs";
-import { print, run } from "./lib/shell.mjs";
+import { print, runAsync } from "./lib/shell.mjs";
 
-const DRIFT_SCRIPT = fileURLToPath(new URL("./drift.mjs", import.meta.url));
 const USAGE = "usage: pick.mjs --feature <branch> <ticket> [<ticket> ...]";
 
-/** Runs a `gh` command and returns its trimmed output. */
-function runGh(...args) {
-  return run("gh", args).trim();
+/** Runs a `gh` command asynchronously and returns its trimmed output. */
+async function runGh(...args) {
+  return (await runAsync("gh", args)).trim();
 }
 
 /**
@@ -46,29 +45,31 @@ function parseArguments(argv) {
 }
 
 /** Reads a ticket's body and state. */
-function readIssue(ticket) {
-  return JSON.parse(runGh("issue", "view", String(ticket), "--json", "body,state"));
+async function readIssue(ticket) {
+  return JSON.parse(await runGh("issue", "view", String(ticket), "--json", "body,state"));
 }
 
 /** Reads the numbers of the open tickets that block this one. */
-function readOpenBlockers(ticket) {
+async function readOpenBlockers(ticket) {
   const openOnly = '.[] | select(.state == "open") | .number';
-  const output = runGh("api", "repos/{owner}/{repo}/issues/" + ticket + "/dependencies/blocked_by", "--jq", openOnly);
+  const output = await runGh(
+    "api",
+    "repos/{owner}/{repo}/issues/" + ticket + "/dependencies/blocked_by",
+    "--jq",
+    openOnly,
+  );
   return output.split("\n").filter(Boolean).map(Number);
 }
 
 /** Reads the bodies of the PRs already merged into the feature branch. */
-function readMergedBodies(feature) {
-  const output = runGh("pr", "list", "--base", feature, "--state", "merged", "--limit", "200", "--json", "body");
+async function readMergedBodies(feature) {
+  const output = await runGh("pr", "list", "--base", feature, "--state", "merged", "--limit", "200", "--json", "body");
   return JSON.parse(output).map((pr) => pr.body);
 }
 
-/** Reads the paths the ticket names that are gone from the feature branch, using drift.mjs. */
-function readGonePaths(ticket, feature) {
-  const output = execFileSync(process.execPath, [DRIFT_SCRIPT, String(ticket), "--base", feature], {
-    encoding: "utf8",
-  });
-  return JSON.parse(output)
+/** Reads the paths the ticket names that are gone from the feature branch, in-process without re-fetching. */
+function readGonePaths(ticket, body, feature) {
+  return checkDrift({ ticket, body, base: feature, skipFetch: true })
     .paths.filter((entry) => entry.state === "gone")
     .map((entry) => entry.path);
 }
@@ -79,30 +80,41 @@ function isClosedByMergedPr(ticket, mergedBodies) {
   return mergedBodies.some((body) => closing.test(body));
 }
 
-/** Gathers the facts that decide whether one ticket can start. */
-function orchestrateTicketFacts(ticket, feature, mergedBodies) {
-  const issue = readIssue(ticket);
-  return {
-    number: ticket,
-    closed: issue.state === "CLOSED",
-    onFeature: isClosedByMergedPr(ticket, mergedBodies),
-    openBlockers: readOpenBlockers(ticket),
-    gone: readGonePaths(ticket, feature),
-    paths: pathsIn(issue.body),
-  };
-}
-
-/** Gathers the facts of every listed ticket, in the order given. */
-function readTicketFacts(tickets, feature) {
-  const mergedBodies = readMergedBodies(feature);
-  return tickets.map((ticket) => orchestrateTicketFacts(ticket, feature, mergedBodies));
+/** Gathers the facts of every listed ticket concurrently, preserving the order given. */
+async function readTicketFacts(tickets, feature) {
+  const [, mergedBodies, perTicket] = await Promise.all([
+    runAsync("git", ["fetch", "origin", feature]),
+    readMergedBodies(feature),
+    Promise.all(
+      tickets.map(async (ticket) => {
+        const [issue, openBlockers] = await Promise.all([readIssue(ticket), readOpenBlockers(ticket)]);
+        return { ticket, issue, openBlockers };
+      }),
+    ),
+  ]);
+  return perTicket.map(({ ticket, issue, openBlockers }) => {
+    const closed = issue.state === "CLOSED";
+    const onFeature = isClosedByMergedPr(ticket, mergedBodies);
+    // Only unblocked open tickets can be picked or marked outdated, so skip git drift checks on done/blocked ones.
+    const gone = closed || onFeature || openBlockers.length > 0 ? [] : readGonePaths(ticket, issue.body, feature);
+    return {
+      number: ticket,
+      closed,
+      onFeature,
+      openBlockers,
+      gone,
+      paths: pathsIn(issue.body),
+    };
+  });
 }
 
 /** Reads the command line, gathers each ticket's facts and returns the pick. */
-export function orchestrateBuildPick(argv) {
+export async function orchestrateBuildPick(argv) {
   const { feature, tickets } = parseArguments(argv);
-  const facts = readTicketFacts(tickets, feature);
+  const facts = await readTicketFacts(tickets, feature);
   return orchestratePick(facts);
 }
 
-print(orchestrateBuildPick(process.argv.slice(2)));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  print(await orchestrateBuildPick(process.argv.slice(2)));
+}

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.46.2
+
+### Patch Changes
+
+- Accelerate `skills/build/scripts/pick.mjs` (~27x faster, 54.4s -> 2.0s on 15 tickets) by fetching `origin/<feature>`, merged PR bodies, issues, and blockers concurrently and running `checkDrift({ skipFetch: true })` in-process only for unblocked open tickets; update `skills/build/SKILL.md` to prefer `lsp` symbol navigation and direct `./node_modules/.bin/tsrs` / `./node_modules/.bin/vitest` invocations over `corepack pnpm` wrapper overhead during iteration and review fixes.
+
 ## 0.46.1
 
 ### Patch Changes
