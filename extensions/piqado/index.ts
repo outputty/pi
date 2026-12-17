@@ -62,6 +62,8 @@ class PiqadoBridge {
   private v2Todos: V2TodoItem[] = [];
   private v2OpenTodos = 0;
   private v2CollapseSteps = false;
+  private v2HideFinished = false;
+  private v2ScrollOffset = 0;
   private v2LastSeq?: number;
 
   constructor(pi: ExtensionAPI, options: PiqadoExtensionOptions = {}) {
@@ -143,6 +145,21 @@ class PiqadoBridge {
     this.pi.registerCommand("todos", {
       description: "Inspect or toggle piqado hierarchical todos (alias for /piqado todo)",
       handler: async (args, ctx) => this.handleCommand(`todo ${args}`.trim(), ctx),
+    });
+
+    this.pi.registerShortcut?.("ctrl+shift+h", {
+      description: "Show or hide finished todos in Pi todo widget",
+      handler: (ctx) => {
+        this.v2HideFinished = !this.v2HideFinished;
+        this.v2ScrollOffset = 0;
+        this.refreshWidget();
+        ctx.ui.notify(
+          this.v2HideFinished
+            ? "Hiding finished todos in Pi todo widget."
+            : "Showing finished todos in Pi todo widget.",
+          "info",
+        );
+      },
     });
   }
 
@@ -723,6 +740,7 @@ class PiqadoBridge {
 
       if (action === "steps") {
         this.v2CollapseSteps = !this.v2CollapseSteps;
+        this.v2ScrollOffset = 0;
         this.refreshWidget();
         ctx.ui.notify(
           this.v2CollapseSteps
@@ -730,6 +748,30 @@ class PiqadoBridge {
             : "Expanded runtime steps in Pi todo widget.",
           "info",
         );
+        return;
+      }
+
+      if (action === "hide-done" || action === "done") {
+        this.v2HideFinished = !this.v2HideFinished;
+        this.v2ScrollOffset = 0;
+        this.refreshWidget();
+        ctx.ui.notify(
+          this.v2HideFinished
+            ? "Hiding finished todos in Pi todo widget."
+            : "Showing finished todos in Pi todo widget.",
+          "info",
+        );
+        return;
+      }
+
+      if (action === "scroll") {
+        const dir = (rest[1] ?? "down").toLowerCase();
+        const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
+        if (dir === "up") this.v2ScrollOffset = Math.max(0, this.v2ScrollOffset - 4);
+        else if (dir === "down") this.v2ScrollOffset = Math.min(maxScroll, this.v2ScrollOffset + 4);
+        else if (dir === "top") this.v2ScrollOffset = 0;
+        else if (dir === "bottom") this.v2ScrollOffset = maxScroll;
+        this.refreshWidget();
         return;
       }
 
@@ -749,7 +791,7 @@ class PiqadoBridge {
       }
 
       ctx.ui.notify(
-        "Usage: /piqado todo [list [all|active|unblocked|blocked|completed] | add <subject> | done <id> | delete <id> | steps | clear]",
+        "Usage: /piqado todo [list [all|active|unblocked|blocked|completed] | add <subject> | done <id> | delete <id> | steps | hide-done | scroll <up|down|top|bottom> | clear]",
         "info",
       );
       return;
@@ -878,6 +920,8 @@ class PiqadoBridge {
             lines.push(
               ...renderTodoTreeLines(this.v2Todos, style, {
                 collapseSteps: this.v2CollapseSteps,
+                hideFinished: this.v2HideFinished,
+                scrollOffset: this.v2ScrollOffset,
               }),
             );
           }
@@ -889,7 +933,26 @@ class PiqadoBridge {
     });
   }
 
+  private visibleTodoCount(): number {
+    const stepKinds = new Set(["step", "review", "fix"]);
+    return this.v2Todos.filter((item) => {
+      if (this.v2HideFinished && (item.status === "completed" || item.status === "cancelled")) return false;
+      if (this.v2CollapseSteps && stepKinds.has(item.kind)) return false;
+      return true;
+    }).length;
+  }
+
   private handleWidgetClick(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === "wheel") {
+      const delta = event.wheelDelta ?? 0;
+      if (delta !== 0 && this.v2Todos.length > 0) {
+        const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
+        this.v2ScrollOffset = Math.max(0, Math.min(maxScroll, this.v2ScrollOffset + delta));
+        this.refreshWidget();
+        return { handled: true };
+      }
+      return undefined;
+    }
     if (event.type !== "click" || event.button !== "left" || event.shift || event.alt || event.ctrl) {
       return undefined;
     }

@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.47.1",
+  "version": "0.48.0",
   "description": "outputty for pi: the plan, build, init and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -58,6 +58,7 @@
       "./extensions/bash-output.ts",
       "./extensions/tool-activity.ts",
       "./extensions/respond.ts",
+      "./extensions/session-steering.ts",
       "./extensions/piqado/index.ts",
       "../../@tigorhutasuhut/pi-rules/dist/index.js",
       "node_modules/@tigorhutasuhut/pi-rules/dist/index.js",
@@ -83,6 +84,7 @@
       "./skills/plan",
       "./skills/prototype",
       "./skills/research",
+      "./skills/steer",
       "./skills/typescript"
     ],
     "subagents": {

@@ -34,6 +34,7 @@ describe("outputty loads as a pi package", () => {
       "./extensions/bash-output.ts",
       "./extensions/tool-activity.ts",
       "./extensions/respond.ts",
+      "./extensions/session-steering.ts",
       "./extensions/piqado/index.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
@@ -78,7 +79,7 @@ describe("outputty loads as a pi package", () => {
       "allowed-tools",
       "disable-model-invocation",
     ]);
-    assert.equal(skillNames.length, 9);
+    assert.equal(skillNames.length, 10);
     assert.ok(
       !existsSync(join(SKILLS, "questions", "SKILL.md")),
       "skills/questions/SKILL.md is served over MCP 2.0 SEP-2640 from piqado, not duplicated in @outputty/pi",

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.48.0
+
+### Minor Changes
+
+- Add scrollable todo widget with finished-todo hiding (`Ctrl+Shift+H`, `/todos hide-done`, `/todos scroll`, mouse wheel) and persistent out-of-repo session steering (`extensions/session-steering.ts`, `/steer`, `steer_session` tool, `steer` skill) with footer token counter and automatic post-compaction prompt injection.
+
 ## 0.47.1
 
 ### Patch Changes

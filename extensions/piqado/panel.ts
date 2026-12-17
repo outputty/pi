@@ -137,11 +137,14 @@ export function footerStatus(
 export function renderTodoTreeLines(
   todos: readonly V2TodoItem[],
   style: PanelStyle,
-  options: { collapseSteps?: boolean; maxRows?: number } = {},
+  options: { collapseSteps?: boolean; hideFinished?: boolean; scrollOffset?: number; maxRows?: number } = {},
 ): string[] {
   if (todos.length === 0) return [];
   const collapseSteps = options.collapseSteps ?? false;
+  const hideFinished = options.hideFinished ?? false;
   const maxRows = options.maxRows ?? 12;
+
+  const isFinished = (item: V2TodoItem) => item.status === "completed" || item.status === "cancelled";
 
   const ids = new Set(todos.map((t) => t.id));
   const byParent = new Map<string | null, V2TodoItem[]>();
@@ -158,24 +161,37 @@ export function renderTodoTreeLines(
     for (const item of byParent.get(parentId) ?? []) {
       if (visited.has(item.id)) continue;
       visited.add(item.id);
-      ordered.push({ depth, item });
-      visit(item.id, depth + 1);
+      const hidden = hideFinished && isFinished(item);
+      if (!hidden) ordered.push({ depth, item });
+      visit(item.id, hidden ? depth : depth + 1);
     }
   };
   visit(null, 0);
   for (const item of todos) {
-    if (!visited.has(item.id)) ordered.push({ depth: 0, item });
+    if (!visited.has(item.id)) {
+      if (!(hideFinished && isFinished(item))) ordered.push({ depth: 0, item });
+    }
   }
 
   const hiddenSteps = collapseSteps ? ordered.filter(({ item }) => STEP_KINDS.has(item.kind)).length : 0;
   const visible = collapseSteps ? ordered.filter(({ item }) => !STEP_KINDS.has(item.kind)) : ordered;
 
   const done = todos.filter((t) => t.status === "completed").length;
+  const hiddenDone = hideFinished ? todos.filter(isFinished).length : 0;
   const stepsBadge = collapseSteps ? style.fg("dim", ` [▸ ${hiddenSteps} steps]`) : style.fg("dim", " [▾ steps]");
-  const lines: string[] = [style.bold("Todos") + style.fg("muted", ` (${done}/${todos.length})`) + stepsBadge];
+  const doneBadge = hideFinished ? style.fg("dim", ` [▸ ${hiddenDone} done]`) : style.fg("dim", " [▾ done]");
+  const lines: string[] = [
+    style.bold("Todos") + style.fg("muted", ` (${done}/${todos.length})`) + stepsBadge + doneBadge,
+  ];
+
+  const maxScroll = Math.max(0, visible.length - maxRows);
+  const offset = Math.max(0, Math.min(options.scrollOffset ?? 0, maxScroll));
+  if (offset > 0) {
+    lines.push(style.fg("dim", `  ▲ ${offset} above`));
+  }
 
   const byId = new Map(todos.map((t) => [t.id, t]));
-  for (const { depth, item } of visible.slice(0, maxRows)) {
+  for (const { depth, item } of visible.slice(offset, offset + maxRows)) {
     const indent = "  ".repeat(depth + 1);
     const isBlocked =
       item.status === "blocked" ||
@@ -208,8 +224,8 @@ export function renderTodoTreeLines(
     lines.push(`${indent}${icon} #${item.id} ${kind} ${subject}${active}${steered}`);
   }
 
-  if (visible.length > maxRows) {
-    lines.push(style.fg("dim", `  … +${visible.length - maxRows} more (see piqado TUI)`));
+  if (offset + maxRows < visible.length) {
+    lines.push(style.fg("dim", `  ▼ ${visible.length - offset - maxRows} more (scroll or see piqado TUI)`));
   }
   return lines;
 }
