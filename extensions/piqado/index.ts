@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
 import {
   PiqadoClient,
   canonicalWorkspace,
@@ -9,11 +10,15 @@ import {
   readBearerToken,
   resolveBaseUrl,
   type BoardStatus,
+  type CreateTodoInput,
   type EnsureDaemonOptions,
   type FetchLike,
   type PiqadoEvent,
   type QuestionSummary,
   type TodoFilter,
+  type TodoKind,
+  type TodoStatus,
+  type UpdateTodoInput,
   type V2SessionStatus,
   type V2TaskStatus,
   type V2TodoItem,
@@ -161,6 +166,228 @@ class PiqadoBridge {
             : "Showing finished todos in Pi todo widget.",
           "info",
         );
+      },
+    });
+
+    this.registerTodoTool();
+  }
+
+  private async ensureActiveTaskId(): Promise<string> {
+    if (this.v2ActiveTaskId) return this.v2ActiveTaskId;
+    if (!this.client) throw new Error("piqado is not connected");
+    const projectId = this.v2ProjectId || "default";
+    const sessionId = this.v2SessionId ?? `pi-${process.pid}-${projectId}`;
+    const taskId = `${projectId}-todos`;
+    await this.client.attachSession(projectId, sessionId, `pi (${projectId})`, this.client.workspace);
+    await this.client.activateTask(projectId, sessionId, taskId, `${projectId} todos`);
+    this.v2ProjectId = projectId;
+    this.v2SessionId = sessionId;
+    this.v2ActiveTaskId = taskId;
+    return taskId;
+  }
+
+  private mapCreateTodoInput(raw: Record<string, unknown>, taskId?: string): CreateTodoInput {
+    const parentRaw = raw.parentId ?? raw.parent_id;
+    const blockedRaw = raw.blockedBy ?? raw.blocked_by;
+    const subtasksRaw = Array.isArray(raw.subtasks) ? raw.subtasks : undefined;
+    const stepsRaw = Array.isArray(raw.steps) ? raw.steps : undefined;
+    return {
+      ...(taskId ? { task_id: taskId } : {}),
+      ...(parentRaw != null && parentRaw !== 0 && parentRaw !== "" ? { parent_id: String(parentRaw) } : {}),
+      ...(typeof raw.kind === "string" ? { kind: raw.kind as TodoKind } : {}),
+      subject: String(raw.subject ?? ""),
+      ...(typeof raw.description === "string" ? { description: raw.description } : {}),
+      ...(typeof (raw.activeForm ?? raw.active_form) === "string"
+        ? { active_form: String(raw.activeForm ?? raw.active_form) }
+        : {}),
+      ...(typeof raw.owner === "string" ? { owner: raw.owner } : {}),
+      ...(typeof raw.status === "string" ? { status: raw.status as TodoStatus } : {}),
+      ...(typeof raw.plan === "string" ? { plan: raw.plan } : {}),
+      ...(typeof raw.summary === "string" ? { summary: raw.summary } : {}),
+      ...(typeof (raw.codeExample ?? raw.code_example) === "string"
+        ? { code_example: String(raw.codeExample ?? raw.code_example) }
+        : {}),
+      ...(Array.isArray(blockedRaw) ? { blocked_by: blockedRaw.map((b) => String(b)) } : {}),
+      ...(typeof (raw.blockedReason ?? raw.blocked_reason) === "string"
+        ? { blocked_reason: String(raw.blockedReason ?? raw.blocked_reason) }
+        : {}),
+      ...(typeof (raw.url ?? raw.pr_url) === "string" ? { pr_url: String(raw.url ?? raw.pr_url) } : {}),
+      ...(raw.metadata && typeof raw.metadata === "object"
+        ? { metadata: raw.metadata as Record<string, unknown> }
+        : {}),
+      ...(subtasksRaw
+        ? {
+            subtasks: subtasksRaw
+              .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+              .map((s) => this.mapCreateTodoInput(s)),
+          }
+        : {}),
+      ...(stepsRaw
+        ? {
+            steps: stepsRaw
+              .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+              .map((s) => this.mapCreateTodoInput(s)),
+          }
+        : {}),
+    };
+  }
+
+  private registerTodoTool(): void {
+    if (typeof this.pi.registerTool !== "function") return;
+    this.pi.registerTool({
+      name: "todo",
+      label: "Todo",
+      description: "Manage the hierarchical todo list (list, get, create, update, delete, clear) synced with piqado.",
+      parameters: Type.Object({
+        action: Type.Union([
+          Type.Literal("list"),
+          Type.Literal("get"),
+          Type.Literal("create"),
+          Type.Literal("update"),
+          Type.Literal("delete"),
+          Type.Literal("clear"),
+        ]),
+        id: Type.Optional(Type.Union([Type.Integer(), Type.String()])),
+        subject: Type.Optional(Type.String()),
+        status: Type.Optional(Type.String()),
+        kind: Type.Optional(Type.String()),
+        description: Type.Optional(Type.String()),
+        activeForm: Type.Optional(Type.String()),
+        owner: Type.Optional(Type.String()),
+        parentId: Type.Optional(Type.Union([Type.Integer(), Type.String(), Type.Null()])),
+        plan: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        summary: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        codeExample: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        url: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        blockedBy: Type.Optional(Type.Array(Type.Union([Type.Integer(), Type.String()]))),
+        addBlockedBy: Type.Optional(Type.Array(Type.Union([Type.Integer(), Type.String()]))),
+        removeBlockedBy: Type.Optional(Type.Array(Type.Union([Type.Integer(), Type.String()]))),
+        blockedReason: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        completeChildren: Type.Optional(Type.Boolean()),
+        includeSteps: Type.Optional(Type.Boolean()),
+        filter: Type.Optional(Type.String()),
+        subtasks: Type.Optional(Type.Array(Type.Any())),
+        steps: Type.Optional(Type.Array(Type.Any())),
+        tasks: Type.Optional(Type.Array(Type.Any())),
+      }),
+      execute: async (
+        _toolCallId,
+        params,
+      ): Promise<{ content: { type: "text"; text: string }[]; details: Record<string, unknown> }> => {
+        if (!this.client) {
+          return {
+            content: [{ type: "text", text: "piqado is not connected. Run /piqado status to check daemon state." }],
+            details: { error: "not_connected" },
+          };
+        }
+        const action = String(params.action ?? "list");
+        if (action === "list") {
+          const filter = (typeof params.filter === "string" ? params.filter : "all") as TodoFilter;
+          const todos = await this.client.listTodos({
+            ...(this.v2ActiveTaskId ? { taskId: this.v2ActiveTaskId } : { projectId: this.v2ProjectId }),
+            filter,
+            ...(params.includeSteps !== undefined ? { includeSteps: Boolean(params.includeSteps) } : {}),
+          });
+          const text =
+            todos.length === 0
+              ? "No todos."
+              : todos.map((t) => `[${t.status}] #${t.id} [${t.kind}] ${t.subject}`).join("\n");
+          return { content: [{ type: "text", text }], details: { todos } };
+        }
+        if (action === "get") {
+          const id = params.id != null ? String(params.id) : "";
+          const todos = await this.client.listTodos({
+            ...(this.v2ActiveTaskId ? { taskId: this.v2ActiveTaskId } : { projectId: this.v2ProjectId }),
+            filter: "all",
+          });
+          const item = todos.find((t) => t.id === id);
+          if (!item) {
+            return { content: [{ type: "text", text: `Todo #${id} not found.` }], details: { found: false } };
+          }
+          const children = todos.filter((t) => t.parent_id === id);
+          return {
+            content: [{ type: "text", text: JSON.stringify({ ...item, children }, null, 2) }],
+            details: { todo: item, children },
+          };
+        }
+        if (action === "create") {
+          const taskId = await this.ensureActiveTaskId();
+          if (Array.isArray(params.tasks) && params.tasks.length > 0) {
+            const batch = params.tasks
+              .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
+              .map((t) => this.mapCreateTodoInput(t, taskId));
+            const created = await this.client.createTodoBatch(taskId, batch);
+            await this.syncV2Snapshot();
+            return {
+              content: [{ type: "text", text: `Created ${created.length} todo(s) in task '${taskId}'.` }],
+              details: { created },
+            };
+          }
+          const input = this.mapCreateTodoInput(params as Record<string, unknown>, taskId);
+          const created = await this.client.createTodo(input);
+          await this.syncV2Snapshot();
+          return {
+            content: [{ type: "text", text: `Created #${created.id}: ${created.subject}` }],
+            details: { todo: created },
+          };
+        }
+        if (action === "update") {
+          const id = params.id != null ? String(params.id) : "";
+          if (!id) {
+            return {
+              content: [{ type: "text", text: "Missing todo id for update." }],
+              details: { error: "missing_id" },
+            };
+          }
+          const update: UpdateTodoInput = {};
+          if (params.parentId !== undefined) {
+            update.parent_id =
+              params.parentId === null || params.parentId === 0 || params.parentId === ""
+                ? null
+                : String(params.parentId);
+          }
+          if (typeof params.kind === "string") update.kind = params.kind as TodoKind;
+          if (typeof params.subject === "string") update.subject = params.subject;
+          if (params.description !== undefined) update.description = params.description as string | null;
+          if (params.activeForm !== undefined) update.active_form = params.activeForm as string | null;
+          if (params.owner !== undefined) update.owner = params.owner as string | null;
+          if (typeof params.status === "string") update.status = params.status as TodoStatus;
+          if (params.plan !== undefined) update.plan = params.plan as string | null;
+          if (params.summary !== undefined) update.summary = params.summary as string | null;
+          if (params.codeExample !== undefined) update.code_example = params.codeExample as string | null;
+          if (params.url !== undefined) update.pr_url = params.url as string | null;
+          if (Array.isArray(params.addBlockedBy)) update.add_blocked_by = params.addBlockedBy.map((b) => String(b));
+          if (Array.isArray(params.removeBlockedBy))
+            update.remove_blocked_by = params.removeBlockedBy.map((b) => String(b));
+          if (params.blockedReason !== undefined) update.blocked_reason = params.blockedReason as string | null;
+          if (params.completeChildren !== undefined) update.complete_children = Boolean(params.completeChildren);
+
+          const updated = await this.client.updateTodo(id, update);
+          await this.syncV2Snapshot();
+          return {
+            content: [{ type: "text", text: `Updated #${updated.id} (${updated.status}): ${updated.subject}` }],
+            details: { todo: updated },
+          };
+        }
+        if (action === "delete") {
+          const id = params.id != null ? String(params.id) : "";
+          const deleted = await this.client.deleteTodo(id);
+          await this.syncV2Snapshot();
+          return {
+            content: [{ type: "text", text: `Deleted todo #${deleted.todo_id}.` }],
+            details: deleted,
+          };
+        }
+        if (action === "clear") {
+          const taskId = await this.ensureActiveTaskId();
+          const cleared = await this.client.clearTodos(taskId);
+          await this.syncV2Snapshot();
+          return {
+            content: [{ type: "text", text: `Cleared ${cleared.cleared} todo(s) in task '${cleared.task_id}'.` }],
+            details: cleared,
+          };
+        }
+        return { content: [{ type: "text", text: `Unknown todo action: ${action}` }], details: { error: "unknown" } };
       },
     });
   }
