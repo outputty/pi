@@ -387,6 +387,34 @@ describe("piqado panel v2 status indicators", () => {
     assert.equal(collapsedHeader.slice(...collapsed.stepsRange), "[▸ 1 steps]");
     assert.equal(collapsedHeader.slice(...collapsed.doneRange), "[▸ 1 done]");
   });
+
+  test("highlights active in green, unblocked in yellow, and blocked/done in gray", () => {
+    const taggedStyle = {
+      fg: (color, text) => `<${color}>${text}</${color}>`,
+      bold: (text) => `<b>${text}</b>`,
+    };
+    const todos = [
+      {
+        id: "1",
+        parent_id: null,
+        kind: "ticket",
+        subject: "Active item",
+        status: "in_progress",
+        active_form: "Working",
+      },
+      { id: "2", parent_id: null, kind: "ticket", subject: "Next item", status: "pending" },
+      { id: "3", parent_id: null, kind: "ticket", subject: "Blocked item", status: "pending", blocked_by: ["1"] },
+      { id: "4", parent_id: null, kind: "ticket", subject: "Done item", status: "completed" },
+    ];
+    const lines = renderTodoTreeLines(todos, taggedStyle, {});
+    assert.match(
+      lines[1],
+      /<success>▸<\/success>.*<success><b>Active item<\/b><\/success>.*<success> \(Working\)<\/success>/,
+    );
+    assert.match(lines[2], /<warning>○<\/warning>.*<warning>Next item<\/warning>/);
+    assert.match(lines[3], /<dim>⊘<\/dim>.*<dim>Blocked item<\/dim>/);
+    assert.match(lines[4], /<dim>✓<\/dim>.*<dim>Done item<\/dim>/);
+  });
 });
 
 describe("piqado extension v2 commands", () => {
