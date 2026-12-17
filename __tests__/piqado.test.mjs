@@ -346,6 +346,30 @@ describe("piqado panel v2 status indicators", () => {
     assert.match(collapsed[0], /\[▸ 1 steps\]/);
     assert.equal(collapsed.length, 2);
   });
+
+  test("hides finished todos and scrolls with scrollOffset", () => {
+    const todos = Array.from({ length: 15 }, (_, i) => ({
+      id: String(i + 1),
+      parent_id: null,
+      kind: "step",
+      subject: `Task ${i + 1}`,
+      status: i < 2 ? "completed" : "pending",
+    }));
+
+    const hidden = renderTodoTreeLines(todos, plainStyle, { hideFinished: true, maxRows: 5, scrollOffset: 2 });
+    assert.match(hidden[0], /\[▸ 2 done\]/);
+    assert.match(hidden[1], /▲ 2 above/);
+    assert.match(hidden[2], /#5 \[step\] Task 5/);
+    assert.match(hidden[hidden.length - 1], /▼ 6 more/);
+    assert.equal(
+      hidden.some((l) => l.includes("Task 1")),
+      false,
+    );
+    assert.equal(
+      hidden.some((l) => l.includes("Task 2")),
+      false,
+    );
+  });
 });
 
 describe("piqado extension v2 commands", () => {
