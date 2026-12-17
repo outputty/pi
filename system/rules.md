@@ -15,7 +15,7 @@ The repo's `AGENTS.md` or `CLAUDE.md` wins where it disagrees with a line here. 
 
 - Answer first in one line, then show a runnable end-to-end (or `// before` / `// after`) example with real output as comments before internals.
 - Cite read files as `path:line`; use spaced hyphens (no em-dashes) and avoid markdown tables.
-- Put every question to the user with `ask` from `@outputty/piqa`, one call per question, never as text in a reply; leave out an `Other` option (the questions window has its own Ask box).
+- Put every question to the user with `ask` (`mcp__piqado__ask`) from `piqado`, one call per question, never as text in a reply; leave out an `Other` option (the questions window has its own freeform input).
 
 ## Subagents & Security
 

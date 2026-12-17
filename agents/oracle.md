@@ -7,7 +7,7 @@ run_in_background: true
 persist_session: true
 prompt_mode: append
 tools: read, grep, find, ls, bash, edit, write
-disallowed_tools: ask, reopen_question, write_summary, revise_question, revise_section, drop_question, answer_question, close_questions, mcp__piqado__ask, mcp__piqado__reopen_question, mcp__piqado__write_summary, mcp__piqado__revise_question, mcp__piqado__revise_section, mcp__piqado__drop_question, mcp__piqado__answer_question, mcp__piqado__close_questions, todo, compact_session
+disallowed_tools: ask, reopen_question, write_summary, revise_question, revise_section, drop_question, answer_question, close_questions, mcp__piqado__ask, mcp__piqado__reopen_question, mcp__piqado__write_summary, mcp__piqado__revise_question, mcp__piqado__revise_section, mcp__piqado__drop_question, mcp__piqado__answer_question, mcp__piqado__close_questions, mcp__piqado__todo_manage, todo, compact_session
 allowed_subagents: none
 ---
 
