@@ -8,6 +8,7 @@ import orchestrateSessionSteering, {
   estimateSteeringTokens,
   formatSteeringPromptBlock,
   parseSteeringMarkdown,
+  renderSteeringWidgetLines,
 } from "../extensions/session-steering.ts";
 
 test("session-steering persists outside repo, reports token status, and auto-injects after compaction", async () => {
@@ -16,6 +17,8 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   const tools = new Map();
   const commands = new Map();
   const statuses = [];
+  const widgets = new Map();
+  let renderRequests = 0;
   const notifications = [];
   const entries = [];
 
@@ -35,8 +38,25 @@ test("session-steering persists outside repo, reports token status, and auto-inj
     },
     ui: {
       setStatus: (key, val) => statuses.push({ key, val }),
+      setWidget: (key, factory) => {
+        if (!factory) {
+          widgets.delete(key);
+          return;
+        }
+        widgets.set(
+          key,
+          factory(
+            {
+              requestRender: () => {
+                renderRequests++;
+              },
+            },
+            { fg: (_c, t) => t, bold: (t) => t },
+          ),
+        );
+      },
       notify: (msg, level) => notifications.push({ msg, level }),
-      theme: { fg: (_color, text) => text },
+      theme: { fg: (_color, text) => text, bold: (text) => text },
     },
   };
 
@@ -79,9 +99,36 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   assert.ok(estimateSteeringTokens(["Always use MECE scouts"]) > 0);
   assert.match(formatSteeringPromptBlock(["Rule A"]), /- Rule A/);
 
+  // Widget renders collapsed by default and toggles expanded on header click
+  const widget = widgets.get("outputty-steering");
+  assert.ok(widget, "mounts steering widget");
+  const collapsedLines = widget.render();
+  assert.equal(collapsedLines.length, 1);
+  assert.match(collapsedLines[0], /Steering \(2 rules · \d+ tok\) \[▸ show\]/);
+
+  const clickRes = widget.handleMouse({
+    type: "click",
+    button: "left",
+    x: 5,
+    y: 0,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  });
+  assert.deepEqual(clickRes, { handled: true });
+  assert.ok(renderRequests > 0);
+  const expandedLines = widget.render();
+  assert.equal(expandedLines.length, 3);
+  assert.match(expandedLines[0], /\[▾ hide\]/);
+  assert.match(expandedLines[1], /Always use MECE scouts/);
+  assert.match(expandedLines[2], /Commit after each todo step/);
+
+  assert.equal(renderSteeringWidgetLines([], { fg: (_c, t) => t, bold: (t) => t }).length, 0);
+
   // Remove and clear
   await commands.get("steer").handler("remove 1", ctx);
   assert.deepEqual(parseSteeringMarkdown(readFileSync(expectedFile, "utf8")), ["Commit after each todo step"]);
   await commands.get("steer").handler("clear", ctx);
   assert.equal(statuses.at(-1)?.val, undefined);
+  assert.equal(widgets.has("outputty-steering"), false);
 });

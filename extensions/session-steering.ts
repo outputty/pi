@@ -4,6 +4,7 @@
  * `session_before_compact` instructions so user corrections are never lost across long compacted sessions.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -64,6 +65,32 @@ export function estimateSteeringTokens(rules: readonly string[]): number {
   return Math.ceil(Buffer.byteLength(block, "utf8") / 4);
 }
 
+/** Style interface for rendering the steering widget lines. */
+export interface SteeringWidgetStyle {
+  fg(color: "accent" | "muted" | "dim" | "warning", text: string): string;
+  bold(text: string): string;
+}
+
+/** Renders the collapsible steering widget lines shown above the editor. */
+export function renderSteeringWidgetLines(
+  rules: readonly string[],
+  style: SteeringWidgetStyle,
+  options: { expanded?: boolean } = {},
+): string[] {
+  if (rules.length === 0) return [];
+  const expanded = options.expanded ?? false;
+  const tokens = estimateSteeringTokens(rules);
+  const countLabel = `${rules.length} ${rules.length === 1 ? "rule" : "rules"} · ${tokens} tok`;
+  const toggle = expanded ? " [▾ hide]" : " [▸ show]";
+  const lines: string[] = [style.bold("Steering") + style.fg("muted", ` (${countLabel})`) + style.fg("dim", toggle)];
+  if (expanded) {
+    for (let i = 0; i < rules.length; i++) {
+      lines.push(`  ${style.fg("accent", `${i + 1}.`)} ${rules[i]}`);
+    }
+  }
+  return lines;
+}
+
 function readRulesFromBranch(ctx: Partial<ExtensionContext> | undefined): string[] {
   const entries = (
     ctx?.sessionManager as
@@ -98,16 +125,65 @@ export default function orchestrateSessionSteering(
 
   let currentFile = join(getSteeringDir(env), "default.md");
   let rules: string[] = [];
+  let widgetExpanded = false;
+  let widgetTui: { requestRender(): void } | undefined;
 
   const syncStatus = (ctx: Partial<ExtensionContext> | undefined) => {
-    if (!ctx?.ui?.setStatus) return;
+    const ui = ctx?.ui as
+      | (ExtensionContext["ui"] & {
+          setWidget?: (
+            key: string,
+            factory:
+              | ((
+                  tui: { requestRender(): void },
+                  theme: SteeringWidgetStyle,
+                ) => {
+                  render(): string[];
+                  invalidate(): void;
+                  handleMouse?: (event: TuiMouseEvent) => TuiMouseEventResult | undefined;
+                })
+              | undefined,
+          ) => void;
+        })
+      | undefined;
+    if (!ui) return;
+
     if (rules.length === 0) {
-      ctx.ui.setStatus("outputty-steering", undefined);
+      ui.setStatus?.("outputty-steering", undefined);
+      if (widgetTui) {
+        ui.setWidget?.("outputty-steering", undefined);
+        widgetTui = undefined;
+      }
       return;
     }
+
     const tokens = estimateSteeringTokens(rules);
     const label = `steer: ${rules.length} (${tokens} tok)`;
-    ctx.ui.setStatus("outputty-steering", ctx.ui.theme?.fg ? ctx.ui.theme.fg("dim", label) : label);
+    ui.setStatus?.("outputty-steering", ui.theme?.fg ? ui.theme.fg("dim", label) : label);
+
+    if (typeof ui.setWidget !== "function") return;
+    if (widgetTui) {
+      widgetTui.requestRender();
+      return;
+    }
+    ui.setWidget("outputty-steering", (tui, theme) => {
+      widgetTui = tui;
+      return {
+        render: () => renderSteeringWidgetLines(rules, ui.theme ?? theme, { expanded: widgetExpanded }),
+        invalidate: () => {},
+        handleMouse: (event: TuiMouseEvent): TuiMouseEventResult | undefined => {
+          if (event.type !== "click" || event.button !== "left" || event.shift || event.alt || event.ctrl) {
+            return undefined;
+          }
+          if (event.y === 0) {
+            widgetExpanded = !widgetExpanded;
+            widgetTui?.requestRender();
+            return { handled: true };
+          }
+          return undefined;
+        },
+      };
+    });
   };
 
   const loadForSession = (ctx: Partial<ExtensionContext> | undefined) => {
@@ -155,10 +231,12 @@ export default function orchestrateSessionSteering(
   };
 
   pi.on("session_start", (_event, ctx) => {
+    widgetTui = undefined;
     loadForSession(ctx);
     syncStatus(ctx);
   });
   pi.on("session_tree", (_event, ctx) => {
+    widgetTui = undefined;
     loadForSession(ctx);
     syncStatus(ctx);
   });
