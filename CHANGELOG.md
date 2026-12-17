@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.49.1
+
+### Patch Changes
+
+- Register the `todo` tool in `extensions/piqado/index.ts` backed by `PiqadoClient` so sessions have `todo` active without external MCP config.
+
 ## 0.49.0
 
 ### Minor Changes

@@ -421,11 +421,13 @@ describe("piqado extension v2 commands", () => {
   test("handles /piqado status, task, todo, sync, and skills end-to-end", async () => {
     const handlers = new Map();
     const commands = new Map();
+    const tools = new Map();
     const notifications = [];
 
     const pi = {
       on: (event, fn) => handlers.set(event, fn),
       registerCommand: (name, def) => commands.set(name, def),
+      registerTool: (def) => tools.set(def.name, def),
       registerMcpServer: () => {},
       sendMessage: () => {},
     };
@@ -597,6 +599,20 @@ describe("piqado extension v2 commands", () => {
 
       await cmd.handler("sync github", ctx);
       assert.match(notifications.at(-1).msg, /Synced 'github'.*pulled 1/);
+
+      const todoTool = tools.get("todo");
+      assert.ok(todoTool, "registers todo tool");
+      const listed = await todoTool.execute("t1", { action: "list" });
+      assert.match(listed.content[0].text, /#td-1/);
+      const created = await todoTool.execute("t2", { action: "create", subject: "L14 layer", kind: "layer" });
+      assert.match(created.content[0].text, /Created #td-2: L14 layer/);
+      const updated = await todoTool.execute("t3", {
+        action: "update",
+        id: "td-1",
+        status: "completed",
+        summary: "Done",
+      });
+      assert.match(updated.content[0].text, /Updated #td-1 \(completed\)/);
 
       await cmd.handler("skills", ctx);
       assert.match(notifications.at(-1).msg, /questions \(Ask questions\)/);
