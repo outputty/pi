@@ -1,5 +1,17 @@
 # @outputty/pi
 
+## 0.49.0
+
+### Minor Changes
+
+- Add collapsible steering widget above editor, clickable todo filter/scroll badges, and green/yellow/gray todo status colors.
+
+## 0.49.0
+
+### Minor Changes
+
+- Add collapsible steering widget above editor, clickable todo filter/scroll badges, and green/yellow/gray todo status colors.
+
 ## 0.48.0
 
 ### Minor Changes
