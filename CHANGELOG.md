@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.47.1
+
+### Patch Changes
+
+- Capture living, atomic todo steering rules in `build` skill: continuously re-evaluate/amend/wire `blocked_by`, unwrap placeholder discovery tasks (`spike`/`research`/`audit`/`find`) into individual finding steps, keep each todo step scoped to one specific symbol/helper/pattern, and pair complicated intermediary steps with a follow-up cleanup step.
+
 ## 0.47.0
 
 ### Minor Changes
