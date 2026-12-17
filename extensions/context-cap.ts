@@ -1,6 +1,6 @@
 /**
  * Manages session compaction in three ways:
- * 1. Auto-compacts a settled session past a token cap (default 200k or `OUTPUTTY_CONTEXT_CAP`), so long-lived sessions
+ * 1. Auto-compacts a settled session past a token cap (default 750k or `OUTPUTTY_CONTEXT_CAP`), so long-lived sessions
  *    never re-read 450-600k tokens per turn.
  * 2. Provides `compact_session` and enforces compaction before starting a new ticket (never between stack layers of
  *    the same ticket) so sequential multi-ticket builds start each new ticket with a clean context.
@@ -10,7 +10,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-const DEFAULT_CAP = 200_000;
+const DEFAULT_CAP = 750_000;
 /** Minimum gap between automatic over-cap compactions unless context exceeds `2 * cap`, preventing compaction storms on reviewer bursts. */
 export const AUTO_COMPACT_COOLDOWN_MS = 120_000;
 
@@ -22,7 +22,7 @@ export const AUTO_COMPACT_COOLDOWN_MS = 120_000;
  */
 export const ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES = 155_000;
 
-const MAX_PREVIOUS_SUMMARY_BYTES = 20_000;
+const MAX_PREVIOUS_SUMMARY_BYTES = 8_000;
 const PROMPT_TEMPLATE_OVERHEAD_BYTES = 6_000;
 const MIN_CONVERSATION_BUDGET_BYTES = 16_000;
 const PI_TOOL_RESULT_MAX_CHARS = 2_000;
@@ -49,7 +49,10 @@ export const COMPACT_SESSION_TOOL = "compact_session" as const;
 export const COMPACT_RESUME_TYPE = "outputty-compact-resume" as const;
 
 const DEFAULT_COMPACT_INSTRUCTIONS =
-  "Preserve the active feature branch, remaining ticket queue, open PRs, worktree paths, active todo tree state, and the next ticket to start. Summarize completed ticket details concisely.";
+  "Keep the entire summary concise (under 6 KB). Preserve only the active feature branch, remaining ticket queue, open PRs, worktree paths, active todo tree state, and the next ticket to start. Drop implementation details, file lists, and diffs of already-merged tickets.";
+
+const AUTO_COMPACT_INSTRUCTIONS =
+  "Keep the entire summary concise (under 6 KB). Preserve only the active ticket, branch, worktree path, open PRs, current failing/passing state, and immediate next step. Drop implementation details and file lists of already-merged tickets.";
 
 const DEFAULT_RESUME_PROMPT = "Session compacted. Continue with the next ticket or step now.";
 
@@ -81,10 +84,29 @@ export function shouldCompactSession(env: Record<string, string | undefined>): b
 }
 
 /**
- * Returns the cap in tokens from `OUTPUTTY_CONTEXT_CAP`, else 200k.
+ * Returns whether any background subagent (`subagents:record` custom entry) is still in `running` state on the
+ * active session branch, so auto-compaction defers until parallel reviewers finish and never swallows wakeups.
+ */
+export function hasRunningSubagents(branchEntries: readonly unknown[] | undefined): boolean {
+  if (!Array.isArray(branchEntries)) return false;
+  const running = new Set<string>();
+  for (const raw of branchEntries) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as { type?: unknown; customType?: unknown; data?: { id?: unknown; status?: unknown } };
+    if (entry.type !== "custom" || entry.customType !== "subagents:record") continue;
+    const id = typeof entry.data?.id === "string" ? entry.data.id : undefined;
+    if (!id) continue;
+    if (entry.data?.status === "running") running.add(id);
+    else running.delete(id);
+  }
+  return running.size > 0;
+}
+
+/**
+ * Returns the cap in tokens from `OUTPUTTY_CONTEXT_CAP`, else 750k.
  *
  * @example
- * getContextCap({}) // 200000
+ * getContextCap({}) // 750000
  */
 export function getContextCap(env: Record<string, string | undefined>): number {
   const raw = env.OUTPUTTY_CONTEXT_CAP;
@@ -100,7 +122,7 @@ export function getContextCap(env: Record<string, string | undefined>): number {
  * Returns whether a context of `tokens` in a window of `contextWindow` is past `cap`.
  *
  * @example
- * isOverCap(250_000, 1_000_000, 200_000) // true
+ * isOverCap(800_000, 1_000_000, 750_000) // true
  */
 export function isOverCap(tokens: number | null, contextWindow: number, cap: number): boolean {
   // Right after a compaction pi does not know the size yet; the next settle measures it.
@@ -526,7 +548,20 @@ export default function orchestrateContextCap(
           Type.String({ description: "Optional follow-up instruction delivered right after compaction finishes" }),
         ),
       }),
-      async execute(_toolCallId, params) {
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const tokens = ctx?.getContextUsage?.()?.tokens ?? null;
+        const threshold = Math.floor(cap * 0.5);
+        if (tokens !== null && tokens < threshold) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Session is already compact (${tokens} / ${cap} tokens, below ${threshold}). Continue directly without ending your turn.`,
+              },
+            ],
+            details: { scheduled: false, alreadyCompact: true, tokens },
+          };
+        }
         const reason = typeof params.reason === "string" && params.reason.trim() ? params.reason.trim() : undefined;
         const instructions =
           typeof params.instructions === "string" && params.instructions.trim()
@@ -578,13 +613,19 @@ export default function orchestrateContextCap(
     autoCompacting = false;
   });
 
-  pi.on("tool_call", async (event) => {
+  pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "bash" && event.toolName !== "codemode") return;
     const input = (event.input ?? {}) as Record<string, unknown>;
     const source = event.toolName === "bash" ? input.command : input.code;
     const target = parseUnwrapCommand(source);
     if (!target || target.isLayer) return;
-    if (lastUnwrappedTicket !== null && lastUnwrappedTicket !== target.ticket && !compactedSinceTicket) {
+    const tokens = ctx?.getContextUsage?.()?.tokens ?? null;
+    if (
+      lastUnwrappedTicket !== null &&
+      lastUnwrappedTicket !== target.ticket &&
+      !compactedSinceTicket &&
+      (tokens === null || tokens >= Math.floor(cap * 0.5))
+    ) {
       return { block: true, reason: buildTicketCompactRefusal(target.ticket, lastUnwrappedTicket) };
     }
     lastUnwrappedTicket = target.ticket;
@@ -627,11 +668,15 @@ export default function orchestrateContextCap(
     if (autoCompacting) return;
     const usage = ctx.getContextUsage();
     if (!usage || !isOverCap(usage.tokens, usage.contextWindow, cap)) return;
+    // Defer auto-compaction while background reviewers/subagents are running so wakeups are not lost mid-round.
+    const branch = (ctx as { sessionManager?: { getBranch?: () => unknown[] } }).sessionManager?.getBranch?.();
+    if ((usage.tokens ?? 0) < cap * 2 && hasRunningSubagents(branch)) return;
     // Prevent double/triple compaction storms when parallel subagent notifications settle back-to-back.
     const elapsed = lastAutoCompactAt > 0 ? now() - lastAutoCompactAt : Number.POSITIVE_INFINITY;
     if (elapsed < AUTO_COMPACT_COOLDOWN_MS && (usage.tokens ?? 0) < cap * 2) return;
     autoCompacting = true;
     ctx.compact({
+      customInstructions: AUTO_COMPACT_INSTRUCTIONS,
       onComplete: () => {
         autoCompacting = false;
         lastAutoCompactAt = now();

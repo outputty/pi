@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.46.3
+
+### Patch Changes
+
+- Improve build session efficiency: raise default auto-compaction threshold to 750k tokens and skip forced between-ticket compaction below half cap, symlink `node_modules` into unwrapped worktrees, cache `classifyIssue` results, infer open PRs in `layer.mjs merge`, use `./node_modules/.bin/*` directly in subagents, enforce MECE scout fanout with individual todo steps per finding, and commit + push after every todo step.
+
 ## 0.46.2
 
 ### Patch Changes

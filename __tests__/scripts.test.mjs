@@ -582,6 +582,45 @@ describe("the build classifies a ticket", () => {
     );
   });
 
+  test("classifyIssue caches by ticket digest and skips askModel on deterministic labels or cache hits", async () => {
+    const { classifyIssue } = await load(join(BUILD, "classify.mjs"));
+    const commonDir = mkdtempSync(join(tmpdir(), "classify-cache-"));
+    let calls = 0;
+    const fakeAsk = () => {
+      calls++;
+      return {
+        stack: true,
+        lines: 1500,
+        layers: [
+          { title: "L1", complexity: "standard" },
+          { title: "L2", complexity: "high" },
+        ],
+        reason: "two layers",
+      };
+    };
+    const issue = { title: "Refactor X", body: "Change A and B", labels: [{ name: "stack" }] };
+    const first = classifyIssue({ ticket: 99, issue, commonDir, ask: fakeAsk });
+    const second = classifyIssue({ ticket: 99, issue, commonDir, ask: fakeAsk });
+    assert.equal(calls, 1);
+    assert.equal(first.stack, true);
+    assert.equal(second.source, "cache");
+    assert.deepEqual(second.layers, first.layers);
+
+    // Changing the issue body invalidates the cache.
+    classifyIssue({ ticket: 99, issue: { ...issue, body: "Changed body" }, commonDir, ask: fakeAsk });
+    assert.equal(calls, 2);
+
+    // Deterministic no-stack + high skips askModel completely.
+    const fast = classifyIssue({
+      ticket: 100,
+      issue: { title: "Small high", body: "...", labels: [{ name: "no-stack" }, { name: "high" }] },
+      commonDir,
+      ask: fakeAsk,
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual([fast.stack, fast.layers[0].complexity], [false, "high"]);
+  });
+
   test("unwrap stops on stale drift and otherwise classifies and creates the ticket worktree", () => {
     const origin = mkdtempSync(join(tmpdir(), "unwrap-origin-"));
     const dir = mkdtempSync(join(tmpdir(), "unwrap-work-"));

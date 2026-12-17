@@ -122,8 +122,11 @@ function closeTicket(ticket, pr, target) {
 
 function merge(number, flags) {
   const prs = openPrs();
-  const top = prs.find((pr) => pr.number === Number(number));
-  if (!top) throw new Error("PR " + number + " is not open");
+  const top = number
+    ? prs.find((pr) => pr.number === Number(number))
+    : prs.find((pr) => pr.headRefName === git("branch", "--show-current"));
+  const prNumber = top?.number ?? number;
+  if (!top) throw new Error("PR " + prNumber + " is not open");
   const target = flags.stack ? bottomBase(prs, top.headRefName, flags.into) : top.baseRefName;
   const main = JSON.parse(gh("repo", "view", "--json", "defaultBranchRef")).defaultBranchRef.name;
   // Only the user, or the orchestrator on the user's word, merges into the default branch.
@@ -133,12 +136,12 @@ function merge(number, flags) {
   // The builder typechecked and tested its branch, and the review passed it, so the merge only merges.
   // Layers opened with a bare `gh pr create` were never linked, and #2277's stack merge refused them.
   if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
-  if (flags.stack) gh("stack", "merge", String(number), "--yes");
-  else gh("pr", "merge", String(number), "--merge");
+  if (flags.stack) gh("stack", "merge", String(prNumber), "--yes");
+  else gh("pr", "merge", String(prNumber), "--merge");
   // GitHub closes no ticket when a PR merges into a feature branch, so the merge closes the one the top PR names.
   const tickets = [ticketClosedBy(top.body)];
-  const closed = tickets.map((each) => closeTicket(each, number, target)).filter(Boolean);
-  return { merged: Number(number), into: target, closed };
+  const closed = tickets.map((each) => closeTicket(each, prNumber, target)).filter(Boolean);
+  return { merged: Number(prNumber), into: target, closed };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

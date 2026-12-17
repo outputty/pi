@@ -9,8 +9,9 @@
  * about LAYER_LINES each. The labels `stack`, `no-stack` and `high` win over both. The answer is checked against the
  * shape below before it prints: `{"stack":bool,"lines":n,"layers":[{"title","complexity"}],"reason","source"}`.
  */
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -107,6 +108,36 @@ export function applyLabels(answer, labels) {
   return result;
 }
 
+/** Returns a stable digest of a ticket's title, body, and label names for classification caching. */
+export function issueDigest(issue) {
+  const labels = (issue.labels ?? []).map((label) => label.name).sort();
+  return createHash("sha256")
+    .update(JSON.stringify({ title: issue.title ?? "", body: issue.body ?? "", labels }))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/** Reads a cached classification for `ticket` when its `digest` matches the recorded one. */
+export function readCachedClassification(commonDir, ticket, digest) {
+  const file = join(commonDir, "outputty-feed", "classify-cache", `${Number(ticket)}.json`);
+  if (!existsSync(file)) return null;
+  try {
+    const cached = JSON.parse(readFileSync(file, "utf8"));
+    if (cached?.digest !== digest || !cached?.result) return null;
+    assertClassification(cached.result);
+    return cached.result;
+  } catch {
+    return null;
+  }
+}
+
+/** Stores a classification for `ticket` keyed by `digest` so subsequent layers or re-unwraps skip `askModel`. */
+function writeCachedClassification(commonDir, ticket, digest, result) {
+  const dir = join(commonDir, "outputty-feed", "classify-cache");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${Number(ticket)}.json`), JSON.stringify({ digest, result }));
+}
+
 /**
  * Classifies one already-fetched GitHub issue, applies size and label overrides, records the rating in
  * `outputty-feed/classify.jsonl`, and returns the classification.
@@ -114,11 +145,29 @@ export function applyLabels(answer, labels) {
  * @example
  * classifyIssue({ ticket: 42, issue: { title: "Fix bug", body: "...", labels: [] }, commonDir: "/repo/.git" })
  */
-export function classifyIssue({ ticket, issue, commonDir }) {
+export function classifyIssue({ ticket, issue, commonDir, ask = askModel }) {
+  const labels = issue.labels ?? [];
+  const labelNames = labels.map((label) => label.name);
+  if (labelNames.includes("no-stack") && labelNames.includes("high")) {
+    const deterministic = {
+      stack: false,
+      lines: 1,
+      layers: [{ title: "whole ticket", complexity: "high" }],
+      reason: "labels no-stack and high determine one high-complexity PR",
+      source: "label no-stack",
+    };
+    recordClassification(commonDir, ticket, deterministic, new Date().toISOString());
+    return deterministic;
+  }
+  const digest = issueDigest(issue);
+  const cached = readCachedClassification(commonDir, ticket, digest);
+  if (cached) return { ...cached, source: "cache" };
+
   const prompt = [readFileSync(PROMPT, "utf8"), "## Ticket " + ticket + ": " + issue.title, issue.body].join("\n\n");
-  const answer = askModel("hydrogen", prompt);
+  const answer = ask("hydrogen", prompt);
   assertClassification(answer);
-  const result = applyLabels(applySize(answer, issue.labels ?? []), issue.labels ?? []);
+  const result = applyLabels(applySize(answer, labels), labels);
+  writeCachedClassification(commonDir, ticket, digest, result);
   recordClassification(commonDir, ticket, result, new Date().toISOString());
   return result;
 }
