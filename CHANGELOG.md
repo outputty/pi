@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.47.0
+
+### Minor Changes
+
+- Bundle the `piqado` v2 extension (`extensions/piqado/`) and standalone `respond` extension (`extensions/respond.ts`), replacing `@outputty/piqa`, `extensions/todo.ts`, and `xstate` with `piqado`'s MCP 2.0 server (`ask`, `reopen_question`, `write_summary`, `session_attach`, `task_activate`, `todo_manage`, `sync_run`, SEP-2640 skills), scoped `/v2/events` SSE delta patching, live collapsible `aboveEditor` todo tree widget, `/piqado` & `/todos` commands, and automatic agent steering on TUI plan edits; update `plan`, `build`, `research`, `reviewer`, `AGENTS.md`, and `README.md` to use `todo_manage`.
+
 ## 0.46.3
 
 ### Patch Changes

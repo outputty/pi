@@ -19,7 +19,7 @@ Turns an idea, a `needs-planning`/`parked` ticket, or a `prototype/<name>` branc
 
 **Don't assume. Surface spec conflicts, constraints, and simpler alternatives first.**
 
-1. **Read `prd.md`, `trd.md`, and `glossary.md` first and open a `todo` tree (interactive sessions).** Create a `kind: "plan"` task in `todo` with subtasks for context, interview/spikes, Base verification, and filing (skip `todo` in `Auto mode`). If the idea contradicts `prd.md`, `trd.md`, or `glossary.md`, quote the conflicting line first and resolve it before anything else: adapt the idea, or land the spec/glossary update in its own PR before filing.
+1. **Read `prd.md`, `trd.md`, and `glossary.md` first and open a `todo_manage` tree (interactive sessions).** Create a `kind: "plan"` task in `todo_manage` with subtasks for context, interview/spikes, Base verification, and filing (skip `todo_manage` in `Auto mode`). If the idea contradicts `prd.md`, `trd.md`, or `glossary.md`, quote the conflicting line first and resolve it before anything else: adapt the idea, or land the spec/glossary update in its own PR before filing.
 2. **Load context.** For `#<n>`, open with the **Why** and **What** of its last `needs-planning:` comment and read its kept plan file (`rg -l "^Tickets:.*#<n>\b" "$(git rev-parse --path-format=absolute --git-common-dir)/../plans/filed"`). For `prototype/<name>`, treat its diff tests as requirements and each `TODO: stub` as a decision. Keep a lightweight scratch file in `plans/<slug>.md` ([references/plan-file.md](references/plan-file.md)).
 3. **Run the XY check ([references/xy-check.md](references/xy-check.md)).** Write goal (X) and ask (Y) as end-to-end examples, verify any inherited constraint or benchmark against current code, and offer three branches least work first: **Refuse the case**, **Drop Y**, **Build Y**.
 
@@ -29,7 +29,7 @@ Fast path: When the change touches one or two files, the approach is obvious and
 
 **Don't guess product calls. Don't ask what code, spikes, or `prd.md` / `trd.md` / `glossary.md` settle.**
 
-4. **Interview in rounds, each opened by an ASCII decision tree ([references/decision-tree.md](references/decision-tree.md), the `questions` skill from `@outputty/piqa`).**
+4. **Interview in rounds, each opened by an ASCII decision tree ([references/decision-tree.md](references/decision-tree.md), the `questions` skill).**
    - Mark `✓` settled, `→` asked now, `○` waiting, and ask **all independent ready decisions** in one round (one `ask` call each, `parent` for follow-ups); keep researching while open.
    - Ask only what no run can settle, a product or preference call; settle technical forks with a spike (step 5).
    - Reuse existing repo patterns without asking how (it is better to be consistently wrong than inconsistently correct), and decide ticket organization (size, order, stacking, gating, priority, closing) yourself.

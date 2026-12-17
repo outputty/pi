@@ -33,12 +33,14 @@ describe("outputty loads as a pi package", () => {
       "./extensions/file-changes.ts",
       "./extensions/bash-output.ts",
       "./extensions/tool-activity.ts",
-      "./extensions/todo.ts",
+      "./extensions/respond.ts",
+      "./extensions/piqado/index.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
-    assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "@outputty/piqa replaces it");
-    assert.ok(!("@juicesharp/rpiv-todo" in pkg.dependencies), "in-repo extensions/todo.ts replaces it");
-    assert.ok("@outputty/piqa" in pkg.dependencies);
+    assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "in-repo extensions/piqado replaces it");
+    assert.ok(!("@juicesharp/rpiv-todo" in pkg.dependencies), "in-repo extensions/piqado + piqado daemon replace it");
+    assert.ok(!("xstate" in pkg.dependencies), "xstate was only used by legacy extensions/todo");
+    assert.ok(!("@outputty/piqa" in pkg.dependencies), "in-repo extensions/piqado replaces it");
     assert.ok("@tintinweb/pi-subagents" in pkg.dependencies);
     assert.ok(!("pi-subagents" in pkg.dependencies), "@tintinweb/pi-subagents replaces it");
     assert.ok(!("pi-intercom" in pkg.dependencies), "intercom is removed");
@@ -77,6 +79,10 @@ describe("outputty loads as a pi package", () => {
       "disable-model-invocation",
     ]);
     assert.equal(skillNames.length, 9);
+    assert.ok(
+      !existsSync(join(SKILLS, "questions", "SKILL.md")),
+      "skills/questions/SKILL.md is served over MCP 2.0 SEP-2640 from piqado, not duplicated in @outputty/pi",
+    );
     for (const name of skillNames) {
       const text = readFileSync(join(SKILLS, name, "SKILL.md"), "utf8");
       const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
@@ -228,8 +234,9 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
     assert.ok(response?.success, "get_commands succeeded in real pi");
     const commands = response.data.commands.map((command) => command.name);
     assert.ok(commands.includes("agents"), "@tintinweb/pi-subagents registers /agents");
-    assert.ok(commands.includes("questions"), "@outputty/piqa registers /questions");
-    assert.ok(commands.includes("todos"), "in-repo extensions/todo.ts registers /todos");
+    assert.ok(commands.includes("piqado"), "in-repo extensions/piqado registers /piqado");
+    assert.ok(!commands.includes("questions"), "@outputty/piqa is replaced by piqado");
+    assert.ok(commands.includes("todos"), "extensions/piqado registers /todos");
     assert.ok(!commands.includes("intercom"), "pi-intercom is not loaded");
   });
 
@@ -267,11 +274,12 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
       );
     });
 
-    test("the plan skill asks in the shape of piqa's questions skill, which the package loads from piqa", () => {
+    test("the plan skill references the questions skill served over MCP 2.0 by piqado (not duplicated in @outputty/pi)", () => {
       const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-      assert.ok(pkg.pi.skills.includes("node_modules/@outputty/piqa/skills"));
+      assert.ok(!pkg.pi.skills.includes("./skills/questions"));
+      assert.ok(!existsSync(join(SKILLS, "questions/SKILL.md")));
       assert.ok(!existsSync(join(SKILLS, "plan/references/question.md")));
-      assert.match(readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"), /the `questions` skill from `@outputty\/piqa`/);
+      assert.match(readFileSync(join(SKILLS, "plan/SKILL.md"), "utf8"), /the `questions` skill/);
     });
 
     test("every agent, skill, and script runs on Gemini with no Claude model calls", () => {
