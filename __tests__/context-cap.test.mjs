@@ -12,6 +12,8 @@ import orchestrateContextCap, {
   estimateSerializedMessageBytes,
   fitCompactionPreparation,
   fitMessagesToByteBudget,
+  getContextCap,
+  hasRunningSubagents,
   parseUnwrapCommand,
   shouldCompactSession,
 } from "../extensions/context-cap.ts";
@@ -61,6 +63,7 @@ function promptPi(env, message) {
 }
 
 test("subagent children skip context-cap, and late compaction errors after reload or shutdown do not throw", async () => {
+  assert.equal(getContextCap({}), 750_000);
   assert.equal(shouldCompactSession({ PI_SUBAGENT_CHILD: "1" }), false);
   assert.equal(shouldCompactSession({}), true);
 
@@ -151,11 +154,25 @@ test("compact_session runs on agent_settled, wakes automatically, and guards new
     undefined,
   );
 
-  // Starting a distinct new ticket without compacting first is blocked in both bash and codemode.
-  const blocked = await handlers.tool_call({
-    toolName: "codemode",
-    input: { code: 'bash({ command: "node ../build/scripts/unwrap.mjs 11 --base feature/a" })' },
-  });
+  // Starting a distinct new ticket without compacting first is allowed when context is well below half cap,
+  // and blocked when context is unknown or at/above half cap.
+  assert.equal(
+    await handlers.tool_call(
+      {
+        toolName: "bash",
+        input: { command: "node ../build/scripts/unwrap.mjs 11 --base feature/a" },
+      },
+      { getContextUsage: () => ({ tokens: 200_000, contextWindow: 1_000_000 }) },
+    ),
+    undefined,
+  );
+  const blocked = await handlers.tool_call(
+    {
+      toolName: "codemode",
+      input: { code: 'bash({ command: "node ../build/scripts/unwrap.mjs 12 --base feature/a" })' },
+    },
+    { getContextUsage: () => ({ tokens: 500_000, contextWindow: 1_000_000 }) },
+  );
   assert.equal(blocked?.block, true);
   assert.match(blocked.reason, /compact_session/);
   assert.match(blocked.reason, /--layer/);
@@ -183,6 +200,13 @@ test("compact_session runs on agent_settled, wakes automatically, and guards new
   assert.equal(sent[0].msg.customType, COMPACT_RESUME_TYPE);
   assert.equal(sent[0].msg.content, "Continue unwrapping #11.");
   assert.deepEqual(sent[0].opts, { triggerTurn: true });
+
+  // If already compacted recently and still under half cap / 100k tokens, compact_session is a no-op.
+  const skipped = await compactTool.execute("tc-skip", { reason: "Starting ticket #11" }, undefined, undefined, {
+    getContextUsage: () => ({ tokens: 72_000, contextWindow: 450_000 }),
+  });
+  assert.equal(skipped.details.scheduled, false);
+  assert.equal(skipped.details.alreadyCompact, true);
 
   // Ticket #11 now unwraps cleanly, and its layer 2 still requires no compaction.
   assert.equal(
@@ -324,7 +348,21 @@ test("auto-compaction guards against concurrent calls and cools down after revie
     },
   });
 
-  // First settle over cap starts compaction; a second settle while still in-flight is skipped.
+  // First settle over cap defers when a background subagent is still running, then compacts once finished.
+  let runningBranch = [
+    { type: "custom", customType: "subagents:record", data: { id: "r1", status: "running" } },
+    { type: "custom", customType: "subagents:record", data: { id: "r2", status: "running" } },
+    { type: "custom", customType: "subagents:record", data: { id: "r1", status: "completed" } },
+  ];
+  assert.equal(hasRunningSubagents(runningBranch), true);
+  await handlers.agent_settled({}, { ...makeCtx(220_000), sessionManager: { getBranch: () => runningBranch } });
+  assert.equal(compactCalls, 0);
+
+  runningBranch = [
+    ...runningBranch,
+    { type: "custom", customType: "subagents:record", data: { id: "r2", status: "completed" } },
+  ];
+  assert.equal(hasRunningSubagents(runningBranch), false);
   await handlers.agent_settled({}, makeCtx(220_000));
   await handlers.agent_settled({}, makeCtx(230_000));
   assert.equal(compactCalls, 1);

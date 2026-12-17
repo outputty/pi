@@ -9,7 +9,7 @@
  * Why it exists: running drift, classify, claim, git-common-dir lookup, and worktree creation separately costs 5-6
  * serial coordinator turns per ticket. Bundling them returns one compact JSON object and stops immediately on stale.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -29,12 +29,18 @@ export function worktreePathFor(repoRoot, ticket, isStack, layerNumber = 1) {
   return join(repoRoot, ".worktrees", `ticket-${ticket}${suffix}`);
 }
 
-/** Creates the worktree from `origin/<startBranch>` unless it already exists, returning its path. */
-function ensureWorktree(worktreePath, startBranch) {
-  if (existsSync(worktreePath)) return worktreePath;
-  mkdirSync(dirname(worktreePath), { recursive: true });
-  run("git", ["fetch", "origin", startBranch]);
-  run("git", ["worktree", "add", "--detach", worktreePath, "origin/" + startBranch]);
+/** Creates the worktree from `origin/<startBranch>` unless it already exists, links `node_modules`, and returns its path. */
+function ensureWorktree(worktreePath, startBranch, repoRoot) {
+  if (!existsSync(worktreePath)) {
+    mkdirSync(dirname(worktreePath), { recursive: true });
+    run("git", ["fetch", "origin", startBranch]);
+    run("git", ["worktree", "add", "--detach", worktreePath, "origin/" + startBranch]);
+  }
+  const rootModules = join(repoRoot, "node_modules");
+  const worktreeModules = join(worktreePath, "node_modules");
+  if (existsSync(rootModules) && !existsSync(worktreeModules)) {
+    symlinkSync(rootModules, worktreeModules, "dir");
+  }
   return worktreePath;
 }
 
@@ -99,7 +105,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const startBranch = values.start || drift.base;
   const worktree = values["no-worktree"]
     ? ""
-    : ensureWorktree(worktreePathFor(repoRoot, ticket, classification.stack, layerNumber), startBranch);
+    : ensureWorktree(worktreePathFor(repoRoot, ticket, classification.stack, layerNumber), startBranch, repoRoot);
 
   print({
     ticket: Number(ticket),
