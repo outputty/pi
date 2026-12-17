@@ -5,7 +5,7 @@ const STEP_KINDS = new Set(["step", "review", "fix"]);
 
 /** The theme calls the status line draws with. */
 export interface PanelStyle {
-  fg(color: "accent" | "muted" | "dim" | "warning", text: string): string;
+  fg(color: "accent" | "muted" | "dim" | "warning" | "success", text: string): string;
   bold(text: string): string;
 }
 
@@ -251,21 +251,21 @@ export function renderTodoTreeLines(
       item.status === "completed"
         ? style.fg("dim", "✓")
         : item.status === "in_progress"
-          ? style.fg("accent", "▸")
+          ? style.fg("success", "▸")
           : item.status === "cancelled"
             ? style.fg("dim", "×")
             : isBlocked
-              ? style.fg("warning", "⊘")
-              : style.fg("muted", "○");
+              ? style.fg("dim", "⊘")
+              : style.fg("warning", "○");
     const kind = style.fg("dim", `[${item.kind}]`);
     const subject =
-      item.status === "completed"
+      item.status === "completed" || item.status === "cancelled" || isBlocked
         ? style.fg("dim", item.subject)
         : item.status === "in_progress"
-          ? style.bold(item.subject)
-          : item.subject;
+          ? style.fg("success", style.bold(item.subject))
+          : style.fg("warning", item.subject);
     const active =
-      item.status === "in_progress" && item.active_form ? style.fg("accent", ` (${item.active_form})`) : "";
+      item.status === "in_progress" && item.active_form ? style.fg("success", ` (${item.active_form})`) : "";
     const steered = item.steered_by_user ? style.fg("warning", " ✎") : "";
     lines.push(`${indent}${icon} #${item.id} ${kind} ${subject}${active}${steered}`);
   }
