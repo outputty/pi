@@ -134,6 +134,52 @@ export function footerStatus(
  * Renders a compact, collapsible hierarchical todo tree for Pi's `aboveEditor` widget,
  * mirroring `piqado`'s live v2 todos with `[▾ steps]` / `[▸ N steps]` collapse state.
  */
+/**
+ * Computes the plain-text header segments and 0-based `[start, end)` column ranges
+ * for the `[▾ steps]` and `[▾ done]` toggle badges in the todo widget header.
+ */
+export function todoHeaderBadges(
+  todos: readonly V2TodoItem[],
+  options: { collapseSteps?: boolean; hideFinished?: boolean } = {},
+): {
+  prefixText: string;
+  stepsText: string;
+  doneText: string;
+  stepsRange: [number, number];
+  doneRange: [number, number];
+} {
+  const collapseSteps = options.collapseSteps ?? false;
+  const hideFinished = options.hideFinished ?? false;
+  const isFinished = (item: V2TodoItem) => item.status === "completed" || item.status === "cancelled";
+
+  let hiddenSteps = 0;
+  if (collapseSteps) {
+    for (const item of todos) {
+      if (hideFinished && isFinished(item)) continue;
+      if (STEP_KINDS.has(item.kind)) hiddenSteps++;
+    }
+  }
+
+  const done = todos.filter((t) => t.status === "completed").length;
+  const hiddenDone = hideFinished ? todos.filter(isFinished).length : 0;
+  const prefixText = `Todos (${done}/${todos.length})`;
+  const stepsText = collapseSteps ? ` [▸ ${hiddenSteps} steps]` : " [▾ steps]";
+  const doneText = hideFinished ? ` [▸ ${hiddenDone} done]` : " [▾ done]";
+
+  const stepsStart = prefixText.length + 1;
+  const stepsEnd = prefixText.length + stepsText.length;
+  const doneStart = stepsEnd + 1;
+  const doneEnd = stepsEnd + doneText.length;
+
+  return {
+    prefixText,
+    stepsText,
+    doneText,
+    stepsRange: [stepsStart, stepsEnd],
+    doneRange: [doneStart, doneEnd],
+  };
+}
+
 export function renderTodoTreeLines(
   todos: readonly V2TodoItem[],
   style: PanelStyle,
@@ -173,15 +219,15 @@ export function renderTodoTreeLines(
     }
   }
 
-  const hiddenSteps = collapseSteps ? ordered.filter(({ item }) => STEP_KINDS.has(item.kind)).length : 0;
   const visible = collapseSteps ? ordered.filter(({ item }) => !STEP_KINDS.has(item.kind)) : ordered;
 
   const done = todos.filter((t) => t.status === "completed").length;
-  const hiddenDone = hideFinished ? todos.filter(isFinished).length : 0;
-  const stepsBadge = collapseSteps ? style.fg("dim", ` [▸ ${hiddenSteps} steps]`) : style.fg("dim", " [▾ steps]");
-  const doneBadge = hideFinished ? style.fg("dim", ` [▸ ${hiddenDone} done]`) : style.fg("dim", " [▾ done]");
+  const badges = todoHeaderBadges(todos, { collapseSteps, hideFinished });
   const lines: string[] = [
-    style.bold("Todos") + style.fg("muted", ` (${done}/${todos.length})`) + stepsBadge + doneBadge,
+    style.bold("Todos") +
+      style.fg("muted", ` (${done}/${todos.length})`) +
+      style.fg("dim", badges.stepsText) +
+      style.fg("dim", badges.doneText),
   ];
 
   const maxScroll = Math.max(0, visible.length - maxRows);
