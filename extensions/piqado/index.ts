@@ -24,6 +24,7 @@ import {
   readOptionAnswer,
   renderTodoTreeLines,
   statusLine,
+  todoHeaderBadges,
   type BoardCounts,
   type DaemonState,
   type V2StatusContext,
@@ -64,6 +65,7 @@ class PiqadoBridge {
   private v2CollapseSteps = false;
   private v2HideFinished = false;
   private v2ScrollOffset = 0;
+  private v2LastRenderedLines = 0;
   private v2LastSeq?: number;
 
   constructor(pi: ExtensionAPI, options: PiqadoExtensionOptions = {}) {
@@ -925,6 +927,7 @@ class PiqadoBridge {
               }),
             );
           }
+          this.v2LastRenderedLines = lines.length;
           return lines;
         },
         invalidate: () => {},
@@ -955,6 +958,39 @@ class PiqadoBridge {
     }
     if (event.type !== "click" || event.button !== "left" || event.shift || event.alt || event.ctrl) {
       return undefined;
+    }
+    if (this.v2Todos.length > 0 && event.y === 1) {
+      const badges = todoHeaderBadges(this.v2Todos, {
+        collapseSteps: this.v2CollapseSteps,
+        hideFinished: this.v2HideFinished,
+      });
+      if (event.x >= badges.stepsRange[0] && event.x < badges.stepsRange[1]) {
+        this.v2CollapseSteps = !this.v2CollapseSteps;
+        this.v2ScrollOffset = 0;
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (event.x >= badges.doneRange[0] && event.x < badges.doneRange[1]) {
+        this.v2HideFinished = !this.v2HideFinished;
+        this.v2ScrollOffset = 0;
+        this.refreshWidget();
+        return { handled: true };
+      }
+    }
+    if (this.v2Todos.length > 0 && this.v2ScrollOffset > 0 && event.y === 2) {
+      this.v2ScrollOffset = Math.max(0, this.v2ScrollOffset - 6);
+      this.refreshWidget();
+      return { handled: true };
+    }
+    if (
+      this.v2Todos.length > 0 &&
+      event.y === this.v2LastRenderedLines - 1 &&
+      this.v2ScrollOffset + 12 < this.visibleTodoCount()
+    ) {
+      const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
+      this.v2ScrollOffset = Math.min(maxScroll, this.v2ScrollOffset + 6);
+      this.refreshWidget();
+      return { handled: true };
     }
     void this.focusWorkspaceInPiqado();
     return { handled: true };

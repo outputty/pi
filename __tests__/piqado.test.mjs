@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { PiqadoClient, parseSseChunk } from "../extensions/piqado/bridge.ts";
 import piqadoExtension from "../extensions/piqado/index.ts";
-import { footerStatus, renderTodoTreeLines, statusLine } from "../extensions/piqado/panel.ts";
+import { footerStatus, renderTodoTreeLines, statusLine, todoHeaderBadges } from "../extensions/piqado/panel.ts";
 
 const plainStyle = {
   fg: (_color, text) => text,
@@ -369,6 +369,23 @@ describe("piqado panel v2 status indicators", () => {
       hidden.some((l) => l.includes("Task 2")),
       false,
     );
+  });
+
+  test("todoHeaderBadges computes exact clickable ranges for steps and done toggles", () => {
+    const todos = [
+      { id: "1", parent_id: null, kind: "ticket", subject: "Root", status: "in_progress" },
+      { id: "2", parent_id: "1", kind: "step", subject: "Done step", status: "completed" },
+      { id: "3", parent_id: "1", kind: "step", subject: "Open step", status: "pending" },
+    ];
+    const badges = todoHeaderBadges(todos, { collapseSteps: false, hideFinished: false });
+    const header = badges.prefixText + badges.stepsText + badges.doneText;
+    assert.equal(header.slice(...badges.stepsRange), "[▾ steps]");
+    assert.equal(header.slice(...badges.doneRange), "[▾ done]");
+
+    const collapsed = todoHeaderBadges(todos, { collapseSteps: true, hideFinished: true });
+    const collapsedHeader = collapsed.prefixText + collapsed.stepsText + collapsed.doneText;
+    assert.equal(collapsedHeader.slice(...collapsed.stepsRange), "[▸ 1 steps]");
+    assert.equal(collapsedHeader.slice(...collapsed.doneRange), "[▸ 1 done]");
   });
 });
 
