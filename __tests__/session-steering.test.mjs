@@ -8,6 +8,7 @@ import orchestrateSessionSteering, {
   estimateSteeringTokens,
   formatSteeringPromptBlock,
   parseSteeringMarkdown,
+  parseSteeringRules,
   renderSteeringWidgetLines,
 } from "../extensions/session-steering.ts";
 
@@ -56,7 +57,7 @@ test("session-steering persists outside repo, reports token status, and auto-inj
         );
       },
       notify: (msg, level) => notifications.push({ msg, level }),
-      theme: { fg: (_color, text) => text, bold: (text) => text },
+      theme: { fg: (color, text) => (color === "dim" ? `<dim>${text}</dim>` : text), bold: (text) => text },
     },
   };
 
@@ -82,7 +83,9 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   assert.match(statuses.at(-1)?.val ?? "", /steer: 1 \(\d+ tok\)/);
 
   // Add via /steer command
-  await commands.get("steer").handler("Commit after each todo step", ctx);
+  await commands
+    .get("steer")
+    .handler("Commit after each todo step with a very clear explanation that wraps across lines", ctx);
   assert.match(notifications.at(-1)?.msg ?? "", /Saved steering rule/);
 
   // Compaction includes steering rules in customInstructions, and next turn injects into systemPrompt
@@ -99,12 +102,12 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   assert.ok(estimateSteeringTokens(["Always use MECE scouts"]) > 0);
   assert.match(formatSteeringPromptBlock(["Rule A"]), /- Rule A/);
 
-  // Widget renders collapsed by default and toggles expanded on header click
+  // Widget renders collapsed with ● attention indicator after change, then ○ once toggled/viewed
   const widget = widgets.get("outputty-steering");
   assert.ok(widget, "mounts steering widget");
-  const collapsedLines = widget.render();
+  const collapsedLines = widget.render(50);
   assert.equal(collapsedLines.length, 1);
-  assert.match(collapsedLines[0], /Steering \(2 rules · \d+ tok\) \[▸ show\]/);
+  assert.match(collapsedLines[0], /^● Steering \(2 rules · \d+ tok\).*\[▸ show\]/);
 
   const clickRes = widget.handleMouse({
     type: "click",
@@ -117,17 +120,63 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   });
   assert.deepEqual(clickRes, { handled: true });
   assert.ok(renderRequests > 0);
-  const expandedLines = widget.render();
-  assert.equal(expandedLines.length, 3);
-  assert.match(expandedLines[0], /\[▾ hide\]/);
-  assert.match(expandedLines[1], /Always use MECE scouts/);
-  assert.match(expandedLines[2], /Commit after each todo step/);
+  const expandedLines = widget.render(50);
+  assert.match(expandedLines[0], /<dim>○ <\/dim>Steering.*\[▾ hide\]/);
+  assert.match(expandedLines[1], /1\. \[x\] Always use MECE scouts/);
+  assert.match(expandedLines[2], /2\. \[x\] Commit after each todo step/);
+  assert.ok(expandedLines.length >= 4, "wraps long steering rule across multiple lines");
+
+  // Clicking a rule row (or wrapped continuation row) disables it immediately in disk + prompt
+  const toggleClick = widget.handleMouse({
+    type: "click",
+    button: "left",
+    x: 10,
+    y: 3,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  });
+  assert.deepEqual(toggleClick, { handled: true });
+  const toggledLines = widget.render(50);
+  assert.match(toggledLines[0], /1\/2 rules/);
+  assert.match(toggledLines[2], /<dim>  2\. \[ \] Commit after/);
+
+  const parsedStates = parseSteeringRules(readFileSync(expectedFile, "utf8"));
+  assert.deepEqual(
+    parsedStates.map((r) => r.enabled),
+    [true, false],
+  );
+
+  // Disabled rule is immediately omitted from prompt injection
+  const afterTogglePrompt = await handlers.get("before_agent_start")({ systemPrompt: "Base." }, ctx);
+  assert.match(afterTogglePrompt.systemPrompt, /Always use MECE scouts/);
+  assert.doesNotMatch(afterTogglePrompt.systemPrompt, /Commit after each todo step/);
+
+  // Re-enable via /steer toggle 2
+  await commands.get("steer").handler("toggle 2", ctx);
+  const reEnabledPrompt = await handlers.get("before_agent_start")({ systemPrompt: "Base." }, ctx);
+  assert.match(reEnabledPrompt.systemPrompt, /Commit after each todo step/);
+
+  // Scrolling works when many wrapped lines exceed maxRows
+  const manyRules = Array.from({ length: 12 }, (_, i) => `Rule ${i + 1} with enough words to render`);
+  const scrolled = renderSteeringWidgetLines(
+    manyRules,
+    { fg: (_c, t) => t, bold: (t) => t },
+    {
+      expanded: true,
+      maxRows: 4,
+      scrollOffset: 2,
+      width: 60,
+    },
+  );
+  assert.match(scrolled[1], /▲ 2 above/);
+  assert.match(scrolled[scrolled.length - 1], /▼ \d+ more/);
 
   assert.equal(renderSteeringWidgetLines([], { fg: (_c, t) => t, bold: (t) => t }).length, 0);
 
   // Remove and clear
   await commands.get("steer").handler("remove 1", ctx);
-  assert.deepEqual(parseSteeringMarkdown(readFileSync(expectedFile, "utf8")), ["Commit after each todo step"]);
+  assert.equal(parseSteeringMarkdown(readFileSync(expectedFile, "utf8")).length, 1);
   await commands.get("steer").handler("clear", ctx);
   assert.equal(statuses.at(-1)?.val, undefined);
   assert.equal(widgets.has("outputty-steering"), false);

@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { PiqadoClient, parseSseChunk } from "../extensions/piqado/bridge.ts";
 import piqadoExtension from "../extensions/piqado/index.ts";
-import { footerStatus, renderTodoTreeLines, statusLine, todoHeaderBadges } from "../extensions/piqado/panel.ts";
+import {
+  footerStatus,
+  questionsHeaderBadge,
+  renderTodoTreeLines,
+  statusLine,
+  todoHeaderBadges,
+} from "../extensions/piqado/panel.ts";
 
 const plainStyle = {
   fg: (_color, text) => text,
@@ -338,13 +344,29 @@ describe("piqado panel v2 status indicators", () => {
       },
     ];
     const expanded = renderTodoTreeLines(todos, plainStyle, { collapseSteps: false });
-    assert.match(expanded[0], /Todos \(1\/2\) \[▾ steps\]/);
+    assert.match(expanded[0], /○ Todos \(1\/2\) \[▾ hide\] \[▾ steps\]/);
     assert.match(expanded[1], /#1 \[ticket\] Migrate todos \(Migrating\) ✎/);
     assert.match(expanded[2], /#2 \[step\] Add parity columns/);
 
     const collapsed = renderTodoTreeLines(todos, plainStyle, { collapseSteps: true });
     assert.match(collapsed[0], /\[▸ 1 steps\]/);
     assert.equal(collapsed.length, 2);
+
+    const hiddenPanel = renderTodoTreeLines(todos, plainStyle, { expanded: false, needsAttention: true });
+    assert.deepEqual(hiddenPanel, ["● Todos (1/2) [▸ show]"]);
+
+    const collapsedQuestions = statusLine(
+      { open: 0, blocking: 0 },
+      "connected",
+      plainStyle,
+      {
+        activeTaskId: "t1",
+      },
+      { expanded: false },
+    );
+    assert.equal(collapsedQuestions, "○ Questions (0 open) [▸ show]");
+    const qBadge = questionsHeaderBadge({ open: 0, blocking: 0 }, false);
+    assert.equal(collapsedQuestions.slice(...qBadge.toggleRange), "[▸ show]");
   });
 
   test("hides finished todos and scrolls with scrollOffset", () => {
@@ -377,13 +399,15 @@ describe("piqado panel v2 status indicators", () => {
       { id: "2", parent_id: "1", kind: "step", subject: "Done step", status: "completed" },
       { id: "3", parent_id: "1", kind: "step", subject: "Open step", status: "pending" },
     ];
-    const badges = todoHeaderBadges(todos, { collapseSteps: false, hideFinished: false });
-    const header = badges.prefixText + badges.stepsText + badges.doneText;
+    const badges = todoHeaderBadges(todos, { expanded: true, collapseSteps: false, hideFinished: false });
+    const header = badges.prefixText + badges.showText + badges.stepsText + badges.doneText;
+    assert.equal(header.slice(...badges.showRange), "[▾ hide]");
     assert.equal(header.slice(...badges.stepsRange), "[▾ steps]");
     assert.equal(header.slice(...badges.doneRange), "[▾ done]");
 
-    const collapsed = todoHeaderBadges(todos, { collapseSteps: true, hideFinished: true });
-    const collapsedHeader = collapsed.prefixText + collapsed.stepsText + collapsed.doneText;
+    const collapsed = todoHeaderBadges(todos, { expanded: false, collapseSteps: true, hideFinished: true });
+    const collapsedHeader = collapsed.prefixText + collapsed.showText + collapsed.stepsText + collapsed.doneText;
+    assert.equal(collapsedHeader.slice(...collapsed.showRange), "[▸ show]");
     assert.equal(collapsedHeader.slice(...collapsed.stepsRange), "[▸ 1 steps]");
     assert.equal(collapsedHeader.slice(...collapsed.doneRange), "[▸ 1 done]");
   });

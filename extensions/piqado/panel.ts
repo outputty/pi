@@ -58,11 +58,45 @@ export function readOptionAnswer(optionCount: number, rest: string): { option: n
 }
 
 /**
- * Draws the one line above the editor that stands for piqado's board: open/blocking counts,
- * optional v2 active task / read-only / todos state, daemon status, and the `@Q1` shortcut hint.
+ * Computes the plain-text `[▸ show]` / `[▾ hide]` badge range on the Questions header line.
  */
-export function statusLine(counts: BoardCounts, daemon: DaemonState, style: PanelStyle, v2?: V2StatusContext): string {
+export function questionsHeaderBadge(
+  counts: BoardCounts,
+  expanded: boolean,
+): { toggleText: string; toggleRange: [number, number] } {
   const countText = `${counts.open} open${counts.blocking ? `, ${counts.blocking} blocking` : ""}`;
+  const prefix = `○ Questions (${countText})`;
+  const toggleText = expanded ? " [▾ hide]" : " [▸ show]";
+  return {
+    toggleText,
+    toggleRange: [prefix.length + 1, prefix.length + toggleText.length],
+  };
+}
+
+/**
+ * Draws the one line above the editor that stands for piqado's board: open/blocking counts,
+ * optional `[▸ show]` / `[▾ hide]` toggle, v2 active task / read-only / todos state, daemon status, and the `@Q1` shortcut hint.
+ */
+export function statusLine(
+  counts: BoardCounts,
+  daemon: DaemonState,
+  style: PanelStyle,
+  v2?: V2StatusContext,
+  options: { expanded?: boolean } = {},
+): string {
+  const expanded = options.expanded ?? true;
+  const countText = `${counts.open} open${counts.blocking ? `, ${counts.blocking} blocking` : ""}`;
+  const { toggleText } = questionsHeaderBadge(counts, expanded);
+  const head =
+    style.fg(counts.open ? "accent" : "dim", counts.open ? "● " : "○ ") +
+    style.bold("Questions") +
+    style.fg("muted", ` (${countText})`) +
+    style.fg("dim", toggleText);
+
+  if (!expanded) {
+    return head;
+  }
+
   const v2Parts: string[] = [];
   if (v2?.sessionStatus === "readonly") {
     v2Parts.push(style.fg("warning", "READ-ONLY"));
@@ -88,9 +122,8 @@ export function statusLine(counts: BoardCounts, daemon: DaemonState, style: Pane
           : style.fg("warning", `piqado error: ${daemon.error}`);
 
   return (
-    style.fg(counts.open ? "accent" : "dim", counts.open ? "● " : "○ ") +
-    style.bold("Questions") +
-    style.fg("muted", ` (${countText}) · `) +
+    head +
+    style.fg("muted", " · ") +
     v2Segment +
     action +
     style.fg("dim", " · @Q1 … asks its agent · @Q1 B notes or @Q1 = … answers")
@@ -136,18 +169,21 @@ export function footerStatus(
  */
 /**
  * Computes the plain-text header segments and 0-based `[start, end)` column ranges
- * for the `[▾ steps]` and `[▾ done]` toggle badges in the todo widget header.
+ * for the `[▾ hide]`/`[▸ show]`, `[▾ steps]`, and `[▾ done]` toggle badges in the todo widget header.
  */
 export function todoHeaderBadges(
   todos: readonly V2TodoItem[],
-  options: { collapseSteps?: boolean; hideFinished?: boolean } = {},
+  options: { expanded?: boolean; collapseSteps?: boolean; hideFinished?: boolean } = {},
 ): {
   prefixText: string;
+  showText: string;
   stepsText: string;
   doneText: string;
+  showRange: [number, number];
   stepsRange: [number, number];
   doneRange: [number, number];
 } {
+  const expanded = options.expanded ?? true;
   const collapseSteps = options.collapseSteps ?? false;
   const hideFinished = options.hideFinished ?? false;
   const isFinished = (item: V2TodoItem) => item.status === "completed" || item.status === "cancelled";
@@ -162,19 +198,24 @@ export function todoHeaderBadges(
 
   const done = todos.filter((t) => t.status === "completed").length;
   const hiddenDone = hideFinished ? todos.filter(isFinished).length : 0;
-  const prefixText = `Todos (${done}/${todos.length})`;
+  const prefixText = `○ Todos (${done}/${todos.length})`;
+  const showText = expanded ? " [▾ hide]" : " [▸ show]";
   const stepsText = collapseSteps ? ` [▸ ${hiddenSteps} steps]` : " [▾ steps]";
   const doneText = hideFinished ? ` [▸ ${hiddenDone} done]` : " [▾ done]";
 
-  const stepsStart = prefixText.length + 1;
-  const stepsEnd = prefixText.length + stepsText.length;
+  const showStart = prefixText.length + 1;
+  const showEnd = prefixText.length + showText.length;
+  const stepsStart = showEnd + 1;
+  const stepsEnd = showEnd + stepsText.length;
   const doneStart = stepsEnd + 1;
   const doneEnd = stepsEnd + doneText.length;
 
   return {
     prefixText,
+    showText,
     stepsText,
     doneText,
+    showRange: [showStart, showEnd],
     stepsRange: [stepsStart, stepsEnd],
     doneRange: [doneStart, doneEnd],
   };
@@ -183,14 +224,32 @@ export function todoHeaderBadges(
 export function renderTodoTreeLines(
   todos: readonly V2TodoItem[],
   style: PanelStyle,
-  options: { collapseSteps?: boolean; hideFinished?: boolean; scrollOffset?: number; maxRows?: number } = {},
+  options: {
+    expanded?: boolean;
+    needsAttention?: boolean;
+    collapseSteps?: boolean;
+    hideFinished?: boolean;
+    scrollOffset?: number;
+    maxRows?: number;
+  } = {},
 ): string[] {
   if (todos.length === 0) return [];
+  const expanded = options.expanded ?? true;
+  const needsAttention = options.needsAttention ?? false;
   const collapseSteps = options.collapseSteps ?? false;
   const hideFinished = options.hideFinished ?? false;
   const maxRows = options.maxRows ?? 12;
 
   const isFinished = (item: V2TodoItem) => item.status === "completed" || item.status === "cancelled";
+
+  const done = todos.filter((t) => t.status === "completed").length;
+  const badges = todoHeaderBadges(todos, { expanded, collapseSteps, hideFinished });
+  const indicator = style.fg(needsAttention ? "accent" : "dim", needsAttention ? "● " : "○ ");
+  const headerHead = indicator + style.bold("Todos") + style.fg("muted", ` (${done}/${todos.length})`);
+
+  if (!expanded) {
+    return [headerHead + style.fg("dim", badges.showText)];
+  }
 
   const ids = new Set(todos.map((t) => t.id));
   const byParent = new Map<string | null, V2TodoItem[]>();
@@ -221,11 +280,9 @@ export function renderTodoTreeLines(
 
   const visible = collapseSteps ? ordered.filter(({ item }) => !STEP_KINDS.has(item.kind)) : ordered;
 
-  const done = todos.filter((t) => t.status === "completed").length;
-  const badges = todoHeaderBadges(todos, { collapseSteps, hideFinished });
   const lines: string[] = [
-    style.bold("Todos") +
-      style.fg("muted", ` (${done}/${todos.length})`) +
+    headerHead +
+      style.fg("dim", badges.showText) +
       style.fg("dim", badges.stepsText) +
       style.fg("dim", badges.doneText),
   ];

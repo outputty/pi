@@ -1,5 +1,12 @@
 # @outputty/pi
 
+## 0.51.0
+
+### Minor Changes
+
+- Unify `Steering`, `Questions`, and `Todos` widget headers with `○`/`●` attention indicators and `[▸ show]`/`[▾ hide]` collapse toggles, and add checkbox-based enable/disable toggling, word wrapping, and scrolling to `session-steering`.
+- Require builders to verify `git diff <drafted-against>..HEAD` against ticket `Problem` motivation before starting, and require `plan` tickets to capture motivation/draft context in `Problem`.
+
 ## 0.50.1
 
 ### Patch Changes
