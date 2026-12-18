@@ -65,13 +65,15 @@ function planPrompt(request) {
 const CASES = {
   build(request, repo, names) {
     need(request, "ticket", "feature");
+    const fast = request.complexity === "simple" || request.complexity === "standard";
+    const model = request.model || (fast ? HYDROGEN : NEON);
     return {
       name: nextBuilderName(repo, names),
       label: "",
       placement: "agents",
       worktree: "ticket-" + request.ticket,
-      model: NEON,
-      thinking: "medium",
+      model,
+      thinking: request.thinking || "medium",
       prompt: buildPrompt(request, request.ticket),
     };
   },

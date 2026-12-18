@@ -7,7 +7,7 @@
  * Why it exists: Review Phase 1 cost 6-10 serial bash/write turns per PR and left reviewers re-running negative greps.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,58 @@ export function parseNumstat(text) {
     });
 }
 
-/** Bundles diff, hunks, brief, numstat, and negative-grep preflight results into a temp directory. */
+const MAX_CHUNK_BYTES = 7_000;
+
+/** Splits `diff` into <= 7 KB chunk files under `<dir>/diffs/` so `tools.read` never truncates them. */
+export function splitDiffChunks(diff, dir) {
+  if (!diff.trim()) return [];
+  const diffsDir = join(dir, "diffs");
+  mkdirSync(diffsDir, { recursive: true });
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  const rawChunks = [];
+  let current = "";
+  let currentFiles = [];
+
+  const fileOf = (section) => /^diff --git a\/.+ b\/(.+)$/m.exec(section)?.[1] ?? "patch";
+  const flush = () => {
+    if (!current) return;
+    rawChunks.push({ text: current, files: currentFiles });
+    current = "";
+    currentFiles = [];
+  };
+
+  for (const section of sections) {
+    const file = fileOf(section);
+    if (Buffer.byteLength(section, "utf8") > MAX_CHUNK_BYTES) {
+      flush();
+      let part = "";
+      for (const line of section.split("\n")) {
+        const next = part ? `${part}\n${line}` : line;
+        if (Buffer.byteLength(next, "utf8") > MAX_CHUNK_BYTES && part) {
+          rawChunks.push({ text: part, files: [file] });
+          part = line;
+        } else {
+          part = next;
+        }
+      }
+      if (part) rawChunks.push({ text: part, files: [file] });
+      continue;
+    }
+    const candidate = current + section;
+    if (current && Buffer.byteLength(candidate, "utf8") > MAX_CHUNK_BYTES) flush();
+    current += section;
+    if (!currentFiles.includes(file)) currentFiles.push(file);
+  }
+  flush();
+
+  return rawChunks.map((chunk, idx) => {
+    const path = join(diffsDir, `${String(idx + 1).padStart(2, "0")}.patch`);
+    writeFileSync(path, chunk.text);
+    return { path, files: chunk.files, bytes: Buffer.byteLength(chunk.text, "utf8") };
+  });
+}
+
+/** Bundles diff, <=7 KB diff chunks, hunks, brief, numstat, and negative-grep preflight results into a temp directory. */
 export function prepareReview({ pr, ticket, base, cwd = process.cwd(), rgZero = [] }) {
   const root = resolve(cwd);
   const repo = basename(root);
@@ -38,6 +89,7 @@ export function prepareReview({ pr, ticket, base, cwd = process.cwd(), rgZero = 
   const diff = pr ? run("gh", ["pr", "diff", String(pr)], root) : run("git", ["diff", `origin/${base}...HEAD`], root);
   const diffFile = join(dir, "diff.patch");
   writeFileSync(diffFile, diff);
+  const chunks = splitDiffChunks(diff, dir);
 
   const hunksScript = join(root, ".pi", "skills", "review", "scripts", "hunks.mjs");
   const hunksFile = join(dir, "hunks.txt");
@@ -77,6 +129,13 @@ export function prepareReview({ pr, ticket, base, cwd = process.cwd(), rgZero = 
     "",
     "## Changed files",
     ...files.map((f) => `- ${f.file}: ${f.lines} lines`),
+    ...(chunks.length
+      ? [
+          "",
+          "## Diff Chunks (< 7 KB each, read all via Promise.all)",
+          ...chunks.map((c) => `- ${c.path} (${c.bytes} B): ${c.files.join(", ")}`),
+        ]
+      : []),
     ...(preflightLines.length ? ["", "## Deterministic Preflight", ...preflightLines] : []),
     "",
     "## Ticket",
@@ -85,7 +144,17 @@ export function prepareReview({ pr, ticket, base, cwd = process.cwd(), rgZero = 
   const briefFile = join(dir, "brief.md");
   writeFileSync(briefFile, brief);
 
-  return { tmpDir: dir, pr: Number(pr), ticket: Number(ticket), totalLines, files, preflightOk, diffFile, briefFile };
+  return {
+    tmpDir: dir,
+    pr: Number(pr),
+    ticket: Number(ticket),
+    totalLines,
+    files,
+    chunks,
+    preflightOk,
+    diffFile,
+    briefFile,
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
