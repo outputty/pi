@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.50.0
+
+### Minor Changes
+
+- Separate ticket tracking from per-ticket Herdr build sessions, require verifiable Definitions of Done on every todo item, and run layer-scoped Hydrogen review subagents (merging <200-line layers) plus todo-vs-ticket completeness validation.
+
 ## 0.49.1
 
 ### Patch Changes

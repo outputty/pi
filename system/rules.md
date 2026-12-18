@@ -9,7 +9,8 @@ The repo's `AGENTS.md` or `CLAUDE.md` wins where it disagrees with a line here. 
 - **Settle by running**: when a probe, spike, or test run can settle a question, run it instead of asking or arguing.
 - **Prove it works**: before calling work done, run the real thing and show its output; a compile, cached result, or summary is not proof.
 - **Encode repeated corrections**: when the same correction comes up a second time, make it a lint rule, test, or script instead of another prose line.
-- **Separate session contexts**: when the user asks to start or open a planning, research, prototype, or build session, immediately run the `herdr` skill's `session.mjs` with `--base <branch>` and the refs already in context; never plan inline or investigate first.
+- **Separate session contexts**: when the user asks to start or open a planning, research, prototype, or build session, immediately run the `herdr` skill's `session.mjs` with `--base <branch>` and the refs already in context; never plan inline or investigate first. Run **one build session via Herdr per ticket**, separating ticket tracking from building.
+- **Definition of Done on every todo**: every created todo item or step must carry a concrete, verifiable Definition of Done (including mechanical negative greps `rg ... = 0` and old-path deletion for refactors/migrations).
 
 ## Replies & Questions
 

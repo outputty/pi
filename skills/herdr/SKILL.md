@@ -19,9 +19,9 @@ Starts isolated interactive pi sessions (`plan`, `proto`, `research`, `build`, `
 
 ## 2. Cases
 
-- **Build** (agents tab): `build --ticket <n> --feature <branch>` (`--go-ahead` optional) -> `/skill:build <n> Feature branch: <branch>`
-- **Build loop** (agents tab): `build-loop --feature <branch>` (`--go-ahead` optional) -> `/skill:build Feature branch: <branch>`
-- **Orchestrator** (agents tab, primary checkout): `orchestrator [--prompt "<line>"]`
+- **Build (one Herdr session per ticket)** (agents tab): `build --ticket <n> --feature <branch>` (`--go-ahead` optional) -> `/skill:build <n> Feature branch: <branch>`
+- **Orchestrator / tracker** (agents tab, primary checkout): `orchestrator [--prompt "<line>"]` (tracks the ticket queue and launches one `build --ticket <n>` pane per unblocked ticket; prefer this over `build-loop` so each ticket builds in a fresh context)
+- **Build loop** (legacy queue mode, agents tab): `build-loop --feature <branch>` (`--go-ahead` optional) -> `/skill:build Feature branch: <branch>` (dispatches per-ticket `build --ticket <n>` Herdr sessions)
 - **Research** (own tab): `research --slug <slug> --topic "<topic>" [--base <branch>]`
 - **Plan** (own tab): `plan --ticket <n> --why "<why>" --what "<what>" [--base <branch>]`, `plan --idea "<idea>" --slug <slug> [--base <branch>]`, or `plan --ticket <n> --fork <session file> [--base <branch>]` (resumes a headless `oracle` auto-plan run)
 - **Prototype** (own tab): `proto --ticket <n> [--base <branch>]` or `proto --slug <slug> --idea "<idea>" [--base <branch>]`
