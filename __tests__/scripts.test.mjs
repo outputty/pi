@@ -671,6 +671,8 @@ describe("the build classifies a ticket", () => {
     assert.equal(unwrapped.classification.stack, false);
     assert.ok(existsSync(unwrapped.worktree));
     assert.match(unwrapped.worktree, /\.worktrees\/ticket-42$/);
+    assert.ok(existsSync(unwrapped.ticketFile));
+    assert.match(readFileSync(unwrapped.ticketFile, "utf8"), /# #42 Ticket 42/);
 
     writeFileSync(join(dir, "stale.md"), "- Base: main\n\n## Files\n\n- `src/app.ts`\n");
     const stale = JSON.parse(
@@ -680,5 +682,50 @@ describe("the build classifies a ticket", () => {
     );
     assert.equal(stale.stale, true);
     assert.equal(stale.worktree, undefined);
+  });
+
+  test("step-check.mjs collects dirty files and affected tsconfig projects cleanly", async () => {
+    const stepCheck = await load(join(BUILD, "step-check.mjs"));
+    const { dir, git } = tempRepo();
+    writeFileSync(join(dir, "tsconfig.json"), "{}");
+    writeFileSync(join(dir, "tsconfig.test.json"), "{}");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    mkdirSync(join(dir, "__tests__"), { recursive: true });
+    writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
+    writeFileSync(join(dir, "__tests__/a.test.ts"), "export const t = 1;\n");
+    const dirty = stepCheck.dirtyFiles(dir);
+    assert.deepEqual(dirty.sort(), ["__tests__/a.test.ts", "src/a.ts", "tsconfig.json", "tsconfig.test.json"]);
+    assert.deepEqual(stepCheck.affectedTsProjects(dir, dirty).sort(), ["tsconfig.json", "tsconfig.test.json"]);
+    const summary = stepCheck.runStepCheck({ cwd: dir, typecheck: false });
+    assert.equal(summary.ok, true);
+    git("status", "--short");
+  });
+
+  test("review-prep.mjs parses numstat and bundles diff, brief, and rg-zero preflight", async () => {
+    const reviewPrep = await load(join(BUILD, "review-prep.mjs"));
+    assert.deepEqual(reviewPrep.parseNumstat("12\t3\tsrc/a.ts\n-\t-\tbin.png\n"), [
+      { file: "src/a.ts", lines: 15 },
+      { file: "bin.png", lines: 0 },
+    ]);
+    const origin = mkdtempSync(join(tmpdir(), "rev-origin-"));
+    const { dir, git } = tempRepo();
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    git("remote", "add", "origin", origin);
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src/a.ts"), "export const oldHelper = 1;\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("push", "-q", "origin", "main");
+    git("checkout", "-q", "-b", "feat-1");
+    writeFileSync(join(dir, "src/a.ts"), "export const newHelper = 1;\n");
+    mkdirSync(join(dir, "tmp"), { recursive: true });
+    writeFileSync(join(dir, "tmp/ticket-99.md"), "# #99 Migrate\n\n### Done when\n- oldHelper gone\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "migrate");
+    const prepared = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, rgZero: ["oldHelper"] });
+    assert.equal(prepared.preflightOk, true);
+    assert.equal(prepared.totalLines, 2);
+    assert.match(readFileSync(prepared.briefFile, "utf8"), /0 matches \(PASS\)/);
+    assert.match(readFileSync(prepared.diffFile, "utf8"), /newHelper/);
   });
 });

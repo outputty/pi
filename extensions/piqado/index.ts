@@ -49,6 +49,25 @@ export interface PiqadoExtensionOptions {
   reconnectDelayMs?: number;
 }
 
+const STATUS_ALIASES: Record<string, TodoStatus> = {
+  done: "completed",
+  complete: "completed",
+  todo: "pending",
+  open: "pending",
+  doing: "in_progress",
+  active: "in_progress",
+  working: "in_progress",
+  cancel: "cancelled",
+};
+
+/** Normalizes common status aliases (`done` -> `completed`, `todo` -> `pending`) to piqado's canonical TodoStatus. */
+export function normalizeTodoStatus(raw: unknown): TodoStatus | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  return STATUS_ALIASES[trimmed] ?? (trimmed as TodoStatus);
+}
+
 class PiqadoBridge {
   private readonly pi: ExtensionAPI;
   private readonly options: PiqadoExtensionOptions;
@@ -207,7 +226,7 @@ class PiqadoBridge {
         ? { active_form: String(raw.activeForm ?? raw.active_form) }
         : {}),
       ...(typeof raw.owner === "string" ? { owner: raw.owner } : {}),
-      ...(typeof raw.status === "string" ? { status: raw.status as TodoStatus } : {}),
+      ...(normalizeTodoStatus(raw.status) ? { status: normalizeTodoStatus(raw.status) } : {}),
       ...(typeof raw.plan === "string" ? { plan: raw.plan } : {}),
       ...(typeof raw.summary === "string" ? { summary: raw.summary } : {}),
       ...(typeof (raw.codeExample ?? raw.code_example) === "string"
@@ -280,6 +299,11 @@ class PiqadoBridge {
         subtasks: Type.Optional(Type.Array(Type.Any())),
         steps: Type.Optional(Type.Array(Type.Any())),
         tasks: Type.Optional(Type.Array(Type.Any())),
+        updates: Type.Optional(
+          Type.Array(Type.Any(), {
+            description: "Batch multiple updates in one call (each entry takes id and any update fields).",
+          }),
+        ),
       }),
       execute: async (
         _toolCallId,
@@ -343,6 +367,62 @@ class PiqadoBridge {
           };
         }
         if (action === "update") {
+          const buildUpdate = (raw: Record<string, unknown>): UpdateTodoInput => {
+            const update: UpdateTodoInput = {};
+            const parentRaw = raw.parentId ?? raw.parent_id;
+            if (parentRaw !== undefined) {
+              update.parent_id = parentRaw === null || parentRaw === 0 || parentRaw === "" ? null : String(parentRaw);
+            }
+            if (typeof raw.kind === "string") update.kind = raw.kind as TodoKind;
+            if (typeof raw.subject === "string") update.subject = raw.subject;
+            if (raw.description !== undefined) update.description = raw.description as string | null;
+            const activeForm = raw.activeForm ?? raw.active_form;
+            if (activeForm !== undefined) update.active_form = activeForm as string | null;
+            if (raw.owner !== undefined) update.owner = raw.owner as string | null;
+            const normalizedStatus = normalizeTodoStatus(raw.status);
+            if (normalizedStatus) update.status = normalizedStatus;
+            if (raw.plan !== undefined) update.plan = raw.plan as string | null;
+            if (raw.summary !== undefined) update.summary = raw.summary as string | null;
+            const codeExample = raw.codeExample ?? raw.code_example;
+            if (codeExample !== undefined) update.code_example = codeExample as string | null;
+            const url = raw.url ?? raw.pr_url;
+            if (url !== undefined) update.pr_url = url as string | null;
+            const addBlocked = raw.addBlockedBy ?? raw.add_blocked_by;
+            if (Array.isArray(addBlocked)) update.add_blocked_by = addBlocked.map((b) => String(b));
+            const removeBlocked = raw.removeBlockedBy ?? raw.remove_blocked_by;
+            if (Array.isArray(removeBlocked)) update.remove_blocked_by = removeBlocked.map((b) => String(b));
+            const blockedReason = raw.blockedReason ?? raw.blocked_reason;
+            if (blockedReason !== undefined) update.blocked_reason = blockedReason as string | null;
+            const completeChildren = raw.completeChildren ?? raw.complete_children;
+            if (completeChildren !== undefined) update.complete_children = Boolean(completeChildren);
+            return update;
+          };
+
+          if (Array.isArray(params.updates) && params.updates.length > 0) {
+            const entries = params.updates.filter((u): u is Record<string, unknown> => !!u && typeof u === "object");
+            const results: V2TodoItem[] = [];
+            for (const entry of entries) {
+              const id = entry.id != null ? String(entry.id) : "";
+              if (!id) {
+                return {
+                  content: [{ type: "text", text: "Missing todo id in updates batch." }],
+                  details: { error: "missing_id" },
+                };
+              }
+              results.push(await this.client.updateTodo(id, buildUpdate(entry)));
+            }
+            await this.syncV2Snapshot();
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: results.map((u) => `Updated #${u.id} (${u.status}): ${u.subject}`).join("\n"),
+                },
+              ],
+              details: { todos: results },
+            };
+          }
+
           const id = params.id != null ? String(params.id) : "";
           if (!id) {
             return {
@@ -350,30 +430,7 @@ class PiqadoBridge {
               details: { error: "missing_id" },
             };
           }
-          const update: UpdateTodoInput = {};
-          if (params.parentId !== undefined) {
-            update.parent_id =
-              params.parentId === null || params.parentId === 0 || params.parentId === ""
-                ? null
-                : String(params.parentId);
-          }
-          if (typeof params.kind === "string") update.kind = params.kind as TodoKind;
-          if (typeof params.subject === "string") update.subject = params.subject;
-          if (params.description !== undefined) update.description = params.description as string | null;
-          if (params.activeForm !== undefined) update.active_form = params.activeForm as string | null;
-          if (params.owner !== undefined) update.owner = params.owner as string | null;
-          if (typeof params.status === "string") update.status = params.status as TodoStatus;
-          if (params.plan !== undefined) update.plan = params.plan as string | null;
-          if (params.summary !== undefined) update.summary = params.summary as string | null;
-          if (params.codeExample !== undefined) update.code_example = params.codeExample as string | null;
-          if (params.url !== undefined) update.pr_url = params.url as string | null;
-          if (Array.isArray(params.addBlockedBy)) update.add_blocked_by = params.addBlockedBy.map((b) => String(b));
-          if (Array.isArray(params.removeBlockedBy))
-            update.remove_blocked_by = params.removeBlockedBy.map((b) => String(b));
-          if (params.blockedReason !== undefined) update.blocked_reason = params.blockedReason as string | null;
-          if (params.completeChildren !== undefined) update.complete_children = Boolean(params.completeChildren);
-
-          const updated = await this.client.updateTodo(id, update);
+          const updated = await this.client.updateTodo(id, buildUpdate(params as Record<string, unknown>));
           await this.syncV2Snapshot();
           return {
             content: [{ type: "text", text: `Updated #${updated.id} (${updated.status}): ${updated.subject}` }],

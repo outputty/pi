@@ -550,6 +550,25 @@ function required(value: string | undefined, field: string): string {
 export default function orchestrateLsp(pi: ExtensionAPI): void {
   const servers = new Map<string, Promise<TypeScriptServer>>();
   const before = new Map<string, { repo: string; files: string[]; errors: Map<string, Diagnostic[]> }>();
+  const diagCache = new Map<string, { gen: number; files: Map<string, { text: string; errors: Diagnostic[] }> }>();
+  const repoGen = new Map<string, number>();
+  const genOf = (repo: string) => repoGen.get(repo) ?? 0;
+  const bumpGen = (repo: string) => {
+    const next = genOf(repo) + 1;
+    repoGen.set(repo, next);
+    return next;
+  };
+  const readDiskText = (repo: string, file: string): string | undefined => {
+    const full = join(repo, file);
+    if (!existsSync(full)) return undefined;
+    try {
+      return readFileSync(full, "utf8");
+    } catch {
+      return undefined;
+    }
+  };
+  const READ_ONLY_BASH =
+    /^\s*(?:rg|grep|git\s+(?:status|diff|log|show|grep|branch|rev-parse)|ls|cat|head|tail|find|wc)\b/;
   let activeWorktree: string | undefined;
   const rememberWorktree = (repo: string, cwd: string) => {
     if (repo !== cwd && existsSync(repo)) activeWorktree = repo;
@@ -637,14 +656,29 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     const target = checkedTarget(ctx.cwd, event.toolName, event.input as { path?: unknown });
     if (!target) return;
     rememberWorktree(target.repo, ctx.cwd);
-    const server = await serverFor(target.repo).catch(() => undefined);
-    // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
-    if (!server) return;
     const files = [target.file, ...importersOf(target.repo, target.file)];
-    const { errors, timedOut } = await collectDiagnosticsWithinBudget(target.repo, files, (each) =>
-      server.diagnostics(each),
-    );
-    if (timedOut && !errors.has(target.file)) return;
+    const currentGen = genOf(target.repo);
+    const cachedRepo = diagCache.get(target.repo);
+    const errors = new Map<string, Diagnostic[]>();
+    const uncached: string[] = [];
+    if (cachedRepo && cachedRepo.gen === currentGen) {
+      for (const each of files) {
+        const hit = cachedRepo.files.get(each);
+        const disk = hit ? readDiskText(target.repo, each) : undefined;
+        if (hit && disk !== undefined && hit.text === disk) errors.set(each, hit.errors);
+        else uncached.push(each);
+      }
+    } else {
+      uncached.push(...files);
+    }
+    if (uncached.length > 0) {
+      const server = await serverFor(target.repo).catch(() => undefined);
+      // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
+      if (!server) return;
+      const fetched = await collectDiagnosticsWithinBudget(target.repo, uncached, (each) => server.diagnostics(each));
+      for (const [each, list] of fetched.errors) errors.set(each, list);
+      if (fetched.timedOut && !errors.has(target.file)) return;
+    }
     const checkedFiles = files.filter((each) => errors.has(each));
     before.set(event.toolCallId, { repo: target.repo, files: checkedFiles, errors });
   });
@@ -672,18 +706,38 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
   };
   pi.on("tool_result", async (event, ctx) => {
     if (event.toolName === "bash") {
+      const command = String((event.input as { command?: unknown })?.command ?? "");
+      if (!READ_ONLY_BASH.test(command)) {
+        const movedDir = cdTargetOf(command, ctx.cwd) ?? ctx.cwd;
+        const repo = worktreeRootOf(movedDir) ?? ctx.cwd;
+        bumpGen(repo);
+      }
       const report = await answerSearch(event, ctx.cwd);
       return report ? { content: [...event.content, { type: "text", text: report }] } : undefined;
+    }
+    if (event.toolName === "codemode") {
+      bumpGen(ctx.cwd);
+      return undefined;
     }
     const was = before.get(event.toolCallId);
     before.delete(event.toolCallId);
     // A call measured before it ran, that changed its file, is the one to report on.
     if (!was || event.isError) return;
     const server = await serverFor(was.repo);
+    const nextGen = bumpGen(was.repo);
     const { errors: afterErrors, timedOut } = await collectDiagnosticsWithinBudget(was.repo, was.files, (each) =>
       server.diagnostics(each),
     );
     if (timedOut && !afterErrors.has(was.files[0])) return;
+    let cachedRepo = diagCache.get(was.repo);
+    if (!cachedRepo || cachedRepo.gen !== nextGen) {
+      cachedRepo = { gen: nextGen, files: new Map() };
+      diagCache.set(was.repo, cachedRepo);
+    }
+    for (const [each, list] of afterErrors) {
+      const disk = readDiskText(was.repo, each);
+      if (disk !== undefined) cachedRepo.files.set(each, { text: disk, errors: list });
+    }
     const checkedFiles = was.files.filter((each) => afterErrors.has(each));
     const fresh: Located[] = [];
     const remaining: Located[] = [];

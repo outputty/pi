@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { PiqadoClient, parseSseChunk } from "../extensions/piqado/bridge.ts";
-import piqadoExtension from "../extensions/piqado/index.ts";
+import piqadoExtension, { normalizeTodoStatus } from "../extensions/piqado/index.ts";
 import {
   footerStatus,
   questionsHeaderBadge,
@@ -556,7 +556,7 @@ describe("piqado extension v2 commands", () => {
                 task_id: "t1",
                 kind: "step",
                 subject: "Wire v2",
-                status: "completed",
+                status: body.params.status ?? "completed",
               },
             });
           case "sync.providers":
@@ -633,10 +633,23 @@ describe("piqado extension v2 commands", () => {
       const updated = await todoTool.execute("t3", {
         action: "update",
         id: "td-1",
-        status: "completed",
+        status: "done",
         summary: "Done",
       });
       assert.match(updated.content[0].text, /Updated #td-1 \(completed\)/);
+
+      const batchUpdated = await todoTool.execute("t4", {
+        action: "update",
+        updates: [
+          { id: "td-1", status: "done" },
+          { id: "td-2", status: "doing" },
+        ],
+      });
+      assert.match(batchUpdated.content[0].text, /Updated #td-1 \(completed\)/);
+      assert.match(batchUpdated.content[0].text, /Updated #td-2 \(in_progress\)/);
+      assert.equal(normalizeTodoStatus("done"), "completed");
+      assert.equal(normalizeTodoStatus("doing"), "in_progress");
+      assert.equal(normalizeTodoStatus("todo"), "pending");
 
       await cmd.handler("skills", ctx);
       assert.match(notifications.at(-1).msg, /questions \(Ask questions\)/);

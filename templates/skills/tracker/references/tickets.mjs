@@ -25,10 +25,12 @@ import { parseArgs } from "node:util";
 import { isBuildable, orderTickets, renderFeatures, renderList, unblockedFeatures } from "./lib/order.mjs";
 import { readFileSync } from "node:fs";
 import { baseOf, featureLabel, hasDoneWhen, labelFor, planPrompt, sendBackComment } from "./lib/ticket.mjs";
-import { print, run } from "./lib/shell.mjs";
+import { print, run, runAsync } from "./lib/shell.mjs";
 
 const gh = (...args) => run("gh", args).trim();
+const ghAsync = async (...args) => (await runAsync("gh", args)).trim();
 const json = (...args) => JSON.parse(gh(...args));
+const jsonAsync = async (...args) => JSON.parse(await ghAsync(...args));
 
 function openBlockers(number) {
   return gh(
@@ -42,46 +44,61 @@ function openBlockers(number) {
     .map(Number);
 }
 
-function openTickets(onlyParked, feature) {
-  const byFeature = feature ? ["--label", featureLabel(feature)] : [];
-  const issues = json(
-    "issue",
-    "list",
-    "--state",
-    "open",
-    "--limit",
-    "200",
-    ...byFeature,
-    "--json",
-    "number,title,labels,assignees,createdAt",
+async function openBlockersAsync(number) {
+  const out = await ghAsync(
+    "api",
+    "repos/{owner}/{repo}/issues/" + number + "/dependencies/blocked_by",
+    "--jq",
+    '.[] | select(.state == "open") | .number',
   );
-  const prs = json("pr", "list", "--state", "all", "--limit", "200", "--json", "number,title,state");
+  return out.split("\n").filter(Boolean).map(Number);
+}
+
+async function openTickets(onlyParked, feature) {
+  const byFeature = feature ? ["--label", featureLabel(feature)] : [];
+  const [issues, prs] = await Promise.all([
+    jsonAsync(
+      "issue",
+      "list",
+      "--state",
+      "open",
+      "--limit",
+      "200",
+      ...byFeature,
+      "--json",
+      "number,title,labels,assignees,createdAt",
+    ),
+    jsonAsync("pr", "list", "--state", "all", "--limit", "200", "--json", "number,title,state"),
+  ]);
   const isParked = (issue) => issue.labels.some((label) => label.name === "parked");
   const parkedCount = issues.filter(isParked).length;
   const shown = issues.filter((issue) => isParked(issue) === onlyParked);
-  const tickets = shown.map((issue) => ({
+  const blockersList = onlyParked
+    ? shown.map(() => [])
+    : await Promise.all(shown.map((issue) => openBlockersAsync(issue.number)));
+  const tickets = shown.map((issue, idx) => ({
     number: issue.number,
     title: issue.title,
     createdAt: issue.createdAt,
     labels: issue.labels.map((label) => label.name),
     assignees: issue.assignees.map((person) => person.login),
     // A parked ticket is listed by its label alone, so its blockers cost no call.
-    openBlockers: onlyParked ? [] : openBlockers(issue.number),
+    openBlockers: blockersList[idx],
     prs: prs.filter((pr) => pr.title.includes("#" + issue.number)),
   }));
   return { tickets, parkedCount };
 }
 
-function list(onlyParked, feature) {
-  const { tickets, parkedCount } = openTickets(onlyParked, feature);
+async function list(onlyParked, feature) {
+  const { tickets, parkedCount } = await openTickets(onlyParked, feature);
   const ordered = orderTickets(tickets);
   const buildable = ordered.filter(isBuildable).map((ticket) => ticket.number);
   const parked = parkedCount + " parked: ask for them with `tickets.mjs list --parked`";
   return { list: renderList(ordered), buildable, ...(onlyParked ? {} : { parked }) };
 }
 
-function features() {
-  const { features, waiting } = unblockedFeatures(openTickets(false).tickets);
+async function features() {
+  const { features, waiting } = unblockedFeatures((await openTickets(false)).tickets);
   return { features: renderFeatures(features), waiting: "features with no buildable ticket: " + waiting };
 }
 
@@ -145,6 +162,35 @@ function fileTicket(title, bodyFile, feature, blockedBy, isStack) {
   return { ticket: Number(url.split("/").at(-1)), label: labels, url };
 }
 
+async function batch(opsFile) {
+  const ops = JSON.parse(readFileSync(opsFile, "utf8"));
+  if (!Array.isArray(ops)) throw new Error("batch file must be a JSON array of operations");
+  const results = [];
+  for (const op of ops) {
+    if (op.action === "file") {
+      results.push(fileTicket(op.title, op.bodyFile, op.feature, op.blockedBy, Boolean(op.stack)));
+    } else if (op.action === "edit") {
+      const args = ["issue", "edit", String(op.ticket)];
+      if (op.title) args.push("--title", op.title);
+      if (op.bodyFile) args.push("--body-file", op.bodyFile);
+      if (op.addLabel) args.push("--add-label", op.addLabel);
+      if (op.removeLabel) args.push("--remove-label", op.removeLabel);
+      if (op.addBlockedBy) args.push("--add-blocked-by", String(op.addBlockedBy));
+      if (op.removeBlockedBy) args.push("--remove-blocked-by", String(op.removeBlockedBy));
+      gh(...args);
+      results.push({ ticket: Number(op.ticket), edited: true });
+    } else if (op.action === "close") {
+      const args = ["issue", "close", String(op.ticket), "--reason", op.reason || "completed"];
+      if (op.comment) args.push("--comment", op.comment);
+      gh(...args);
+      results.push({ ticket: Number(op.ticket), closed: true });
+    } else {
+      throw new Error("unknown batch action: " + op.action);
+    }
+  }
+  return { count: results.length, results };
+}
+
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
@@ -156,11 +202,12 @@ const { positionals, values } = parseArgs({
     "blocked-by": { type: "string" },
     stack: { type: "boolean" },
     feature: { type: "string" },
+    file: { type: "string" },
   },
 });
 const [command, number] = positionals;
-if (command === "features") print(features());
-else if (command === "list") print(list(values.parked === true, values.feature));
+if (command === "features") print(await features());
+else if (command === "list") print(await list(values.parked === true, values.feature));
 else if (command === "park" && number) print(park(number));
 else if (command === "unpark" && number) print(unpark(number));
 else if (command === "read" && number) print(read(number));
@@ -171,7 +218,8 @@ else if (command === "claim" && number) {
 else if (command === "tag" && number && values.feature) print(tag(number, values.feature));
 else if (command === "file" && values.title && values["body-file"] && values.feature)
   print(fileTicket(values.title, values["body-file"], values.feature, values["blocked-by"], values.stack === true));
+else if (command === "batch" && values.file) print(await batch(values.file));
 else
   throw new Error(
-    "usage: tickets.mjs features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack]",
+    "usage: tickets.mjs features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack] | batch --file <ops.json>",
   );

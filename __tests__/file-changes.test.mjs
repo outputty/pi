@@ -66,3 +66,32 @@ test("file-changes does not block bash file writes and strips built-in read/writ
   const readResult = await tools.read.execute("call-r", { path: "note.txt" }, undefined, undefined, { cwd });
   assert.match(readResult.content[0].text, /hello/);
 });
+
+test("edit supports 1-based startLine/endLine ranges, including repeated lines and oldText guard", async () => {
+  const { tools } = loaded();
+  const cwd = mkdtempSync(join(tmpdir(), "file-changes-lines-"));
+  writeFileSync(join(cwd, "b.ts"), "function a() {\n  return 1;\n}\nfunction b() {\n  return 1;\n}\n");
+  // Replace line 5 ("  return 1;") even though line 2 is identical.
+  await tools.edit.execute(
+    "call-line-1",
+    { path: "b.ts", edits: [{ startLine: 5, newText: "  return 2;" }] },
+    undefined,
+    undefined,
+    { cwd },
+  );
+  assert.equal(
+    readFileSync(join(cwd, "b.ts"), "utf8"),
+    "function a() {\n  return 1;\n}\nfunction b() {\n  return 2;\n}\n",
+  );
+  // Mismatched optional oldText guard refuses before changing the file.
+  await assert.rejects(
+    tools.edit.execute(
+      "call-line-err",
+      { path: "b.ts", edits: [{ startLine: 1, endLine: 2, oldText: "missing", newText: "x" }] },
+      undefined,
+      undefined,
+      { cwd },
+    ),
+    /oldText not found in lines 1\.\.2/,
+  );
+});

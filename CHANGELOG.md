@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.52.0
+
+### Minor Changes
+
+- Accelerate planning, building, and reviewing loops with cached LSP diagnostics, `startLine`/`endLine` range edits, batched `todo` updates and status aliases, one-call `step-check.mjs` and `review-prep.mjs` scripts, parallelized `tickets.mjs` blocker lookups and `batch` operations, `codemode`-first tiered scouting/reviewing, and milestone local commits before PR publish.
+
 ## 0.51.1
 
 ### Patch Changes
