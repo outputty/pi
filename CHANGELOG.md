@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.51.1
+
+### Patch Changes
+
+- Consolidate the `deletions -> simplification -> additions` coding bar into `system/code.md` and wire `plan`, `build`, `prototype`, `research`, `typescript`, `reviewer`, and `oracle` to it while tightening `skills/plan/SKILL.md`.
+
 ## 0.51.0
 
 ### Minor Changes

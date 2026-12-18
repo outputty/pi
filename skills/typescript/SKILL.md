@@ -5,7 +5,7 @@ description: 'TypeScript rules: validation and narrowing, TSDoc, targeted tests,
 
 # Write TypeScript that holds its types
 
-Honest types, minimal annotations, fast checks. Each bold label is a rule group `review` checks.
+Extends `../../system/code.md` (and `<repo>/code.md`) with TypeScript-specific rules: honest types, minimal annotations, fast checks. Each bold label is a rule group `review` checks.
 
 ## 1. Validation & narrowing
 
