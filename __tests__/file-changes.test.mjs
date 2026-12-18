@@ -60,14 +60,16 @@ test("file-changes does not block bash file writes and strips built-in read/writ
   assert.doesNotMatch(tools.read.description, /2000 lines or 50KB/);
   assert.deepEqual(tools.write.promptGuidelines, []);
   assert.deepEqual(tools.edit.promptGuidelines, []);
-  // Overridden read and write still operate against ctx.cwd.
+  // Overridden read and write still operate against ctx.cwd, and read prefixes 1-based line numbers.
   const cwd = mkdtempSync(join(tmpdir(), "file-changes-rw-"));
-  await tools.write.execute("call-w", { path: "note.txt", content: "hello\n" }, undefined, undefined, { cwd });
+  await tools.write.execute("call-w", { path: "note.txt", content: "alpha\nbeta\n" }, undefined, undefined, { cwd });
   const readResult = await tools.read.execute("call-r", { path: "note.txt" }, undefined, undefined, { cwd });
-  assert.match(readResult.content[0].text, /hello/);
+  assert.equal(readResult.content[0].text, "1: alpha\n2: beta\n3: ");
+  const sliced = await tools.read.execute("call-r2", { path: "note.txt", offset: 2 }, undefined, undefined, { cwd });
+  assert.match(sliced.content[0].text, /^2: beta/);
 });
 
-test("edit supports 1-based startLine/endLine ranges, including repeated lines and oldText guard", async () => {
+test("edit supports 1-based startLine/endLine ranges, including repeated lines, oldText guard, and helpful miss tip", async () => {
   const { tools } = loaded();
   const cwd = mkdtempSync(join(tmpdir(), "file-changes-lines-"));
   writeFileSync(join(cwd, "b.ts"), "function a() {\n  return 1;\n}\nfunction b() {\n  return 1;\n}\n");
@@ -93,5 +95,16 @@ test("edit supports 1-based startLine/endLine ranges, including repeated lines a
       { cwd },
     ),
     /oldText not found in lines 1\.\.2/,
+  );
+  // Missing oldText suggests startLine/endLine.
+  await assert.rejects(
+    tools.edit.execute(
+      "call-oldtext-err",
+      { path: "b.ts", edits: [{ oldText: "nonexistent line", newText: "x" }] },
+      undefined,
+      undefined,
+      { cwd },
+    ),
+    /Tip: use startLine\/endLine from numbered read output/,
   );
 });

@@ -78,6 +78,36 @@ describe("the herdr session script starts each case by its rules", () => {
       "medium",
     ]);
     assert.equal(started.prompt, "/skill:build 5 Feature branch: feature/x GO-AHEAD feature/x");
+
+    // Simple and standard tickets route to faster Hydrogen; high stays on Neon.
+    const fast = session([
+      "build",
+      "--ticket",
+      "5",
+      "--feature",
+      "feature/x",
+      "--complexity",
+      "standard",
+      "--agents",
+      "x",
+    ]);
+    assert.deepEqual(fast.args, [
+      "--name",
+      "shop-builder-1",
+      "--model",
+      "antigravity/gemini-4-hydrogen",
+      "--thinking",
+      "medium",
+    ]);
+    const hard = session(["build", "--ticket", "5", "--feature", "feature/x", "--complexity", "high", "--agents", "x"]);
+    assert.deepEqual(hard.args, [
+      "--name",
+      "shop-builder-1",
+      "--model",
+      "antigravity/gemini-4-neon",
+      "--thinking",
+      "medium",
+    ]);
   });
 
   test("a plan tab forked from a headless planner's run starts pi with --fork and asks only what the run left open", () => {
@@ -696,12 +726,13 @@ describe("the build classifies a ticket", () => {
     const dirty = stepCheck.dirtyFiles(dir);
     assert.deepEqual(dirty.sort(), ["__tests__/a.test.ts", "src/a.ts", "tsconfig.json", "tsconfig.test.json"]);
     assert.deepEqual(stepCheck.affectedTsProjects(dir, dirty).sort(), ["tsconfig.json", "tsconfig.test.json"]);
-    const summary = stepCheck.runStepCheck({ cwd: dir, typecheck: false });
+    const summary = stepCheck.runStepCheck({ cwd: dir });
     assert.equal(summary.ok, true);
+    assert.equal(summary.typechecked, true);
     git("status", "--short");
   });
 
-  test("review-prep.mjs parses numstat and bundles diff, brief, and rg-zero preflight", async () => {
+  test("review-prep.mjs parses numstat and bundles diff chunks, brief, and rg-zero preflight", async () => {
     const reviewPrep = await load(join(BUILD, "review-prep.mjs"));
     assert.deepEqual(reviewPrep.parseNumstat("12\t3\tsrc/a.ts\n-\t-\tbin.png\n"), [
       { file: "src/a.ts", lines: 15 },
@@ -725,7 +756,10 @@ describe("the build classifies a ticket", () => {
     const prepared = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, rgZero: ["oldHelper"] });
     assert.equal(prepared.preflightOk, true);
     assert.equal(prepared.totalLines, 2);
+    assert.equal(prepared.chunks.length, 1);
+    assert.match(readFileSync(prepared.chunks[0].path, "utf8"), /newHelper/);
     assert.match(readFileSync(prepared.briefFile, "utf8"), /0 matches \(PASS\)/);
+    assert.match(readFileSync(prepared.briefFile, "utf8"), /Diff Chunks/);
     assert.match(readFileSync(prepared.diffFile, "utf8"), /newHelper/);
   });
 });

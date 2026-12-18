@@ -7,6 +7,7 @@ import orchestrateBuilderRuns, {
   BG_TESTS_REFUSED,
   BLOCKING_SUBAGENT_WAIT_REFUSED,
   COORDINATOR_SUBAGENT_REFUSED,
+  EDIT_BUILD_GUIDELINE,
   isBackgroundTestOrCheckCall,
   isBlockingSubagentWait,
   isBuildSessionName,
@@ -14,6 +15,7 @@ import orchestrateBuilderRuns, {
   isOracleRulingCall,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
+  READ_BUILD_GUIDELINE,
   readsBuildSkill,
   readsPlanSkill,
   rewriteBgRunToolGuidelines,
@@ -184,6 +186,8 @@ test("build sessions suppress pi-advisor-flow planning guidelines and refuse ask
   assert.equal("advisor_invocation_settings" in buildPrompt.sections, false);
   assert.equal(buildPrompt.sections.other, "keep");
   assert.deepEqual(buildPrompt.toolGuidelines.ask_advisor, [ADVISOR_BUILD_GUIDELINE]);
+  assert.deepEqual(buildPrompt.toolGuidelines.read, [READ_BUILD_GUIDELINE]);
+  assert.deepEqual(buildPrompt.toolGuidelines.edit, [EDIT_BUILD_GUIDELINE]);
 
   const refused = await build.call({ draft: "5-part plan" }, "ask_advisor", "tc-adv-1", builderCtx);
   assert.equal(refused?.block, true);

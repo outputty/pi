@@ -166,9 +166,22 @@ function matchableText(cwd: string, path: string): string {
   return body.replace(/\r\n?/g, "\n");
 }
 
+/** Prefixes each line of a text slice with 1-based line numbers while leaving any Pi truncation footer untouched. */
+export function numberReadLines(text: string, startLine = 1): string {
+  const footerMatch = /\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]$/.exec(text);
+  const body = footerMatch ? text.slice(0, footerMatch.index) : text;
+  const footer = footerMatch ? footerMatch[0] : "";
+  if (!body) return text;
+  const numbered = body
+    .split("\n")
+    .map((line, index) => `${startLine + index}: ${line}`)
+    .join("\n");
+  return numbered + footer;
+}
+
 /**
- * Registers the extended `edit` tool with `replaceAll` and `from`/`to` support, and strips built-in
- * `read`/`write`/`edit` prompt guidelines.
+ * Registers the extended `edit` tool with `replaceAll`, `from`/`to`, and `startLine`/`endLine` support,
+ * prefixes `read` text lines with 1-based line numbers, and strips built-in `read`/`write`/`edit` prompt guidelines.
  *
  * @example
  * orchestrateFileChanges(pi)
@@ -178,11 +191,20 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
   pi.registerTool({
     ...builtInRead,
     description:
-      "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). " +
+      "Read the contents of a file (lines prefixed with 1-based `<line>: ` numbers). Supports text files and images (jpg, png, gif, webp, bmp). " +
       "For text files, inline output is capped at ~8.5 KB (~120-150 lines). " +
       "Wide reads from line 1 of large code or markdown files return the top lines plus a line-numbered symbol outline; " +
       "use offset and limit (<=150) for targeted slices, or rg/lsp to locate symbols before reading.",
     promptGuidelines: [],
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const result = await createReadToolDefinition(ctx.cwd).execute(toolCallId, params, signal, onUpdate, ctx);
+      const offset = typeof params.offset === "number" && params.offset > 0 ? params.offset : 1;
+      const content = result.content.map((part) => {
+        if (part.type !== "text") return part;
+        return { ...part, text: numberReadLines(part.text, offset) };
+      });
+      return { ...result, content };
+    },
   });
   const builtInWrite = createWriteToolDefinition(process.cwd());
   pi.registerTool({
@@ -204,7 +226,23 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
       );
       const content = needsText ? matchableText(ctx.cwd, params.path) : "";
       const edits = expandEdits(content, incoming);
-      return createEditToolDefinition(ctx.cwd).execute(toolCallId, { path: params.path, edits }, signal, onUpdate, ctx);
+      try {
+        return await createEditToolDefinition(ctx.cwd).execute(
+          toolCallId,
+          { path: params.path, edits },
+          signal,
+          onUpdate,
+          ctx,
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/Could not find|Found \d+ occurrences/.test(message)) {
+          throw new Error(
+            `${message} Tip: use startLine/endLine from numbered read output (e.g. { startLine: 42, endLine: 45, newText: "..." }) instead of quoting oldText.`,
+          );
+        }
+        throw error;
+      }
     },
   });
 }

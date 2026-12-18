@@ -154,6 +154,12 @@ export function isBuildSessionName(name: unknown): boolean {
 export const ADVISOR_BUILD_GUIDELINE =
   "Do not call ask_advisor in a build session: the ticket is already planned; edit one subsystem at a time without whole-ticket upfront investigation.";
 
+export const READ_BUILD_GUIDELINE =
+  'For 2+ files or symbol lookups, batch into one codemode({ code: "const [a,b] = await Promise.all([tools.read(...), tools.lsp(...)]); return {a,b};" }) call instead of serial read turns.';
+
+export const EDIT_BUILD_GUIDELINE =
+  "Prefer { startLine, endLine, newText } using line numbers from read output instead of quoting multi-line oldText.";
+
 /** The reason spawning a monolithic `review` or `builder` coordinator subagent inside a build session is refused. */
 export const COORDINATOR_SUBAGENT_REFUSED =
   "Refused: do not spawn a monolithic `review` or `builder` subagent inside a build session. " +
@@ -201,6 +207,10 @@ export function suppressAdvisorGuidelinesForBuild(
   }
   if (systemPromptOptions.toolGuidelines && Array.isArray(systemPromptOptions.toolGuidelines.ask_advisor)) {
     systemPromptOptions.toolGuidelines.ask_advisor = [ADVISOR_BUILD_GUIDELINE];
+  }
+  if (systemPromptOptions.toolGuidelines) {
+    systemPromptOptions.toolGuidelines.read = [READ_BUILD_GUIDELINE];
+    systemPromptOptions.toolGuidelines.edit = [EDIT_BUILD_GUIDELINE];
   }
 }
 

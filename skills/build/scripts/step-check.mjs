@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Formats, lints, typechecks affected projects, and optionally runs targeted tests for dirty files in one call.
+ * Formats, lints, and optionally typechecks or runs targeted tests for dirty files in one call.
  *
- * Usage: node step-check.mjs [--cwd <dir>] [--no-typecheck] [--test <file> ...]
+ * Usage: node step-check.mjs [--cwd <dir>] [--typecheck] [--test <file> ...]
  *
- * Why it exists: pushing after every commit to run prettier, oxlint, and tsrs burned 34 pushes and ~70 fixup turns
- * per ticket. Running all local checks in one command eliminates formatting failures and mid-step push latency.
+ * Why it exists: running full tsrs mid-refactor failed repeatedly before coupled files finished editing, while pushing
+ * on every step burned hook latency. Defaulting to format+lint mid-edit and `--typecheck` at layer end keeps both fast.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -54,8 +54,8 @@ function runBin(binDir, tool, args, cwd) {
   return { ran: true, ok: res.status === 0, output: ((res.stdout || "") + (res.stderr || "")).trim() };
 }
 
-/** Runs prettier --write, oxlint, affected tsrs, and optional targeted vitest tests in one pass. */
-export function runStepCheck({ cwd = process.cwd(), typecheck = true, tests = [] } = {}) {
+/** Runs prettier --write, oxlint, and optional tsrs / vitest checks in one pass. */
+export function runStepCheck({ cwd = process.cwd(), typecheck = false, tests = [] } = {}) {
   const root = resolve(cwd);
   const binDir = join(root, "node_modules", ".bin");
   const files = dirtyFiles(root);
@@ -116,13 +116,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     allowPositionals: true,
     options: {
       cwd: { type: "string" },
-      "no-typecheck": { type: "boolean" },
+      typecheck: { type: "boolean" },
       test: { type: "string", multiple: true },
     },
   });
   const result = runStepCheck({
     cwd: values.cwd || process.cwd(),
-    typecheck: values["no-typecheck"] !== true,
+    typecheck: values.typecheck === true,
     tests: values.test || [],
   });
   print(result);

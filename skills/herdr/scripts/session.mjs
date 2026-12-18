@@ -32,12 +32,30 @@ const { positionals, values } = parseArgs({
     agents: { type: "string" },
     "ticket-file": { type: "string" },
     fork: { type: "string" },
+    complexity: { type: "string" },
+    model: { type: "string" },
+    thinking: { type: "string" },
   },
 });
 
 const request = { case: positionals[0], ...values, goAhead: values["go-ahead"] };
 const git = (...args) => shell("git", args).trim();
-const repo = values.repo || basename(dirname(git("rev-parse", "--path-format=absolute", "--git-common-dir")));
+const commonDir = git("rev-parse", "--path-format=absolute", "--git-common-dir");
+const repo = values.repo || basename(dirname(commonDir));
+if (request.case === "build" && request.ticket && !request.complexity && !request.model) {
+  const cacheFile = join(commonDir, "outputty-feed", "classify-cache", `${Number(request.ticket)}.json`);
+  if (existsSync(cacheFile)) {
+    try {
+      const cached = JSON.parse(readFileSync(cacheFile, "utf8"));
+      const layers = cached?.result?.layers;
+      if (Array.isArray(layers) && layers.length > 0 && !layers.some((l) => l.complexity === "high")) {
+        request.complexity = "standard";
+      }
+    } catch {
+      // Ignore corrupt cache and fall back to default model.
+    }
+  }
+}
 const listed = values.agents !== undefined ? null : JSON.parse(shell("herdr", ["agent", "list"])).result.agents;
 const agents = listed ? listed.map((agent) => agent.name).filter(Boolean) : values.agents.split(",").filter(Boolean);
 const own = listed?.find((agent) => agent.pane_id === process.env.HERDR_PANE_ID)?.name;
