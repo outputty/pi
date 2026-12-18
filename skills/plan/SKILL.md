@@ -15,6 +15,7 @@ Turns an idea, a `needs-planning`/`parked` ticket, or a `prototype/<name>` branc
 
 1. **Read specs & coding bar first**: read `prd.md`, `trd.md`, `glossary.md`, `../../system/code.md`, and `<repo>/code.md` (when present). In interactive sessions, open a `kind: "plan"` task in `todo` (context, interview/spikes, Base check, filing). Quote and resolve any spec contradiction before anything else.
 2. **Load context**: for `#<n>`, read the last `needs-planning:` comment (**Why** / **What**) and its filed plan (`rg -l "^Tickets:.*#<n>\b" "$(git rev-parse --path-format=absolute --git-common-dir)/../plans/filed"`). For `prototype/<name>`, treat diff tests as requirements and `TODO: stub` as decisions. Run `rg -n "TODO\b"` on target and adjacent modules to decide which `TODO`s belong in this ticket. Keep a scratch file at `plans/<slug>.md` ([references/plan-file.md](references/plan-file.md)).
+   - **Codebase pattern sweeps via `codemode` / script**: when auditing multiple modules or plugins for a pattern, run **one** `codemode` or Node AST/`rg` script instead of spawning per-file `scout` subagents (never spawn `N` scouts for `N` files).
 3. **Run the XY check ([references/xy-check.md](references/xy-check.md))**: write goal (X) and ask (Y) as end-to-end examples, verify inherited constraints against code, and offer three branches least work first: **Refuse the case**, **Drop Y**, **Build Y**.
 
 Fast path: When the change touches one or two files, the approach is obvious, and nothing is open, skip steps 3–5.
@@ -45,10 +46,10 @@ Fast path: When the change touches one or two files, the approach is obvious, an
    - **Done when**: first check runs **Solution** as the user would; every requirement is one runnable check that fails on Base today and passes after (no user docs, no repo-wide gate like `pnpm check`). Edge cases live here or under **Decisions**.
    - **Decisions**: only rulings specs and code don't settle. **Next**: target file paths via `lsp`, plus **Base** and **Drafted against**.
 7. **Prove on Base** (user's answers are approval; no draft review):
-   - `git fetch origin <base>`, point `tmp/base-check` at `origin/<base>` (`git worktree add tmp/base-check origin/<base>` or `git -C tmp/base-check checkout --detach origin/<base>`), and run every **Done when** check there — rewrite any that already pass or fail to run.
+   - `git fetch origin <base>`, point `tmp/base-check` at `origin/<base>` (`git worktree add tmp/base-check origin/<base>` or `git -C tmp/base-check checkout --detach origin/<base>`, symlinking `node_modules` if absent), and run all **Done when** test checks in **one batched runner invocation** there — rewrite any that already pass or fail to run.
    - Run `node scripts/others.mjs <plans-dir> <slug>` and wire blockers for open tickets that must land first.
 8. **File and stop**:
-   - File with `tickets.mjs file --feature feature/<slug>` (`tracker` skill), setting blockers, priority, **Drafted against** (verified Base commit), and only unsettled items under **Assumptions**.
+   - File with `tickets.mjs file --feature feature/<slug>` (`tracker` skill), setting blockers, priority, **Drafted against** (verified Base commit), and only unsettled items under **Assumptions**. When filing, updating, or closing multiple tickets at once, use `tickets.mjs batch --file <ops.json>` (or one `node` script) in a single `bash` call — never spawn `general-purpose` subagents to run `gh` commands.
    - Post the plan record as one comment, move the scratch file to `plans/filed/<slug>.md` with first line `Tickets: #<n> …`, and stop. Never end a turn with only a status while a step can run.
 
 ## Auto mode

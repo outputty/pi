@@ -9,7 +9,7 @@
  * Why it exists: running drift, classify, claim, git-common-dir lookup, and worktree creation separately costs 5-6
  * serial coordinator turns per ticket. Bundling them returns one compact JSON object and stops immediately on stale.
  */
-import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -107,6 +107,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ? ""
     : ensureWorktree(worktreePathFor(repoRoot, ticket, classification.stack, layerNumber), startBranch, repoRoot);
 
+  let ticketFile = "";
+  let hasNodeModules = true;
+  if (worktree) {
+    mkdirSync(join(worktree, "tmp"), { recursive: true });
+    ticketFile = join(worktree, "tmp", `ticket-${ticket}.md`);
+    writeFileSync(ticketFile, `# #${ticket} ${issue.title}\n\n${issue.body ?? ""}\n`);
+    hasNodeModules = existsSync(join(worktree, "node_modules", ".bin"));
+  }
+
   print({
     ticket: Number(ticket),
     title: issue.title,
@@ -115,6 +124,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     classification,
     claimed,
     worktree,
+    ticketFile,
+    hasNodeModules,
+    ...(!hasNodeModules && existsSync(join(repoRoot, "pnpm-lock.yaml"))
+      ? { nodeModulesHint: "Run corepack pnpm install --prefer-offline --frozen-lockfile in repoRoot" }
+      : {}),
     repoRoot,
   });
 }

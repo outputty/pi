@@ -17,13 +17,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Type } from "typebox";
 
-/** One change as a caller writes it: an exact replacement, every occurrence of one, or a block between two marks. */
+/** One change as a caller writes it: an exact replacement, every occurrence of one, a block between two marks, or a line range. */
 export interface FileEdit {
   oldText?: string;
   newText: string;
   replaceAll?: boolean;
   from?: string;
   to?: string;
+  startLine?: number;
+  endLine?: number;
 }
 
 /** One exact, unique replacement, the only shape the built-in `edit` applies. */
@@ -44,13 +46,53 @@ export function expandEdits(content: string, edits: FileEdit[]): ExactEdit[] {
 }
 
 function expandEdit(content: string, edit: FileEdit): ExactEdit {
+  // A line range names exact 1-based lines, so the caller quotes none of the block.
+  if (edit.startLine !== undefined)
+    return lineRangeEdit(content, edit.startLine, edit.endLine, edit.newText, edit.oldText);
   // A range names where its block starts and ends, so the caller quotes none of it.
   if (edit.from !== undefined) return rangeEdit(content, edit.from, edit.to, edit.newText);
   // Without a range, the old text is the only way to say what changes.
-  if (edit.oldText === undefined) throw new Error("an edit needs oldText, or from and to");
+  if (edit.oldText === undefined) throw new Error("an edit needs oldText, from/to, or startLine");
   // A plain edit goes on as sent: the built-in refuses a missing or repeated match with its own message.
   if (!edit.replaceAll) return { oldText: edit.oldText, newText: edit.newText };
   return everyOccurrence(content, edit.oldText, edit.newText);
+}
+
+/** Replaces lines `startLine..endLine` (1-based inclusive), widening context until unique for the built-in edit. */
+function lineRangeEdit(
+  content: string,
+  startLine: number,
+  endLine: number | undefined,
+  newText: string,
+  guardText?: string,
+): ExactEdit {
+  const end = endLine ?? startLine;
+  if (!Number.isInteger(startLine) || startLine < 1)
+    throw new Error("startLine must be a positive integer, got " + startLine);
+  if (!Number.isInteger(end) || end < startLine)
+    throw new Error("endLine must be >= startLine (" + startLine + "), got " + end);
+  const lines = content.split("\n");
+  if (end > lines.length)
+    throw new Error("line range " + startLine + ".." + end + " exceeds " + lines.length + " lines");
+  const target = lines.slice(startLine - 1, end).join("\n");
+  if (guardText !== undefined && !target.includes(guardText))
+    throw new Error("oldText not found in lines " + startLine + ".." + end);
+  let lo = startLine - 1;
+  let hi = end;
+  let oldSpan = target;
+  let newSpan = newText;
+  while ((lo > 0 || hi < lines.length) && content.indexOf(oldSpan, content.indexOf(oldSpan) + 1) >= 0) {
+    if (lo > 0) {
+      lo -= 1;
+      oldSpan = lines[lo] + "\n" + oldSpan;
+      newSpan = lines[lo] + "\n" + newSpan;
+    } else if (hi < lines.length) {
+      hi += 1;
+      oldSpan = oldSpan + "\n" + lines[hi - 1];
+      newSpan = newSpan + "\n" + lines[hi - 1];
+    }
+  }
+  return { oldText: oldSpan, newText: newSpan };
 }
 
 /** The span from the first occurrence of `oldText` to the end of the last, with every occurrence replaced. */
@@ -98,6 +140,14 @@ const editSchema = Type.Object({
       to: Type.Optional(
         Type.String({ description: "The end of that block: the first match after from; the block runs through it." }),
       ),
+      startLine: Type.Optional(
+        Type.Integer({
+          description: "1-based start line to replace instead of quoting oldText (optionally with endLine).",
+        }),
+      ),
+      endLine: Type.Optional(
+        Type.Integer({ description: "1-based inclusive end line for startLine (defaults to startLine)." }),
+      ),
     }),
     {
       description:
@@ -143,14 +193,15 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
   pi.registerTool({
     ...builtInEdit,
     description:
-      "Edit a single file. Each edit replaces exact oldText (unique in the file), every occurrence of oldText with replaceAll, or the block from from through the first to after it.",
+      "Edit a single file. Each edit replaces exact oldText (unique in the file), every occurrence of oldText with replaceAll, a block from from through to, or a 1-based line range with startLine/endLine.",
     parameters: editSchema as unknown as typeof builtInEdit.parameters,
-    promptSnippet:
-      "Change files with exact replacements, every occurrence at once, or a block named by its start and end",
+    promptSnippet: "Change files with exact replacements, replaceAll, from/to blocks, or startLine/endLine ranges",
     promptGuidelines: [],
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const incoming = params.edits as FileEdit[];
-      const needsText = incoming.some((edit) => edit.replaceAll || edit.from !== undefined);
+      const needsText = incoming.some(
+        (edit) => edit.replaceAll || edit.from !== undefined || edit.startLine !== undefined,
+      );
       const content = needsText ? matchableText(ctx.cwd, params.path) : "";
       const edits = expandEdits(content, incoming);
       return createEditToolDefinition(ctx.cwd).execute(toolCallId, { path: params.path, edits }, signal, onUpdate, ctx);
