@@ -13,7 +13,7 @@ Turns a topic into a source-verified reference document `docs/research/<slug>.md
 
 **Nail down what `/plan` must decide before spawning a single scout.**
 
-- Open a `todo_manage` tree (`kind: "research"`) with subtasks for interview, scout research, sorting, validation, document write, and PR.
+- Read `../../system/code.md` (and `<repo>/code.md` when present) so options are evaluated through its `deletions -> simplification -> additions` bar, and open a `todo` tree (`kind: "research"`) with subtasks for interview, scout research, sorting, validation, document write, and PR.
 - Grill the user with `ask` (one call per question, `parent` for follow-ups): what must `/plan` be able to decide, what is already known, and what is out of scope? Keep asking until every branch has an answer.
 
 ## 2. Fan out read-only scouts in parallel

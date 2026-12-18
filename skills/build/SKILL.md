@@ -22,7 +22,7 @@ Turns one ticket on a feature branch into reviewed, merged PR(s) inside one dedi
 
 **Read the shared coding bar once. Check drift, callers, and premises before editing.**
 
-- Read `../../system/code.md` (and `<worktree>/code.md` when present) once at build start - it is the shared coding bar with `reviewer` (don't invent new code, repurpose primitives; reuse existing patterns; justify every abstraction; surface competing patterns via `ask` + immediate cleanup; surgical diffs).
+- Read `../../system/code.md` (and `<worktree>/code.md` when present) once at build start - it is the single shared coding bar with `plan`, `reviewer`, and `oracle`.
 - When `.pi/skills/review/SKILL.md` is missing, start no build and ask the user to run `/skill:init review`.
 - Check for drift first: on `stale: true` from `unwrap.mjs`, send the ticket back immediately - a plan read on another branch costs more in review than in planning.
 - Save and read each ticket body once: `mkdir -p <worktree>/tmp && gh issue view <n> > <worktree>/tmp/ticket-<n>.md`, then read `<worktree>/tmp/ticket-<n>.md` (never re-fetch; survives compaction).
@@ -32,9 +32,9 @@ Turns one ticket on a feature branch into reviewed, merged PR(s) inside one dedi
 
 ## 2. Build scope & simplicity
 
-**Done when is your whole bar. Reuse primitives and patterns. No extra agents or layers.**
+**Done when is your whole bar. Apply `../../system/code.md`. No extra agents or layers.**
 
-- **Repurpose primitives & patterns**: follow `../../system/code.md` (and `<worktree>/code.md`) - don't invent new code or patterns when a repo primitive or solution exists; justify every abstraction; surface competing patterns via `ask` as a blocker, finish as-is, and immediately follow up with a cleanup.
+- **Repurpose primitives & patterns**: follow `../../system/code.md` (and `<worktree>/code.md`) — `deletions -> simplification -> additions`, boiling decisions down to existing primitives/patterns.
 - **Done when is your whole bar**: build only `classification.layers` (most often one) with zero unrequested features, gates, or layers.
 - **No `builder` or `review` coordinator subagents**: build, review synthesis, validation, fixes, and merges happen directly in this session.
 - **Self-settle first**: fix clear local bugs and unambiguous `prd.md` / `trd.md` / `glossary.md` / `code.md` violations yourself; target `0` `oracle` ruling calls on most tickets.

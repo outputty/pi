@@ -1,6 +1,6 @@
 # Outputty coding standards
 
-Shared coding bar read by both `build` and `reviewer` (plus `.pi/skills/review-*/SKILL.md`). A repo's root `code.md` extends or overrides this file where they disagree, alongside `prd.md`, `trd.md`, and `glossary.md`.
+Shared coding bar read by all coding, planning, prototyping, research, and review skills/agents (plus `.pi/skills/review-*/SKILL.md`). A repo's root `code.md` extends or overrides this file where they disagree, alongside `prd.md`, `trd.md`, and `glossary.md`.
 
 ## 1. Think before coding
 
@@ -14,6 +14,7 @@ Shared coding bar read by both `build` and `reviewer` (plus `.pi/skills/review-*
 
 **Don't invent new code - repurpose primitives. Reuse existing patterns. Justify every abstraction.**
 
+- **Deletions -> simplification -> additions**: solve every decision in strict order - (1) **delete** unnecessary code/checks/paths, (2) **simplify** or fold into an existing primitive or pattern, (3) **add** only as a last resort. Boil every decision down to an existing primitive or pattern; **all new primitives and patterns must be highly intentional** and hard to introduce.
 - **Repurpose primitives**: compose and reuse existing primitives, utilities, and seams before writing new code.
 - **Reuse existing patterns**: if a solution or pattern already exists in the repo, follow it instead of inventing a new one - it is better to be consistently wrong than inconsistently correct (one is easy to fix everywhere; inconsistency creates drift).
 - **Justify every abstraction**: no abstractions for single-use code, no unrequested configurability, no features beyond the request or **Done when**, and no error handling for impossible scenarios. If 200 lines can be 50, rewrite it.
