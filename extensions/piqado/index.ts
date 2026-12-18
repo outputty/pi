@@ -25,6 +25,7 @@ import {
 } from "./bridge.ts";
 import {
   footerStatus,
+  questionsHeaderBadge,
   readAddressed,
   readOptionAnswer,
   renderTodoTreeLines,
@@ -67,6 +68,11 @@ class PiqadoBridge {
   private v2ActiveTaskTitle?: string;
   private v2Todos: V2TodoItem[] = [];
   private v2OpenTodos = 0;
+  private questionsExpanded = false;
+  private v2TodosExpanded = true;
+  private v2TodosNeedsAttention = false;
+  private v2TodosInitialized = false;
+  private v2TodosDigest = "";
   private v2CollapseSteps = false;
   private v2HideFinished = false;
   private v2ScrollOffset = 0;
@@ -517,6 +523,9 @@ class PiqadoBridge {
     this.v2ActiveTaskTitle = undefined;
     this.v2Todos = [];
     this.v2OpenTodos = 0;
+    this.v2TodosNeedsAttention = false;
+    this.v2TodosInitialized = false;
+    this.v2TodosDigest = "";
     this.v2LastSeq = undefined;
     if (client && sessionId) {
       try {
@@ -538,17 +547,17 @@ class PiqadoBridge {
       if (this.v2ActiveTaskId) {
         const taskSnap = await this.client.getTaskSnapshot(this.v2ActiveTaskId);
         this.v2LastSeq = Math.max(this.v2LastSeq, taskSnap.last_seq);
-        this.v2Todos = taskSnap.todos;
+        this.setV2Todos(taskSnap.todos);
         this.v2OpenTodos = taskSnap.todos.filter((t) => t.status !== "completed" && t.status !== "cancelled").length;
       } else if (this.v2ProjectId) {
         const todos = await this.client.listTodos({
           projectId: this.v2ProjectId,
           filter: "all",
         });
-        this.v2Todos = todos;
+        this.setV2Todos(todos);
         this.v2OpenTodos = todos.filter((t) => t.status !== "completed" && t.status !== "cancelled").length;
       } else {
-        this.v2Todos = [];
+        this.setV2Todos([]);
         this.v2OpenTodos = 0;
       }
       this.refreshWidget();
@@ -1125,6 +1134,18 @@ class PiqadoBridge {
     };
   }
 
+  private setV2Todos(todos: V2TodoItem[]): void {
+    const nextDigest = todos.map((t) => `${t.id}:${t.status}:${t.subject}:${t.parent_id ?? ""}`).join("|");
+    if (!this.v2TodosInitialized) {
+      this.v2TodosInitialized = true;
+      this.v2TodosDigest = nextDigest;
+    } else if (nextDigest !== this.v2TodosDigest) {
+      this.v2TodosDigest = nextDigest;
+      this.v2TodosNeedsAttention = true;
+    }
+    this.v2Todos = todos;
+  }
+
   private refreshWidget(): void {
     if (!this.ctx) return;
     const v2 = this.v2StatusContext();
@@ -1149,10 +1170,16 @@ class PiqadoBridge {
       return {
         render: () => {
           const style = this.ctx?.ui.theme ?? theme;
-          const lines = [statusLine(this.counts, this.daemonState, style, this.v2StatusContext())];
+          const lines = [
+            statusLine(this.counts, this.daemonState, style, this.v2StatusContext(), {
+              expanded: this.questionsExpanded,
+            }),
+          ];
           if (this.v2Todos.length > 0) {
             lines.push(
               ...renderTodoTreeLines(this.v2Todos, style, {
+                expanded: this.v2TodosExpanded,
+                needsAttention: this.v2TodosNeedsAttention,
                 collapseSteps: this.v2CollapseSteps,
                 hideFinished: this.v2HideFinished,
                 scrollOffset: this.v2ScrollOffset,
@@ -1180,9 +1207,10 @@ class PiqadoBridge {
   private handleWidgetClick(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type === "wheel") {
       const delta = event.wheelDelta ?? 0;
-      if (delta !== 0 && this.v2Todos.length > 0) {
+      if (delta !== 0 && this.v2TodosExpanded && this.v2Todos.length > 0) {
         const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
         this.v2ScrollOffset = Math.max(0, Math.min(maxScroll, this.v2ScrollOffset + delta));
+        this.v2TodosNeedsAttention = false;
         this.refreshWidget();
         return { handled: true };
       }
@@ -1191,36 +1219,56 @@ class PiqadoBridge {
     if (event.type !== "click" || event.button !== "left" || event.shift || event.alt || event.ctrl) {
       return undefined;
     }
-    if (this.v2Todos.length > 0 && event.y === 1) {
-      const badges = todoHeaderBadges(this.v2Todos, {
-        collapseSteps: this.v2CollapseSteps,
-        hideFinished: this.v2HideFinished,
-      });
-      if (event.x >= badges.stepsRange[0] && event.x < badges.stepsRange[1]) {
-        this.v2CollapseSteps = !this.v2CollapseSteps;
-        this.v2ScrollOffset = 0;
-        this.refreshWidget();
-        return { handled: true };
-      }
-      if (event.x >= badges.doneRange[0] && event.x < badges.doneRange[1]) {
-        this.v2HideFinished = !this.v2HideFinished;
-        this.v2ScrollOffset = 0;
+    if (event.y === 0) {
+      const qBadge = questionsHeaderBadge(this.counts, this.questionsExpanded);
+      if (event.x >= qBadge.toggleRange[0] && event.x < qBadge.toggleRange[1]) {
+        this.questionsExpanded = !this.questionsExpanded;
         this.refreshWidget();
         return { handled: true };
       }
     }
-    if (this.v2Todos.length > 0 && this.v2ScrollOffset > 0 && event.y === 2) {
+    if (this.v2Todos.length > 0 && event.y === 1) {
+      const badges = todoHeaderBadges(this.v2Todos, {
+        expanded: this.v2TodosExpanded,
+        collapseSteps: this.v2CollapseSteps,
+        hideFinished: this.v2HideFinished,
+      });
+      if (event.x >= badges.showRange[0] && event.x < badges.showRange[1]) {
+        this.v2TodosExpanded = !this.v2TodosExpanded;
+        this.v2TodosNeedsAttention = false;
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (this.v2TodosExpanded && event.x >= badges.stepsRange[0] && event.x < badges.stepsRange[1]) {
+        this.v2CollapseSteps = !this.v2CollapseSteps;
+        this.v2ScrollOffset = 0;
+        this.v2TodosNeedsAttention = false;
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (this.v2TodosExpanded && event.x >= badges.doneRange[0] && event.x < badges.doneRange[1]) {
+        this.v2HideFinished = !this.v2HideFinished;
+        this.v2ScrollOffset = 0;
+        this.v2TodosNeedsAttention = false;
+        this.refreshWidget();
+        return { handled: true };
+      }
+    }
+    if (this.v2TodosExpanded && this.v2Todos.length > 0 && this.v2ScrollOffset > 0 && event.y === 2) {
       this.v2ScrollOffset = Math.max(0, this.v2ScrollOffset - 6);
+      this.v2TodosNeedsAttention = false;
       this.refreshWidget();
       return { handled: true };
     }
     if (
+      this.v2TodosExpanded &&
       this.v2Todos.length > 0 &&
       event.y === this.v2LastRenderedLines - 1 &&
       this.v2ScrollOffset + 12 < this.visibleTodoCount()
     ) {
       const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
       this.v2ScrollOffset = Math.min(maxScroll, this.v2ScrollOffset + 6);
+      this.v2TodosNeedsAttention = false;
       this.refreshWidget();
       return { handled: true };
     }

@@ -58,7 +58,7 @@ Fast path: When the change touches one or two files, the approach is obvious and
 ```
 
 6. **Draft a minimal ticket in the ticket template's shape.**
-   - **Problem**: the goal in one or two sentences. **Solution**: the user's program once this ships, run as is, with its output.
+   - **Problem**: the goal **and motivation** (why this ticket was created, what prompted it, and the exact context at draft time) so a future builder checking `Drafted against` knows whether the ticket still makes sense. **Solution**: the user's program once this ships, run as is, with its output.
    - **Done when**: the first check runs the Solution's program as the user would, in a test or command, printing the Solution's output; a check runs code, and no ticket covers the user docs; then every requirement as one runnable check that fails on Base today and passes after. Each decided edge case is a check here or a line under **Decisions**. This list is the builder's whole bar. Name no repo-wide gate (`pnpm check`, whole suite): the builder runs typecheck and related tests.
    - **Decisions**: only rulings the code and `prd.md` / `trd.md` / `glossary.md` do not settle. **Next**: the target file paths found through the language server (`lsp refs`, `callers` and `callees` for TypeScript), then Base and Drafted against.
    - Leave out a narrative of today, a repo overview, `path:line` maps, quoted code and implementation steps: the builder finds what a search finds.
