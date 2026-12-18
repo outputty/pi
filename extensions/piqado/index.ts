@@ -237,7 +237,12 @@ class PiqadoBridge {
     this.pi.registerTool({
       name: "todo",
       label: "Todo",
-      description: "Manage the hierarchical todo list (list, get, create, update, delete, clear) synced with piqado.",
+      description:
+        "Manage the hierarchical todo list (list, get, create, update, delete, clear) synced with piqado. Every created todo/step must include a concrete Definition of Done in `description`.",
+      promptSnippet: "Track hierarchical todos with an explicit Definition of Done on every item",
+      promptGuidelines: [
+        "Every created todo item or step (`ticket`, `layer`, `step`, `fix`) MUST include a verifiable Definition of Done in `description` (e.g. negative grep `rg ... = 0`, targeted test, or deletion check).",
+      ],
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal("list"),
