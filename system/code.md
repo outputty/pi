@@ -18,6 +18,7 @@ Shared coding bar read by both `build` and `reviewer` (plus `.pi/skills/review-*
 - **Reuse existing patterns**: if a solution or pattern already exists in the repo, follow it instead of inventing a new one - it is better to be consistently wrong than inconsistently correct (one is easy to fix everywhere; inconsistency creates drift).
 - **Justify every abstraction**: no abstractions for single-use code, no unrequested configurability, no features beyond the request or **Done when**, and no error handling for impossible scenarios. If 200 lines can be 50, rewrite it.
 - **Competing patterns**: when two patterns can achieve the same outcome, surface both to the user via `ask` as a blocker to pick one, finish the task as-is, and immediately follow up with a cleanup so only one pattern remains.
+- **Deferred principle-breaking patterns (`TODO`)**: when you knowingly introduce or leave behind a pattern that breaks `code.md` (or `prd.md` / `trd.md` / `glossary.md`) because it cannot be fixed immediately, add a `// TODO: <what will be done and why>` comment directly above that code specifying the concrete follow-up.
 
 Ask yourself: "Would a senior engineer say this invents a pattern, adds an unjustified abstraction, or overcomplicates the solution?" If yes, simplify.
 

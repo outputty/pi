@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.50.1
+
+### Patch Changes
+
+- Add `TODO` comment rule for deferred principle breaks in `system/code.md` and `skills/build/SKILL.md`, require reviewers in `agents/reviewer.md` to request removal or a `TODO` with high-level steering, and scan `TODO`s during planning in `skills/plan/SKILL.md`.
+
 ## 0.50.0
 
 ### Minor Changes
