@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.53.0
+
+### Minor Changes
+
+- Prefix `read` output with 1-based line numbers (`<line>: `), suggest `startLine`/`endLine` on `oldText` misses, steer `read`/`edit` in build sessions toward `codemode` and line ranges, default `step-check.mjs` to fast format+lint with opt-in `--typecheck`, split `review-prep.mjs` diffs into `<= 7 KB` `diffs/*.patch` chunks, and route `simple`/`standard` builders to `gemini-4-hydrogen`.
+
 ## 0.52.0
 
 ### Minor Changes
