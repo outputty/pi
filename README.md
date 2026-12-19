@@ -28,7 +28,7 @@ Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the ent
 | `@tintinweb/pi-subagents` | `Agent`, `get_subagent_result`, and `steer_subagent`, loading `reviewer`, `oracle`, and `scout` from `agents/` with background execution and grouped parallel wakeups |
 | `pi-background-tasks` | background shell tasks |
 | `pi-web-access` | `web_search`, `fetch_content` |
-| `piqado` (bundled in `extensions/piqado/`) | MCP 2.0 tools (`ask`, `reopen_question`, `write_summary`, `session_attach`, `task_activate`, `todo_manage`, `sync_run`), `/piqado` commands (`status`, `open`, `task`, `todo`, `sync`, `skills`), reactive session-bound TUI, and SEP-2640 skills (`questions`, `tasks`, `sessions`) served over the wire |
+| `outputty` + `piqado` (bundled in `extensions/outputty/`) | Unified Questions / Todos / Steering widget, MCP 2.0 tools (`ask`, `reopen_question`, `write_summary`, `session_attach`, `task_activate`, `todo_manage`, `sync_run`), `/piqado`, `/todos`, `/steer` commands, open-question execution guard, and SEP-2640 skills (`questions`, `tasks`, `sessions`) |
 | `@tigorhutasuhut/pi-rules` | path rules from `~/.pi/agent/rules/` |
 
 ## Quick Start
@@ -106,7 +106,7 @@ Subagents run in the background through `@tintinweb/pi-subagents`, configured in
 `/skill:init` checks these with `skills/init/scripts/check.mjs` and, on your yes, adds the missing entries with `check.mjs --write`, which keeps a `.bak` of each file it changes and leaves an entry you set differently.
 
 - `OUTPUTTY_CONTEXT_CAP` - optional, default `200000`. A session that settles with more context tokens than this compacts, so a long-lived sequential build session re-reads at most about the cap on each turn. A model whose window is at or under the cap keeps pi's own threshold.
-- `piqado` todo overlay (`extensions/piqado/`): renders the live hierarchical todo tree above the editor (`Ctrl+Shift+E` or `/piqado todo steps` collapses runtime steps under planned tasks/subtasks; `/todos` lists todos; `/piqado open` opens the `piqado` TUI where `Enter` inspects details, `Space` toggles status, and `e` edits a pending item's plan to steer the agent live).
+- Unified `outputty` widget (`extensions/outputty/`): single tabbed bar above the editor for `Questions`, `Todos`, and `Steering` (`Ctrl+Shift+E` or `/piqado todo steps` collapses runtime steps; `/todos` lists todos; `/steer` manages rules; `/piqado open` opens the `piqado` TUI).
 - `OUTPUTTY_MAX_ORACLE_RULINGS` - optional, default `1`. Maximum non-`auto` `oracle` ruling calls allowed per ticket in a build session (`extensions/builder-runs.ts`), keeping `oracle` a rare last resort.
 
 ## How Claude and Antigravity load these skills

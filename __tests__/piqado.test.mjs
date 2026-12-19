@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { PiqadoClient, parseSseChunk } from "../extensions/piqado/bridge.ts";
-import piqadoExtension, { normalizeTodoStatus } from "../extensions/piqado/index.ts";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { PiqadoClient, parseSseChunk } from "../extensions/outputty/bridge.ts";
+import outputtyExtension, { normalizeTodoStatus } from "../extensions/outputty/index.ts";
 import {
   footerStatus,
-  questionsHeaderBadge,
+  layoutQuestionsPanel,
+  outputtyTabBadges,
+  renderOutputtyHeader,
   renderTodoTreeLines,
-  statusLine,
-  todoHeaderBadges,
-} from "../extensions/piqado/panel.ts";
+  todoFilterBadges,
+} from "../extensions/outputty/panel.ts";
 
 const plainStyle = {
   fg: (_color, text) => text,
@@ -303,24 +305,43 @@ describe("piqado bridge v2 RPC, MCP 2.0 skills, and scoped SSE", () => {
   });
 });
 
-describe("piqado panel v2 status indicators", () => {
-  test("renders READ-ONLY badge, active task, and open todo counts", () => {
-    const line = statusLine({ open: 1, blocking: 0 }, "connected", plainStyle, {
-      sessionStatus: "readonly",
-      activeTaskId: "t1",
-      activeTaskTitle: "Cutover",
-      openTodos: 3,
-    });
-    assert.match(line, /READ-ONLY/);
-    assert.match(line, /task t1 \(Cutover\)/);
-    assert.match(line, /3 todos/);
+describe("outputty unified panel status, tabs, and trees", () => {
+  test("renders 3-tab header with orange ● attention circle and no duplicate footer status when connected", () => {
+    const taggedStyle = {
+      fg: (color, text) => `<${color}>${text}</${color}>`,
+      bold: (text) => `<b>${text}</b>`,
+    };
+    const header = renderOutputtyHeader(
+      {
+        activePanel: null,
+        counts: { open: 3, blocking: 1 },
+        questionsAttention: true,
+        todos: [{ id: "1", project_id: "p", task_id: "t", kind: "plan", subject: "Plan", status: "completed" }],
+        todosAttention: true,
+        rules: [{ text: "Keep concise", enabled: true }],
+        daemon: "connected",
+        v2: { sessionStatus: "readonly" },
+      },
+      taggedStyle,
+    );
+    assert.match(header, /<warning>● Questions \(3, 1 blocking\)<\/warning>/);
+    assert.match(header, /<warning>● Todos \(1\/1\)<\/warning>/);
+    assert.match(header, /<dim>○ Steering \(1 · \d+ tok\)<\/dim>|<muted>○ Steering \(1 · \d+ tok\)<\/muted>/);
+    assert.match(header, /<warning>READ-ONLY<\/warning>/);
 
-    const footer = footerStatus({ open: 0, blocking: 0 }, "connected", plainStyle, {
-      sessionStatus: "readonly",
-      openTodos: 2,
+    assert.equal(footerStatus({ open: 13, blocking: 2 }, "connected", plainStyle), undefined);
+    assert.match(footerStatus({ open: 0, blocking: 0 }, { error: "down" }, plainStyle) ?? "", /piqado: offline/);
+
+    const badges = outputtyTabBadges({
+      activePanel: "questions",
+      counts: { open: 2, blocking: 0 },
+      todos: [{ id: "1", project_id: "p", task_id: "t", kind: "step", subject: "S1", status: "pending" }],
+      rules: [],
     });
-    assert.match(footer ?? "", /READ-ONLY/);
-    assert.match(footer ?? "", /2 todos/);
+    const plainBar = `${badges.questionsText} · ${badges.todosText} · ${badges.steeringText}`;
+    assert.equal(plainBar.slice(...badges.questionsRange), "▾ Questions (2)");
+    assert.equal(plainBar.slice(...badges.todosRange), "○ Todos (0/1)");
+    assert.equal(plainBar.slice(...badges.steeringRange), "○ Steering (0)");
 
     const todos = [
       {
@@ -344,29 +365,35 @@ describe("piqado panel v2 status indicators", () => {
       },
     ];
     const expanded = renderTodoTreeLines(todos, plainStyle, { collapseSteps: false });
-    assert.match(expanded[0], /○ Todos \(1\/2\) \[▾ hide\] \[▾ steps\]/);
-    assert.match(expanded[1], /#1 \[ticket\] Migrate todos \(Migrating\) ✎/);
-    assert.match(expanded[2], /#2 \[step\] Add parity columns/);
+    assert.match(expanded[0], /\[▾ steps\] \[▾ done\]/);
+    assert.match(expanded[1], /^  ▸ Migrate todos \[ticket\] \(1\/1\) \(Migrating\) ✎$/);
+    assert.match(expanded[2], /^  └─ ✓ Add parity columns \[step\]$/);
 
     const collapsed = renderTodoTreeLines(todos, plainStyle, { collapseSteps: true });
     assert.match(collapsed[0], /\[▸ 1 steps\]/);
+    assert.match(collapsed[1], /Migrate todos \[ticket\] \(1\/1 steps ▸\)/);
     assert.equal(collapsed.length, 2);
 
-    const hiddenPanel = renderTodoTreeLines(todos, plainStyle, { expanded: false, needsAttention: true });
-    assert.deepEqual(hiddenPanel, ["● Todos (1/2) [▸ show]"]);
-
-    const collapsedQuestions = statusLine(
-      { open: 0, blocking: 0 },
-      "connected",
+    const qPanel = layoutQuestionsPanel(
+      [
+        {
+          code: "Q1",
+          question: "Keep fluent API?",
+          blocking: true,
+          status: "open",
+          options: [{ label: "Single builder" }, { label: "Drop fluent" }],
+        },
+        { code: "Q2", question: "Done", blocking: false, status: "final" },
+      ],
+      { open: 1, blocking: 1 },
       plainStyle,
-      {
-        activeTaskId: "t1",
-      },
-      { expanded: false },
     );
-    assert.equal(collapsedQuestions, "○ Questions (0 open) [▸ show]");
-    const qBadge = questionsHeaderBadge({ open: 0, blocking: 0 }, false);
-    assert.equal(collapsedQuestions.slice(...qBadge.toggleRange), "[▸ show]");
+    assert.match(qPanel.lines[0], /● Q1 \[blocking\] Keep fluent API\?/);
+    assert.match(qPanel.lines[1], /A\. Single builder {2}B\. Drop fluent/);
+    assert.equal(
+      qPanel.lines.some((l) => l.includes("Q2")),
+      false,
+    );
   });
 
   test("hides finished todos and scrolls with scrollOffset", () => {
@@ -381,7 +408,7 @@ describe("piqado panel v2 status indicators", () => {
     const hidden = renderTodoTreeLines(todos, plainStyle, { hideFinished: true, maxRows: 5, scrollOffset: 2 });
     assert.match(hidden[0], /\[▸ 2 done\]/);
     assert.match(hidden[1], /▲ 2 above/);
-    assert.match(hidden[2], /#5 \[step\] Task 5/);
+    assert.match(hidden[2], /^  ○ Task 5 \[step\]$/);
     assert.match(hidden[hidden.length - 1], /▼ 6 more/);
     assert.equal(
       hidden.some((l) => l.includes("Task 1")),
@@ -393,23 +420,21 @@ describe("piqado panel v2 status indicators", () => {
     );
   });
 
-  test("todoHeaderBadges computes exact clickable ranges for steps and done toggles", () => {
+  test("todoFilterBadges computes exact clickable ranges for steps and done toggles", () => {
     const todos = [
       { id: "1", parent_id: null, kind: "ticket", subject: "Root", status: "in_progress" },
       { id: "2", parent_id: "1", kind: "step", subject: "Done step", status: "completed" },
       { id: "3", parent_id: "1", kind: "step", subject: "Open step", status: "pending" },
     ];
-    const badges = todoHeaderBadges(todos, { expanded: true, collapseSteps: false, hideFinished: false });
-    const header = badges.prefixText + badges.showText + badges.stepsText + badges.doneText;
-    assert.equal(header.slice(...badges.showRange), "[▾ hide]");
-    assert.equal(header.slice(...badges.stepsRange), "[▾ steps]");
-    assert.equal(header.slice(...badges.doneRange), "[▾ done]");
+    const badges = todoFilterBadges(todos, { collapseSteps: false, hideFinished: false });
+    const toolbar = `  ${badges.stepsText} ${badges.doneText}`;
+    assert.equal(toolbar.slice(...badges.stepsRange), "[▾ steps]");
+    assert.equal(toolbar.slice(...badges.doneRange), "[▾ done]");
 
-    const collapsed = todoHeaderBadges(todos, { expanded: false, collapseSteps: true, hideFinished: true });
-    const collapsedHeader = collapsed.prefixText + collapsed.showText + collapsed.stepsText + collapsed.doneText;
-    assert.equal(collapsedHeader.slice(...collapsed.showRange), "[▸ show]");
-    assert.equal(collapsedHeader.slice(...collapsed.stepsRange), "[▸ 1 steps]");
-    assert.equal(collapsedHeader.slice(...collapsed.doneRange), "[▸ 1 done]");
+    const collapsed = todoFilterBadges(todos, { collapseSteps: true, hideFinished: true });
+    const collapsedToolbar = `  ${collapsed.stepsText} ${collapsed.doneText}`;
+    assert.equal(collapsedToolbar.slice(...collapsed.stepsRange), "[▸ 1 steps]");
+    assert.equal(collapsedToolbar.slice(...collapsed.doneRange), "[▸ 1 done]");
   });
 
   test("highlights active in green, unblocked in yellow, and blocked/done in gray", () => {
@@ -433,11 +458,70 @@ describe("piqado panel v2 status indicators", () => {
     const lines = renderTodoTreeLines(todos, taggedStyle, {});
     assert.match(
       lines[1],
-      /<success>▸<\/success>.*<success><b>Active item<\/b><\/success>.*<success> \(Working\)<\/success>/,
+      /<success>▸<\/success>.*<success><b>Active item<\/b><\/success>.* <success>\(Working\)<\/success>/,
     );
     assert.match(lines[2], /<warning>○<\/warning>.*<warning>Next item<\/warning>/);
-    assert.match(lines[3], /<dim>⊘<\/dim>.*<dim>Blocked item<\/dim>/);
+    assert.match(lines[3], /<dim>⊘<\/dim>.*<dim>Blocked item<\/dim>.*<dim>⛓ Active item<\/dim>/);
     assert.match(lines[4], /<dim>✓<\/dim>.*<dim>Done item<\/dim>/);
+  });
+
+  test("omits raw piqado UUIDs, draws tree connectors, and formats PR/blocker/multiline cleanly", () => {
+    const todos = [
+      {
+        id: "todo-6944bcc88bb24e088a0f20fcefe41932",
+        parent_id: null,
+        kind: "plan",
+        subject: "Plan Track 1/5:\nCorrectness, Tests & CI audit tickets",
+        status: "pending",
+        pr_url: "https://github.com/outputty/pi/pull/124",
+      },
+      {
+        id: "todo-ee5fa66f0dc94864933b6a30de96f074",
+        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
+        kind: "step",
+        subject: "Load specs, audit report, and existing tickets",
+        status: "completed",
+      },
+      {
+        id: "todo-3b820b81b74d45888d21db28ffac742b",
+        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
+        kind: "step",
+        subject: "Verify all Track 1/5 findings against code",
+        status: "in_progress",
+        active_form: "Checking\tfiles",
+      },
+      {
+        id: "todo-32676171a7834401a870628204205c2a",
+        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
+        kind: "step",
+        subject: "Settle open decisions and draft ticket breakdown",
+        status: "pending",
+        blocked_by: ["todo-3b820b81b74d45888d21db28ffac742b"],
+      },
+      {
+        id: "todo-80a6a3be871f4a3abe22b0f57df85772",
+        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
+        kind: "step",
+        subject: "File tickets and archive plan",
+        status: "pending",
+        blocked_reason: "awaiting review",
+      },
+    ];
+
+    const lines = renderTodoTreeLines(todos, plainStyle, {});
+    assert.equal(
+      lines.some((l) => /todo-[0-9a-f]{8,}|#todo-/i.test(l)),
+      false,
+      "must not render raw UUID ids in the todo widget",
+    );
+    assert.equal(lines[1], "  ○ Plan Track 1/5: Correctness, Tests & CI audit tickets [plan] (1/4) PR #124");
+    assert.equal(lines[2], "  ├─ ✓ Load specs, audit report, and existing tickets [step]");
+    assert.equal(lines[3], "  ├─ ▸ Verify all Track 1/5 findings against code [step] (Checking files)");
+    assert.equal(
+      lines[4],
+      "  ├─ ⊘ Settle open decisions and draft ticket breakdown [step] ⛓ Verify all Track 1/5 findin…",
+    );
+    assert.equal(lines[5], "  └─ ⊘ File tickets and archive plan [step] (blocked: awaiting review)");
   });
 });
 
@@ -448,11 +532,12 @@ describe("piqado extension v2 commands", () => {
     const tools = new Map();
     const notifications = [];
 
+    const registeredMcp = [];
     const pi = {
       on: (event, fn) => handlers.set(event, fn),
       registerCommand: (name, def) => commands.set(name, def),
       registerTool: (def) => tools.set(def.name, def),
-      registerMcpServer: () => {},
+      registerMcpServer: (name, config) => registeredMcp.push({ name, config }),
       sendMessage: () => {},
     };
 
@@ -574,7 +659,7 @@ describe("piqado extension v2 commands", () => {
       return jsonResponse({ ok: true, data: {} });
     };
 
-    piqadoExtension(pi, {
+    outputtyExtension(pi, {
       baseUrl: "http://127.0.0.1:4191",
       fetchImpl,
       ensureDaemon: async () => ({ ok: true, started: false }),
@@ -582,13 +667,17 @@ describe("piqado extension v2 commands", () => {
       reconnectDelayMs: 60000,
     });
 
+    const statuses = [];
+    let widgetFactory;
     const ctx = {
       cwd: "/tmp/demo",
       ui: {
         theme: plainStyle,
         notify: (msg, level) => notifications.push({ msg, level }),
-        setStatus: () => {},
-        setWidget: () => {},
+        setStatus: (key, val) => statuses.push({ key, val }),
+        setWidget: (_key, factory) => {
+          if (typeof factory === "function") widgetFactory = factory;
+        },
         setEditorText: () => {},
       },
       sessionManager: { getBranch: () => [] },
@@ -653,6 +742,176 @@ describe("piqado extension v2 commands", () => {
 
       await cmd.handler("skills", ctx);
       assert.match(notifications.at(-1).msg, /questions \(Ask questions\)/);
+
+      assert.ok(widgetFactory, "registers outputty widget factory");
+      assert.equal(registeredMcp.length, 1);
+      assert.equal(registeredMcp[0].name, "piqado");
+      assert.equal(registeredMcp[0].config.timeout, 86400);
+      assert.equal(statuses.at(-1)?.val, undefined, "no duplicate footer status when widget is active");
+      const widget = widgetFactory({ requestRender: () => {} }, plainStyle);
+      const tabBadges = outputtyTabBadges({
+        activePanel: null,
+        counts: { open: 0, blocking: 0 },
+        todos: [{ id: "td-1", project_id: "demo", task_id: "t1", kind: "step", subject: "Wire v2", status: "pending" }],
+        rules: [],
+      });
+      assert.equal(
+        widget.handleMouse({
+          type: "click",
+          button: "left",
+          x: tabBadges.todosRange[0] + 1,
+          y: 0,
+          shift: false,
+          alt: false,
+          ctrl: false,
+        }).handled,
+        true,
+      );
+      const narrowLines = widget.render(42);
+      assert.ok(narrowLines.length >= 2);
+      for (const line of narrowLines) {
+        assert.ok(visibleWidth(line) <= 42, `expected visible width <= 42, got ${visibleWidth(line)}: ${line}`);
+      }
+      // Clicking the selected Todos tab again collapses it back to 1 header line
+      const openBadges = outputtyTabBadges({
+        activePanel: "todos",
+        counts: { open: 0, blocking: 0 },
+        todos: [{ id: "td-1", project_id: "demo", task_id: "t1", kind: "step", subject: "Wire v2", status: "pending" }],
+        rules: [],
+      });
+      assert.equal(
+        widget.handleMouse({
+          type: "click",
+          button: "left",
+          x: openBadges.todosRange[0] + 1,
+          y: 0,
+          shift: false,
+          alt: false,
+          ctrl: false,
+        }).handled,
+        true,
+      );
+      assert.equal(widget.render(90).length, 1);
+    } finally {
+      await handlers.get("session_shutdown")({}, ctx);
+    }
+  });
+
+  test("surfaces new open questions immediately in TUI and blocks execution tools until answered", async () => {
+    const handlers = new Map();
+    const widgets = new Map();
+    let openCount = 0;
+    let boardQuestions = [];
+
+    const pi = {
+      on: (event, fn) => handlers.set(event, fn),
+      registerCommand: () => {},
+      registerTool: () => {},
+      registerMcpServer: () => {},
+      sendMessage: () => {},
+    };
+
+    const fetchImpl = async (url, init = {}) => {
+      const u = String(url);
+      if (u.endsWith("/v2/health")) return jsonResponse({ ok: false });
+      if (u.endsWith("/health")) return jsonResponse({ ok: true, workspaces: 1, open: openCount });
+      if (u.includes("/events")) return sseResponse("");
+      if (u.endsWith("/rpc")) {
+        const body = JSON.parse(String(init.body));
+        if (body.method === "board.status") {
+          const questions = {};
+          for (const q of boardQuestions) questions[q.code] = { code: q.code, optionCount: q.options?.length ?? 0 };
+          return jsonResponse({ result: { total: boardQuestions.length, open: openCount, blocking: 0, questions } });
+        }
+        if (body.method === "board.get") {
+          return jsonResponse({ result: { questions: boardQuestions } });
+        }
+      }
+      return jsonResponse({ ok: true, data: {} });
+    };
+
+    outputtyExtension(pi, {
+      baseUrl: "http://127.0.0.1:4191",
+      fetchImpl,
+      ensureDaemon: async () => ({ ok: true, started: false }),
+      readToken: () => "tok",
+      reconnectDelayMs: 60000,
+    });
+
+    const ctx = {
+      cwd: "/tmp/demo",
+      ui: {
+        theme: {
+          fg: (color, text) => (color === "warning" ? `<orange>${text}</orange>` : text),
+          bold: (text) => text,
+        },
+        notify: () => {},
+        setStatus: () => {},
+        setWidget: (key, factory) => {
+          if (!factory) {
+            widgets.delete(key);
+            return;
+          }
+          widgets.set(key, factory({ requestRender: () => {} }, plainStyle));
+        },
+        setEditorText: () => {},
+      },
+      sessionManager: { getBranch: () => [] },
+    };
+
+    await handlers.get("session_start")({}, ctx);
+    try {
+      const widget = widgets.get("outputty");
+      assert.ok(widget);
+      assert.equal(widget.render(100).length, 1);
+
+      // Simulate agent calling ask -> board immediately gets Q1 (even with blocking: false)
+      openCount = 1;
+      boardQuestions = [
+        {
+          code: "Q1",
+          question: "Which cursor format should we keep?",
+          blocking: false,
+          status: "open",
+          options: [{ label: "Opaque token" }, { label: "Structured tuple" }],
+        },
+      ];
+      await handlers.get("tool_result")({ toolName: "mcp__piqado__ask" }, ctx);
+
+      // Questions tab flags orange ● and surfaces Q1 immediately in TUI
+      const surfaced = widget.render(120);
+      assert.match(surfaced[0], /<orange>● Questions \(1\)<\/orange>/);
+      assert.match(surfaced[1], /<orange>Q1<\/orange> Which cursor format should we keep\?/);
+      assert.match(surfaced[2], /A\. Opaque token {2}B\. Structured tuple/);
+
+      // Mutating / execution tools and todo completion are blocked while Q1 is open
+      const bashBlock = await handlers.get("tool_call")(
+        { toolName: "bash", input: { command: "gh issue create" } },
+        ctx,
+      );
+      assert.equal(bashBlock?.block, true);
+      assert.match(bashBlock?.reason ?? "", /Q1/);
+
+      const todoDoneBlock = await handlers.get("tool_call")(
+        { toolName: "todo", input: { action: "update", id: "td-1", status: "completed" } },
+        ctx,
+      );
+      assert.equal(todoDoneBlock?.block, true);
+
+      // Read-only / question tools remain allowed
+      const readRes = await handlers.get("tool_call")({ toolName: "read", input: { path: "README.md" } }, ctx);
+      assert.equal(readRes, undefined);
+
+      // Prompt reminder injects blocking notice
+      const promptStart = await handlers.get("before_agent_start")({ systemPrompt: "Base" }, ctx);
+      assert.match(promptStart.systemPrompt, /Open Questions Blocking Execution/);
+      assert.match(promptStart.systemPrompt, /Q1/);
+
+      // Once user answers Q1, execution unblocks immediately on next tool_call
+      openCount = 0;
+      boardQuestions = [{ ...boardQuestions[0], status: "final", answer: "A" }];
+      const unblocked = await handlers.get("tool_call")({ toolName: "bash", input: { command: "pnpm test" } }, ctx);
+      assert.equal(unblocked, undefined);
     } finally {
       await handlers.get("session_shutdown")({}, ctx);
     }

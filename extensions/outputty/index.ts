@@ -1,6 +1,10 @@
+/**
+ * Unified Outputty extension combining session steering, piqado questions/todos,
+ * immediate TUI question surfacing, open-question execution blocking, and the single 3-tab widget.
+ */
 import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { truncateToWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
   PiqadoClient,
@@ -9,6 +13,7 @@ import {
   ensureDaemon,
   readBearerToken,
   resolveBaseUrl,
+  type BoardQuestion,
   type BoardStatus,
   type CreateTodoInput,
   type EnsureDaemonOptions,
@@ -25,28 +30,33 @@ import {
 } from "./bridge.ts";
 import {
   footerStatus,
-  questionsHeaderBadge,
   readAddressed,
   readOptionAnswer,
-  renderTodoTreeLines,
-  statusLine,
-  todoHeaderBadges,
+  renderOutputtyWidget,
   type BoardCounts,
   type DaemonState,
+  type OutputtyPanelTab,
+  type OutputtyWidgetLayout,
+  type PanelStyle,
   type V2StatusContext,
 } from "./panel.ts";
 import { latestReply, sessionContext } from "./reply.ts";
+import { createSteeringController, type SteeringController } from "./steering.ts";
 
-const WIDGET_KEY = "piqado";
+const WIDGET_KEY = "outputty";
+const LEGACY_WIDGET_KEYS = ["piqado", "outputty-steering"] as const;
 const OWN_ANSWER = /^=\s*/;
+const PIQADO_MCP_TIMEOUT_SECONDS = 86400;
+const BLOCKED_MUTATING_TOOLS = new Set(["bash", "edit", "write", "codemode", "compact_session"]);
 
-export interface PiqadoExtensionOptions {
+export interface OutputtyExtensionOptions {
   baseUrl?: string;
   dataDir?: string;
   fetchImpl?: FetchLike;
   ensureDaemon?: (options?: EnsureDaemonOptions) => ReturnType<typeof ensureDaemon>;
   readToken?: (dataDir?: string) => string | undefined;
   reconnectDelayMs?: number;
+  env?: Record<string, string | undefined>;
 }
 
 const STATUS_ALIASES: Record<string, TodoStatus> = {
@@ -60,7 +70,12 @@ const STATUS_ALIASES: Record<string, TodoStatus> = {
   cancel: "cancelled",
 };
 
-/** Normalizes common status aliases (`done` -> `completed`, `todo` -> `pending`) to piqado's canonical TodoStatus. */
+/**
+ * Normalizes common status aliases (`done` -> `completed`, `todo` -> `pending`) to piqado's canonical `TodoStatus`.
+ *
+ * @example
+ * normalizeTodoStatus("done"); // "completed"
+ */
 export function normalizeTodoStatus(raw: unknown): TodoStatus | undefined {
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim().toLowerCase();
@@ -68,18 +83,40 @@ export function normalizeTodoStatus(raw: unknown): TodoStatus | undefined {
   return STATUS_ALIASES[trimmed] ?? (trimmed as TodoStatus);
 }
 
-class PiqadoBridge {
+function isCompletingTodoCall(input: Record<string, unknown>): boolean {
+  if (String(input.action ?? "") !== "update") return false;
+  if (normalizeTodoStatus(input.status) === "completed") return true;
+  if (input.completeChildren === true || input.complete_children === true) return true;
+  if (Array.isArray(input.updates)) {
+    return input.updates.some(
+      (entry) =>
+        Boolean(entry && typeof entry === "object") &&
+        (normalizeTodoStatus((entry as Record<string, unknown>).status) === "completed" ||
+          (entry as Record<string, unknown>).completeChildren === true ||
+          (entry as Record<string, unknown>).complete_children === true),
+    );
+  }
+  return false;
+}
+
+class OutputtyBridge {
   private readonly pi: ExtensionAPI;
-  private readonly options: PiqadoExtensionOptions;
+  private readonly options: OutputtyExtensionOptions;
+  private readonly env: Record<string, string | undefined>;
+  private readonly steering?: SteeringController;
   private ctx?: ExtensionContext;
   private client?: PiqadoClient;
   private closeEvents?: () => void;
   private closeV2Events?: () => void;
   private panelTui?: { requestRender(): void };
+  private lastLayout?: OutputtyWidgetLayout;
   private daemonState: DaemonState = "connecting";
   private counts: BoardCounts = { open: 0, blocking: 0 };
   private totalQuestions = 0;
   private questions: Record<string, QuestionSummary> = {};
+  private boardQuestions: BoardQuestion[] = [];
+  private knownOpenQuestionCodes = new Set<string>();
+  private questionsInitialized = false;
   private v2ProjectId?: string;
   private v2SessionId?: string;
   private v2SessionStatus?: V2SessionStatus;
@@ -87,28 +124,111 @@ class PiqadoBridge {
   private v2ActiveTaskTitle?: string;
   private v2Todos: V2TodoItem[] = [];
   private v2OpenTodos = 0;
-  private questionsExpanded = false;
-  private v2TodosExpanded = true;
-  private v2TodosNeedsAttention = false;
+  private activePanel: OutputtyPanelTab | null = null;
+  private questionsNeedsAttention = false;
+  private todosNeedsAttention = false;
+  private steeringNeedsAttention = false;
   private v2TodosInitialized = false;
   private v2TodosDigest = "";
   private v2CollapseSteps = false;
   private v2HideFinished = false;
+  private questionsScrollOffset = 0;
   private v2ScrollOffset = 0;
-  private v2LastRenderedLines = 0;
+  private steeringScrollOffset = 0;
   private v2LastSeq?: number;
+  private askPendingSync = false;
+  private readonly syncTimers = new Set<ReturnType<typeof setTimeout>>();
 
-  constructor(pi: ExtensionAPI, options: PiqadoExtensionOptions = {}) {
+  constructor(pi: ExtensionAPI, options: OutputtyExtensionOptions = {}) {
     this.pi = pi;
     this.options = options;
+    this.env = options.env ?? process.env;
 
-    this.pi.on("session_start", async (_event, ctx) => this.start(ctx));
-    this.pi.on("session_tree", async (_event, ctx) => this.start(ctx));
+    if (this.env.PI_SUBAGENT_CHILD !== "1") {
+      this.steering = createSteeringController(this.pi, {
+        env: this.env,
+        onChange: ({ attention, ctx }) => {
+          if (ctx) this.ctx = ctx as ExtensionContext;
+          if (attention && this.activePanel !== "steering") {
+            this.steeringNeedsAttention = true;
+          }
+          this.refreshWidget();
+        },
+      });
+      this.steering.registerToolAndCommand();
+    }
+
+    this.pi.on("session_start", async (_event, ctx) => {
+      this.panelTui = undefined;
+      this.steering?.loadForSession(ctx);
+      await this.start(ctx);
+    });
+    this.pi.on("session_tree", async (_event, ctx) => {
+      this.panelTui = undefined;
+      this.steering?.loadForSession(ctx);
+      await this.start(ctx);
+    });
+    this.pi.on("before_agent_start", async (event, ctx) => {
+      this.ctx = ctx;
+      const steeringChanged = this.steering?.syncFromDisk() ?? false;
+      if (steeringChanged && this.activePanel !== "steering") {
+        this.steeringNeedsAttention = true;
+      }
+      if (this.counts.open > 0 || this.askPendingSync) {
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
+      }
+      this.refreshWidget();
+
+      const blocks: string[] = [];
+      const steeringBlock = this.steering?.getPromptBlock();
+      if (steeringBlock) blocks.push(steeringBlock);
+      if (this.counts.open > 0) {
+        const codes = this.openQuestionCodesLabel();
+        blocks.push(
+          `## Open Questions Blocking Execution\n${this.counts.open} question(s) (${codes}) are open in piqado. Do not run commands, edit/write files, compact, or mark todos completed until the user answers or drops them.`,
+        );
+      }
+      if (blocks.length === 0) return;
+      const joined = blocks.join("\n\n");
+      return {
+        systemPrompt: event.systemPrompt ? `${event.systemPrompt}\n\n${joined}` : joined,
+      };
+    });
+    this.pi.on("session_before_compact", (event) => {
+      const block = this.steering?.getPromptBlock();
+      if (!block) return;
+      const existing = event.customInstructions?.trim();
+      event.customInstructions = existing ? `${existing}\n\n${block}` : block;
+    });
     this.pi.on("agent_end", async (_event, ctx) => this.pushLatestReply(ctx));
+    this.pi.on("tool_call", async (event, ctx) => {
+      this.ctx = ctx;
+      if (event.toolName === "mcp__piqado__ask") {
+        this.askPendingSync = true;
+        this.scheduleFastBoardSync();
+        return;
+      }
+      const input = (event.input ?? {}) as Record<string, unknown>;
+      const isGatedTool =
+        BLOCKED_MUTATING_TOOLS.has(event.toolName) || (event.toolName === "todo" && isCompletingTodoCall(input));
+      if (!isGatedTool) return;
+
+      if (this.counts.open > 0 || this.askPendingSync) {
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
+      }
+      if (this.counts.open > 0) {
+        const codes = this.openQuestionCodesLabel();
+        return {
+          block: true,
+          reason: `Blocked: ${this.counts.open} open question(s) (${codes}) must be answered before executing ${event.toolName}. Wait for the user's answer (or answer/drop via piqado) first.`,
+        };
+      }
+    });
     this.pi.on("tool_result", async (event, ctx) => {
       if (event.toolName.startsWith("mcp__piqado__")) {
         this.ctx = ctx;
-        await this.syncBoardStatus();
+        this.askPendingSync = false;
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
         if (
           event.toolName === "mcp__piqado__session_attach" ||
           event.toolName === "mcp__piqado__task_activate" ||
@@ -128,46 +248,14 @@ class PiqadoBridge {
       description: "Inspect piqado status or manage v2 tasks, todos, sync, MCP skills, and board archive/context",
       getArgumentCompletions: (prefix: string) => {
         const subcommands = [
-          {
-            value: "open",
-            label: "open",
-            description: "Open and focus this worktree in piqado",
-          },
-          {
-            value: "status",
-            label: "status",
-            description: "Show daemon, v2 session/task, question, and todo status",
-          },
-          {
-            value: "task",
-            label: "task",
-            description: "List, activate, or update v2 tasks on this session",
-          },
-          {
-            value: "todo",
-            label: "todo",
-            description: "List, add, complete, or delete v2 hierarchical todos",
-          },
-          {
-            value: "sync",
-            label: "sync",
-            description: "List SyncProviders or run a bidirectional sync pass",
-          },
-          {
-            value: "skills",
-            label: "skills",
-            description: "List or inspect skills served over MCP 2.0 SEP-2640",
-          },
-          {
-            value: "archive",
-            label: "archive",
-            description: "Archive the current workspace board",
-          },
-          {
-            value: "context",
-            label: "context",
-            description: "Add board context to this session",
-          },
+          { value: "open", label: "open", description: "Open and focus this worktree in piqado" },
+          { value: "status", label: "status", description: "Show daemon, v2 session/task, question, and todo status" },
+          { value: "task", label: "task", description: "List, activate, or update v2 tasks on this session" },
+          { value: "todo", label: "todo", description: "List, add, complete, or delete v2 hierarchical todos" },
+          { value: "sync", label: "sync", description: "List SyncProviders or run a bidirectional sync pass" },
+          { value: "skills", label: "skills", description: "List or inspect skills served over MCP 2.0 SEP-2640" },
+          { value: "archive", label: "archive", description: "Archive the current workspace board" },
+          { value: "context", label: "context", description: "Add board context to this session" },
         ];
         return subcommands.filter((item) => item.value.startsWith(prefix.trim().toLowerCase()));
       },
@@ -179,22 +267,54 @@ class PiqadoBridge {
       handler: async (args, ctx) => this.handleCommand(`todo ${args}`.trim(), ctx),
     });
 
+    this.pi.registerShortcut?.("ctrl+shift+e", {
+      description: "Show or collapse runtime steps in Todos panel",
+      handler: (ctx) => {
+        this.v2CollapseSteps = !this.v2CollapseSteps;
+        this.v2ScrollOffset = 0;
+        this.activePanel = "todos";
+        this.todosNeedsAttention = false;
+        this.refreshWidget();
+        ctx.ui.notify(
+          this.v2CollapseSteps ? "Collapsed runtime steps in Todos panel." : "Expanded runtime steps in Todos panel.",
+          "info",
+        );
+      },
+    });
+
     this.pi.registerShortcut?.("ctrl+shift+h", {
-      description: "Show or hide finished todos in Pi todo widget",
+      description: "Show or hide finished todos in Todos panel",
       handler: (ctx) => {
         this.v2HideFinished = !this.v2HideFinished;
         this.v2ScrollOffset = 0;
+        this.activePanel = "todos";
+        this.todosNeedsAttention = false;
         this.refreshWidget();
         ctx.ui.notify(
-          this.v2HideFinished
-            ? "Hiding finished todos in Pi todo widget."
-            : "Showing finished todos in Pi todo widget.",
+          this.v2HideFinished ? "Hiding finished todos in Todos panel." : "Showing finished todos in Todos panel.",
           "info",
         );
       },
     });
 
     this.registerTodoTool();
+  }
+
+  private openQuestionCodesLabel(): string {
+    const open = this.boardQuestions.filter((question) => question.status === "open").map((question) => question.code);
+    if (open.length > 0) return open.join(", ");
+    const keys = Object.keys(this.questions);
+    return keys.length > 0 ? keys.slice(0, this.counts.open || keys.length).join(", ") : `${this.counts.open} open`;
+  }
+
+  private scheduleFastBoardSync(): void {
+    for (const delayMs of [120, 500]) {
+      const timer = setTimeout(() => {
+        this.syncTimers.delete(timer);
+        void this.syncBoardStatus({ surfaceNewQuestions: true });
+      }, delayMs);
+      this.syncTimers.add(timer);
+    }
   }
 
   private async ensureActiveTaskId(): Promise<string> {
@@ -243,15 +363,15 @@ class PiqadoBridge {
       ...(subtasksRaw
         ? {
             subtasks: subtasksRaw
-              .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
-              .map((s) => this.mapCreateTodoInput(s)),
+              .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+              .map((item) => this.mapCreateTodoInput(item)),
           }
         : {}),
       ...(stepsRaw
         ? {
             steps: stepsRaw
-              .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
-              .map((s) => this.mapCreateTodoInput(s)),
+              .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+              .map((item) => this.mapCreateTodoInput(item)),
           }
         : {}),
     };
@@ -326,7 +446,7 @@ class PiqadoBridge {
           const text =
             todos.length === 0
               ? "No todos."
-              : todos.map((t) => `[${t.status}] #${t.id} [${t.kind}] ${t.subject}`).join("\n");
+              : todos.map((todo) => `[${todo.status}] #${todo.id} [${todo.kind}] ${todo.subject}`).join("\n");
           return { content: [{ type: "text", text }], details: { todos } };
         }
         if (action === "get") {
@@ -335,11 +455,11 @@ class PiqadoBridge {
             ...(this.v2ActiveTaskId ? { taskId: this.v2ActiveTaskId } : { projectId: this.v2ProjectId }),
             filter: "all",
           });
-          const item = todos.find((t) => t.id === id);
+          const item = todos.find((todo) => todo.id === id);
           if (!item) {
             return { content: [{ type: "text", text: `Todo #${id} not found.` }], details: { found: false } };
           }
-          const children = todos.filter((t) => t.parent_id === id);
+          const children = todos.filter((todo) => todo.parent_id === id);
           return {
             content: [{ type: "text", text: JSON.stringify({ ...item, children }, null, 2) }],
             details: { todo: item, children },
@@ -349,8 +469,8 @@ class PiqadoBridge {
           const taskId = await this.ensureActiveTaskId();
           if (Array.isArray(params.tasks) && params.tasks.length > 0) {
             const batch = params.tasks
-              .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
-              .map((t) => this.mapCreateTodoInput(t, taskId));
+              .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+              .map((item) => this.mapCreateTodoInput(item, taskId));
             const created = await this.client.createTodoBatch(taskId, batch);
             await this.syncV2Snapshot();
             return {
@@ -399,7 +519,9 @@ class PiqadoBridge {
           };
 
           if (Array.isArray(params.updates) && params.updates.length > 0) {
-            const entries = params.updates.filter((u): u is Record<string, unknown> => !!u && typeof u === "object");
+            const entries = params.updates.filter(
+              (entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object",
+            );
             const results: V2TodoItem[] = [];
             for (const entry of entries) {
               const id = entry.id != null ? String(entry.id) : "";
@@ -416,7 +538,7 @@ class PiqadoBridge {
               content: [
                 {
                   type: "text",
-                  text: results.map((u) => `Updated #${u.id} (${u.status}): ${u.subject}`).join("\n"),
+                  text: results.map((todo) => `Updated #${todo.id} (${todo.status}): ${todo.subject}`).join("\n"),
                 },
               ],
               details: { todos: results },
@@ -461,11 +583,8 @@ class PiqadoBridge {
   }
 
   private async start(ctx: ExtensionContext): Promise<void> {
+    await this.shutdown({ preserveSteering: true });
     this.ctx = ctx;
-    this.closeEvents?.();
-    this.closeEvents = undefined;
-    this.closeV2Events?.();
-    this.closeV2Events = undefined;
 
     const workspace = canonicalWorkspace(ctx.cwd);
     const baseUrl = (this.options.baseUrl || resolveBaseUrl()).replace(/\/+$/, "");
@@ -473,7 +592,7 @@ class PiqadoBridge {
     const ensure = this.options.ensureDaemon ?? ensureDaemon;
     const readToken = this.options.readToken ?? readBearerToken;
 
-    if (process.env.PIQADO_CHILD_AGENT === "1") {
+    if (this.env.PIQADO_CHILD_AGENT === "1") {
       const token = readToken(dataDir);
       const headers: Record<string, string> = {
         "X-Piqado-Workspace": workspace,
@@ -484,6 +603,7 @@ class PiqadoBridge {
         headers,
         protocol: "2026-07-28",
         exposure: "direct",
+        timeout: PIQADO_MCP_TIMEOUT_SECONDS,
       });
       return;
     }
@@ -518,6 +638,7 @@ class PiqadoBridge {
       headers,
       protocol: "2026-07-28",
       exposure: "direct",
+      timeout: PIQADO_MCP_TIMEOUT_SECONDS,
     });
 
     this.client = new PiqadoClient({
@@ -536,7 +657,7 @@ class PiqadoBridge {
       },
     );
 
-    await this.syncBoardStatus();
+    await this.syncBoardStatus({ surfaceNewQuestions: true });
 
     const projectId = basename(workspace) || "default";
     const sessionId = `pi-${process.pid}-${projectId}`;
@@ -562,16 +683,23 @@ class PiqadoBridge {
     } catch {
       // Best-effort v2 session attach; older daemons without /v2 stay compatible.
     }
+    this.refreshWidget();
   }
 
-  private async shutdown(): Promise<void> {
+  private async shutdown(options: { preserveSteering?: boolean } = {}): Promise<void> {
+    for (const timer of this.syncTimers) {
+      clearTimeout(timer);
+    }
+    this.syncTimers.clear();
     const client = this.client;
     const sessionId = this.v2SessionId;
     this.closeEvents?.();
     this.closeEvents = undefined;
     this.closeV2Events?.();
     this.closeV2Events = undefined;
-    this.removeWidget();
+    if (!options.preserveSteering) {
+      this.removeWidget();
+    }
     this.client = undefined;
     this.v2SessionId = undefined;
     this.v2ProjectId = undefined;
@@ -580,10 +708,15 @@ class PiqadoBridge {
     this.v2ActiveTaskTitle = undefined;
     this.v2Todos = [];
     this.v2OpenTodos = 0;
-    this.v2TodosNeedsAttention = false;
+    this.todosNeedsAttention = false;
     this.v2TodosInitialized = false;
     this.v2TodosDigest = "";
+    this.questionsNeedsAttention = false;
+    this.questionsInitialized = false;
+    this.knownOpenQuestionCodes.clear();
+    this.boardQuestions = [];
     this.v2LastSeq = undefined;
+    this.askPendingSync = false;
     if (client && sessionId) {
       try {
         await client.detachSession(sessionId);
@@ -679,17 +812,34 @@ class PiqadoBridge {
     }
   }
 
-  private async syncBoardStatus(): Promise<void> {
+  private async syncBoardStatus(options: { surfaceNewQuestions?: boolean } = {}): Promise<void> {
     if (!this.client) return;
     try {
       const status = await this.client.rpc<BoardStatus>("board.status");
-      this.applyBoardStatus(status);
+      let fullQuestions: BoardQuestion[] | undefined;
+      if (typeof status.open === "number" && status.open > 0) {
+        try {
+          const board = await this.client.getBoard();
+          if (Array.isArray(board.questions)) {
+            fullQuestions = board.questions;
+          }
+        } catch {
+          // Graceful fallback when daemon or mock only implements board.status.
+        }
+      } else if (status.open === 0) {
+        fullQuestions = [];
+      }
+      this.applyBoardStatus(status, fullQuestions, options);
     } catch {
       // Initial board sync is best-effort; SSE updates will refresh when available.
     }
   }
 
-  private applyBoardStatus(status: Partial<BoardStatus>): void {
+  private applyBoardStatus(
+    status: Partial<BoardStatus>,
+    fullQuestions?: BoardQuestion[],
+    options: { surfaceNewQuestions?: boolean } = {},
+  ): void {
     this.counts = {
       open: typeof status.open === "number" ? status.open : this.counts.open,
       blocking: typeof status.blocking === "number" ? status.blocking : this.counts.blocking,
@@ -703,6 +853,36 @@ class PiqadoBridge {
     }
     if (status.questions) {
       this.questions = status.questions;
+    }
+    if (fullQuestions !== undefined) {
+      this.boardQuestions = fullQuestions;
+    } else if (this.counts.open === 0) {
+      this.boardQuestions = [];
+    }
+
+    const openCodes =
+      fullQuestions !== undefined
+        ? fullQuestions.filter((question) => question.status === "open").map((question) => question.code)
+        : this.counts.open > 0
+          ? Object.keys(this.questions).slice(0, this.counts.open)
+          : [];
+
+    const hasNewOpen =
+      openCodes.length > 0 &&
+      (this.questionsInitialized
+        ? openCodes.some((code) => !this.knownOpenQuestionCodes.has(code))
+        : openCodes.length > 0);
+    this.questionsInitialized = true;
+    this.knownOpenQuestionCodes = new Set(openCodes);
+
+    if (this.counts.open === 0) {
+      this.questionsNeedsAttention = false;
+    } else if (hasNewOpen) {
+      this.questionsNeedsAttention = true;
+      if (options.surfaceNewQuestions && this.activePanel === null) {
+        this.activePanel = "questions";
+        this.questionsScrollOffset = 0;
+      }
     }
     this.refreshWidget();
   }
@@ -732,17 +912,17 @@ class PiqadoBridge {
     switch (type) {
       case "question_final": {
         this.steer("question-final", formatQuestionFinalPayload(payload));
-        await this.syncBoardStatus();
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
         break;
       }
       case "question_changed": {
         this.steer("question-changed", formatQuestionChanged(payload));
-        await this.syncBoardStatus();
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
         break;
       }
       case "question_undone": {
         this.steer("question-undone", formatQuestionUndone(payload));
-        await this.syncBoardStatus();
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
         break;
       }
       case "summary_steer": {
@@ -754,23 +934,12 @@ class PiqadoBridge {
         await this.respondContextRequest(payload);
         break;
       }
-      case "board_updated": {
-        if (typeof payload.open === "number" || typeof payload.blocking === "number") {
-          this.applyBoardStatus(payload as Partial<BoardStatus>);
-        } else {
-          await this.syncBoardStatus();
-        }
-        break;
-      }
+      case "board_updated":
       case "question_asked":
       case "question_reopened":
       case "question_dropped":
       case "board_archived": {
-        if (typeof payload.open === "number" || typeof payload.blocking === "number") {
-          this.applyBoardStatus(payload as Partial<BoardStatus>);
-        } else {
-          await this.syncBoardStatus();
-        }
+        await this.syncBoardStatus({ surfaceNewQuestions: true });
         break;
       }
     }
@@ -1041,11 +1210,11 @@ class PiqadoBridge {
       if (action === "steps") {
         this.v2CollapseSteps = !this.v2CollapseSteps;
         this.v2ScrollOffset = 0;
+        this.activePanel = "todos";
+        this.todosNeedsAttention = false;
         this.refreshWidget();
         ctx.ui.notify(
-          this.v2CollapseSteps
-            ? "Collapsed runtime steps in Pi todo widget."
-            : "Expanded runtime steps in Pi todo widget.",
+          this.v2CollapseSteps ? "Collapsed runtime steps in Todos panel." : "Expanded runtime steps in Todos panel.",
           "info",
         );
         return;
@@ -1054,11 +1223,11 @@ class PiqadoBridge {
       if (action === "hide-done" || action === "done") {
         this.v2HideFinished = !this.v2HideFinished;
         this.v2ScrollOffset = 0;
+        this.activePanel = "todos";
+        this.todosNeedsAttention = false;
         this.refreshWidget();
         ctx.ui.notify(
-          this.v2HideFinished
-            ? "Hiding finished todos in Pi todo widget."
-            : "Showing finished todos in Pi todo widget.",
+          this.v2HideFinished ? "Hiding finished todos in Todos panel." : "Showing finished todos in Todos panel.",
           "info",
         );
         return;
@@ -1071,6 +1240,8 @@ class PiqadoBridge {
         else if (dir === "down") this.v2ScrollOffset = Math.min(maxScroll, this.v2ScrollOffset + 4);
         else if (dir === "top") this.v2ScrollOffset = 0;
         else if (dir === "bottom") this.v2ScrollOffset = maxScroll;
+        this.activePanel = "todos";
+        this.todosNeedsAttention = false;
         this.refreshWidget();
         return;
       }
@@ -1146,7 +1317,7 @@ class PiqadoBridge {
     }
 
     if (sub === "open" || sub === "focus") {
-      await this.focusWorkspaceInPiqado();
+      await this.focusWorkspaceInPiqado(rest[0]);
       return;
     }
 
@@ -1155,6 +1326,9 @@ class PiqadoBridge {
       this.counts = { open: 0, blocking: 0 };
       this.totalQuestions = 0;
       this.questions = {};
+      this.boardQuestions = [];
+      this.knownOpenQuestionCodes.clear();
+      this.questionsNeedsAttention = false;
       this.refreshWidget();
       ctx.ui.notify("Archived current piqado workspace board.", "info");
       return;
@@ -1196,28 +1370,58 @@ class PiqadoBridge {
     if (!this.v2TodosInitialized) {
       this.v2TodosInitialized = true;
       this.v2TodosDigest = nextDigest;
+      if (todos.length > 0 && this.activePanel !== "todos") {
+        this.todosNeedsAttention = true;
+      }
     } else if (nextDigest !== this.v2TodosDigest) {
       this.v2TodosDigest = nextDigest;
-      this.v2TodosNeedsAttention = true;
+      if (this.activePanel !== "todos") {
+        this.todosNeedsAttention = true;
+      }
     }
     this.v2Todos = todos;
+  }
+
+  private computeLayout(theme?: PanelStyle, width?: number): OutputtyWidgetLayout {
+    const style = (this.ctx?.ui.theme ?? theme ?? { fg: (_c, text) => text, bold: (text) => text }) as PanelStyle;
+    const layout = renderOutputtyWidget(
+      {
+        activePanel: this.activePanel,
+        counts: this.counts,
+        questions: this.boardQuestions,
+        questionsAttention: this.questionsNeedsAttention,
+        questionsScrollOffset: this.questionsScrollOffset,
+        todos: this.v2Todos,
+        todosAttention: this.todosNeedsAttention,
+        collapseSteps: this.v2CollapseSteps,
+        hideFinished: this.v2HideFinished,
+        todosScrollOffset: this.v2ScrollOffset,
+        rules: this.steering?.getRules() ?? [],
+        steeringAttention: this.steeringNeedsAttention,
+        steeringScrollOffset: this.steeringScrollOffset,
+        daemon: this.daemonState,
+        v2: this.v2StatusContext(),
+        width,
+      },
+      style,
+    );
+    this.lastLayout = layout;
+    return layout;
   }
 
   private refreshWidget(): void {
     if (!this.ctx) return;
     const v2 = this.v2StatusContext();
-    this.ctx.ui.setStatus?.(WIDGET_KEY, footerStatus(this.counts, this.daemonState, this.ctx.ui.theme, v2));
-    const shouldShow =
-      this.totalQuestions > 0 ||
-      this.counts.open > 0 ||
-      this.v2Todos.length > 0 ||
-      this.v2OpenTodos > 0 ||
-      this.v2SessionStatus === "readonly" ||
-      typeof this.daemonState === "object";
-    if (!shouldShow) {
-      this.removeWidget();
-      return;
+    for (const legacyKey of LEGACY_WIDGET_KEYS) {
+      this.ctx.ui.setStatus?.(legacyKey, undefined);
+      this.ctx.ui.setWidget?.(legacyKey, undefined);
     }
+
+    const hasWidgetApi = typeof this.ctx.ui.setWidget === "function";
+    const statusText = footerStatus(this.counts, this.daemonState, this.ctx.ui.theme, v2);
+    this.ctx.ui.setStatus?.(WIDGET_KEY, hasWidgetApi ? undefined : statusText);
+
+    if (!hasWidgetApi) return;
     if (this.panelTui) {
       this.panelTui.requestRender();
       return;
@@ -1225,26 +1429,12 @@ class PiqadoBridge {
     this.ctx.ui.setWidget(WIDGET_KEY, (tui, theme) => {
       this.panelTui = tui;
       return {
-        render: () => {
-          const style = this.ctx?.ui.theme ?? theme;
-          const lines = [
-            statusLine(this.counts, this.daemonState, style, this.v2StatusContext(), {
-              expanded: this.questionsExpanded,
-            }),
-          ];
-          if (this.v2Todos.length > 0) {
-            lines.push(
-              ...renderTodoTreeLines(this.v2Todos, style, {
-                expanded: this.v2TodosExpanded,
-                needsAttention: this.v2TodosNeedsAttention,
-                collapseSteps: this.v2CollapseSteps,
-                hideFinished: this.v2HideFinished,
-                scrollOffset: this.v2ScrollOffset,
-              }),
-            );
+        render: (width?: number) => {
+          const layout = this.computeLayout(theme as PanelStyle, width);
+          if (typeof width === "number" && width > 0) {
+            return layout.lines.map((line) => truncateToWidth(line, width, "…"));
           }
-          this.v2LastRenderedLines = lines.length;
-          return lines;
+          return layout.lines;
         },
         invalidate: () => {},
         handleMouse: (event: TuiMouseEvent) => this.handleWidgetClick(event),
@@ -1261,79 +1451,149 @@ class PiqadoBridge {
     }).length;
   }
 
+  private togglePanelTab(tab: OutputtyPanelTab): void {
+    if (this.activePanel === tab) {
+      this.activePanel = null;
+    } else {
+      this.activePanel = tab;
+    }
+    if (tab === "questions") this.questionsNeedsAttention = false;
+    if (tab === "todos") this.todosNeedsAttention = false;
+    if (tab === "steering") this.steeringNeedsAttention = false;
+    this.refreshWidget();
+  }
+
   private handleWidgetClick(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const layout = this.lastLayout ?? this.computeLayout();
+
     if (event.type === "wheel") {
       const delta = event.wheelDelta ?? 0;
-      if (delta !== 0 && this.v2TodosExpanded && this.v2Todos.length > 0) {
-        const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
-        this.v2ScrollOffset = Math.max(0, Math.min(maxScroll, this.v2ScrollOffset + delta));
-        this.v2TodosNeedsAttention = false;
+      if (delta === 0 || !this.activePanel) return undefined;
+      if (this.activePanel === "questions" && layout.questionsLayout && layout.questionsLayout.maxScroll > 0) {
+        this.questionsScrollOffset = Math.max(
+          0,
+          Math.min(layout.questionsLayout.maxScroll, this.questionsScrollOffset + delta),
+        );
+        this.questionsNeedsAttention = false;
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (this.activePanel === "todos" && layout.todosLayout && layout.todosLayout.maxScroll > 0) {
+        this.v2ScrollOffset = Math.max(0, Math.min(layout.todosLayout.maxScroll, this.v2ScrollOffset + delta));
+        this.todosNeedsAttention = false;
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (this.activePanel === "steering" && layout.steeringLayout && layout.steeringLayout.maxScroll > 0) {
+        this.steeringScrollOffset = Math.max(
+          0,
+          Math.min(layout.steeringLayout.maxScroll, this.steeringScrollOffset + delta),
+        );
+        this.steeringNeedsAttention = false;
         this.refreshWidget();
         return { handled: true };
       }
       return undefined;
     }
+
     if (event.type !== "click" || event.button !== "left" || event.shift || event.alt || event.ctrl) {
       return undefined;
     }
+
     if (event.y === 0) {
-      const qBadge = questionsHeaderBadge(this.counts, this.questionsExpanded);
-      if (event.x >= qBadge.toggleRange[0] && event.x < qBadge.toggleRange[1]) {
-        this.questionsExpanded = !this.questionsExpanded;
-        this.refreshWidget();
+      const { questionsRange, todosRange, steeringRange } = layout.headerBadges;
+      if (event.x >= questionsRange[0] && event.x < questionsRange[1]) {
+        this.togglePanelTab("questions");
         return { handled: true };
       }
+      if (event.x >= todosRange[0] && event.x < todosRange[1]) {
+        this.togglePanelTab("todos");
+        return { handled: true };
+      }
+      if (event.x >= steeringRange[0] && event.x < steeringRange[1]) {
+        this.togglePanelTab("steering");
+        return { handled: true };
+      }
+      return undefined;
     }
-    if (this.v2Todos.length > 0 && event.y === 1) {
-      const badges = todoHeaderBadges(this.v2Todos, {
-        expanded: this.v2TodosExpanded,
-        collapseSteps: this.v2CollapseSteps,
-        hideFinished: this.v2HideFinished,
-      });
-      if (event.x >= badges.showRange[0] && event.x < badges.showRange[1]) {
-        this.v2TodosExpanded = !this.v2TodosExpanded;
-        this.v2TodosNeedsAttention = false;
+
+    const bodyIndex = event.y - 1;
+    if (bodyIndex < 0) return undefined;
+
+    if (this.activePanel === "questions" && layout.questionsLayout) {
+      const qLayout = layout.questionsLayout;
+      if (qLayout.aboveRow !== null && bodyIndex === qLayout.aboveRow) {
+        this.questionsScrollOffset = Math.max(0, this.questionsScrollOffset - 4);
         this.refreshWidget();
         return { handled: true };
       }
-      if (this.v2TodosExpanded && event.x >= badges.stepsRange[0] && event.x < badges.stepsRange[1]) {
-        this.v2CollapseSteps = !this.v2CollapseSteps;
-        this.v2ScrollOffset = 0;
-        this.v2TodosNeedsAttention = false;
+      if (qLayout.belowRow !== null && bodyIndex === qLayout.belowRow) {
+        this.questionsScrollOffset = Math.min(qLayout.maxScroll, this.questionsScrollOffset + 4);
         this.refreshWidget();
         return { handled: true };
       }
-      if (this.v2TodosExpanded && event.x >= badges.doneRange[0] && event.x < badges.doneRange[1]) {
-        this.v2HideFinished = !this.v2HideFinished;
-        this.v2ScrollOffset = 0;
-        this.v2TodosNeedsAttention = false;
-        this.refreshWidget();
-        return { handled: true };
-      }
-    }
-    if (this.v2TodosExpanded && this.v2Todos.length > 0 && this.v2ScrollOffset > 0 && event.y === 2) {
-      this.v2ScrollOffset = Math.max(0, this.v2ScrollOffset - 6);
-      this.v2TodosNeedsAttention = false;
-      this.refreshWidget();
+      const code = qLayout.lineQuestionCodes[bodyIndex] ?? undefined;
+      void this.focusWorkspaceInPiqado(code);
       return { handled: true };
     }
-    if (
-      this.v2TodosExpanded &&
-      this.v2Todos.length > 0 &&
-      event.y === this.v2LastRenderedLines - 1 &&
-      this.v2ScrollOffset + 12 < this.visibleTodoCount()
-    ) {
-      const maxScroll = Math.max(0, this.visibleTodoCount() - 12);
-      this.v2ScrollOffset = Math.min(maxScroll, this.v2ScrollOffset + 6);
-      this.v2TodosNeedsAttention = false;
-      this.refreshWidget();
+
+    if (this.activePanel === "todos" && layout.todosLayout) {
+      const tLayout = layout.todosLayout;
+      if (tLayout.toolbarRow !== null && bodyIndex === tLayout.toolbarRow) {
+        if (event.x >= tLayout.stepsRange[0] && event.x < tLayout.stepsRange[1]) {
+          this.v2CollapseSteps = !this.v2CollapseSteps;
+          this.v2ScrollOffset = 0;
+          this.todosNeedsAttention = false;
+          this.refreshWidget();
+          return { handled: true };
+        }
+        if (event.x >= tLayout.doneRange[0] && event.x < tLayout.doneRange[1]) {
+          this.v2HideFinished = !this.v2HideFinished;
+          this.v2ScrollOffset = 0;
+          this.todosNeedsAttention = false;
+          this.refreshWidget();
+          return { handled: true };
+        }
+      }
+      if (tLayout.aboveRow !== null && bodyIndex === tLayout.aboveRow) {
+        this.v2ScrollOffset = Math.max(0, this.v2ScrollOffset - 6);
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (tLayout.belowRow !== null && bodyIndex === tLayout.belowRow) {
+        this.v2ScrollOffset = Math.min(tLayout.maxScroll, this.v2ScrollOffset + 6);
+        this.refreshWidget();
+        return { handled: true };
+      }
+      void this.focusWorkspaceInPiqado();
       return { handled: true };
     }
-    void this.focusWorkspaceInPiqado();
-    return { handled: true };
+
+    if (this.activePanel === "steering" && layout.steeringLayout) {
+      const sLayout = layout.steeringLayout;
+      if (sLayout.aboveRow !== null && bodyIndex === sLayout.aboveRow) {
+        this.steeringScrollOffset = Math.max(0, this.steeringScrollOffset - 4);
+        this.refreshWidget();
+        return { handled: true };
+      }
+      if (sLayout.belowRow !== null && bodyIndex === sLayout.belowRow) {
+        this.steeringScrollOffset = Math.min(sLayout.maxScroll, this.steeringScrollOffset + 4);
+        this.refreshWidget();
+        return { handled: true };
+      }
+      const ruleIndex = sLayout.lineRuleIndices[bodyIndex];
+      if (typeof ruleIndex === "number" && ruleIndex >= 0 && this.steering) {
+        this.steering.toggleRule(ruleIndex + 1);
+        this.steeringNeedsAttention = false;
+        this.refreshWidget();
+        return { handled: true };
+      }
+    }
+
+    return undefined;
   }
 
-  private async focusWorkspaceInPiqado(): Promise<void> {
+  private async focusWorkspaceInPiqado(code?: string): Promise<void> {
     if (!this.client) {
       this.ctx?.ui.notify("piqado is not connected. Run /piqado status to check daemon state.", "warning");
       return;
@@ -1341,6 +1601,7 @@ class PiqadoBridge {
     try {
       await this.client.rpc("board.focus", {
         workspace: this.client.workspace,
+        ...(code ? { code } : {}),
       });
     } catch (err) {
       this.ctx?.ui.notify(`Failed to open worktree in piqado: ${(err as Error).message}`, "error");
@@ -1349,16 +1610,21 @@ class PiqadoBridge {
 
   private removeWidget(): void {
     this.ctx?.ui.setStatus?.(WIDGET_KEY, undefined);
+    for (const legacyKey of LEGACY_WIDGET_KEYS) {
+      this.ctx?.ui.setStatus?.(legacyKey, undefined);
+      this.ctx?.ui.setWidget?.(legacyKey, undefined);
+    }
     if (!this.panelTui) return;
-    this.ctx?.ui.setWidget(WIDGET_KEY, undefined);
+    this.ctx?.ui.setWidget?.(WIDGET_KEY, undefined);
     this.panelTui = undefined;
+    this.lastLayout = undefined;
   }
 }
 
 function formatQuestionFinalPayload(data: Record<string, unknown>): string {
   if (Array.isArray(data.questions) && data.questions.length > 0) {
     return data.questions
-      .filter((q): q is Record<string, unknown> => !!q && typeof q === "object")
+      .filter((q): q is Record<string, unknown> => Boolean(q) && typeof q === "object")
       .map((q) => formatQuestionFinal(q))
       .join("\n");
   }
@@ -1399,6 +1665,12 @@ function formatQuestionUndone(data: Record<string, unknown>): string {
   return lines.join("\n");
 }
 
-export default function piqadoExtension(pi: ExtensionAPI, options?: PiqadoExtensionOptions): void {
-  new PiqadoBridge(pi, options);
+/**
+ * Registers the unified Outputty extension (Questions, Todos, Steering) with Pi.
+ *
+ * @example
+ * outputtyExtension(pi);
+ */
+export default function outputtyExtension(pi: ExtensionAPI, options?: OutputtyExtensionOptions): void {
+  new OutputtyBridge(pi, options);
 }

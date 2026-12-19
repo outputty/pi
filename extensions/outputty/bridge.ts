@@ -13,6 +13,36 @@ export interface QuestionSummary {
   optionCount: number;
 }
 
+export interface BoardQuestionOption {
+  label: string;
+  detail?: string;
+  context?: string;
+}
+
+export type BoardQuestionStatus = "open" | "final" | "dropped";
+
+export interface BoardQuestion {
+  code: string;
+  parent?: string;
+  question: string;
+  description?: string;
+  example?: string;
+  options?: BoardQuestionOption[];
+  blocking?: boolean;
+  section?: string;
+  multiple?: boolean;
+  status: BoardQuestionStatus;
+  answer?: string;
+  notes?: string;
+}
+
+export interface BoardRecord {
+  workspace_key?: string;
+  workspace_dir?: string;
+  board_id?: string;
+  questions?: BoardQuestion[];
+}
+
 export interface BoardStatus {
   total: number;
   open: number;
@@ -488,6 +518,11 @@ export class PiqadoClient {
     }
 
     return ("result" in body ? body.result : body) as T;
+  }
+
+  /** Fetches the full board record (including open question text and options) for the current workspace. */
+  async getBoard(): Promise<BoardRecord> {
+    return this.rpc<BoardRecord>("board.get");
   }
 
   /** Calls a v2 headless daemon RPC method (`/v2/rpc`). */
