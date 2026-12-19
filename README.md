@@ -97,7 +97,7 @@ The build session settles routine questions itself from the ticket, `prd.md`, `t
 
 ## Configuration
 
-Subagents run in the background through `@tintinweb/pi-subagents`, configured in `~/.pi/agent/subagents.json` (`backgroundByDefault: true`, `defaultJoinMode: "smart"`, `workflowsEnabled: false`, `schedulingEnabled: false`, `maxSubagentDepth: 1`, `toolDescriptionMode: "compact"`, `fallbackSubagent: "none"`, `widgetMode: "off"` so only the clickable below-editor FleetView renders). Antigravity runs through `@estebanforge/pi-antigravity-bridge`, which bridges Pi's active tools over a local loopback MCP server so file reads/edits route through Pi's `read`/`write`/`edit` tools with live progress and diffs. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
+Subagents run in the background through `@tintinweb/pi-subagents`, configured in `~/.pi/agent/subagents.json` (`backgroundByDefault: true`, `defaultJoinMode: "smart"`, `workflowsEnabled: false`, `schedulingEnabled: false`, `maxSubagentDepth: 2`, `maxConcurrentNested: 0`, `toolDescriptionMode: "compact"`, `fallbackSubagent: "none"`, `widgetMode: "off"` so only the clickable below-editor FleetView renders). Antigravity runs through `@estebanforge/pi-antigravity-bridge`, which bridges Pi's active tools over a local loopback MCP server so file reads/edits route through Pi's `read`/`write`/`edit` tools with live progress and diffs. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
 
 ```json
 { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.53.1
+
+### Patch Changes
+
+- Enable depth-2 nested `Agent` delegation (`maxSubagentDepth: 2`, `maxConcurrentNested: 0`) in `skills/init/scripts/check.mjs` so coordinator subagents can fan out nested child agents while `scout`, `reviewer`, and `oracle` stay flat via `allowed_subagents: none`.
+
 ## 0.53.0
 
 ### Minor Changes
