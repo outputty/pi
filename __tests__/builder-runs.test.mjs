@@ -12,7 +12,10 @@ import orchestrateBuilderRuns, {
   isBlockingSubagentWait,
   isBuildSessionName,
   isDisallowedCoordinatorSubagent,
+  isMaskedCheckCommand,
+  isMismatchedSubagentOverride,
   isOracleRulingCall,
+  MASKED_CHECK_REFUSED,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
   READ_BUILD_GUIDELINE,
@@ -242,4 +245,50 @@ test("build sessions refuse monolithic review/builder subagents and blocking get
 
   const allowedFetch = await build.call({ agent_id: "review-1" }, "get_subagent_result", "tc-w2", builderCtx);
   assert.equal(allowedFetch, undefined);
+});
+
+test("masked check commands, mismatched subagent model overrides, and own-repo build skill reads are handled safely", async () => {
+  assert.equal(isMaskedCheckCommand("bash", { command: "tsrs --noEmit | grep -v foo.ts || true" }), true);
+  assert.equal(isMaskedCheckCommand("bash", { command: "vitest run a.test.ts || true" }), true);
+  assert.equal(isMaskedCheckCommand("bash", { command: "pnpm check; true" }), true);
+  assert.equal(isMaskedCheckCommand("bash", { command: "vitest run a.test.ts" }), false);
+  assert.equal(isMaskedCheckCommand("bash", { command: "rg foo src/ | grep -v bar || true" }), false);
+
+  assert.equal(
+    isMismatchedSubagentOverride("Agent", {
+      subagent_type: "reviewer",
+      model: "antigravity/gemini-4-neon",
+      thinking: "high",
+    }),
+    true,
+  );
+  assert.equal(
+    isMismatchedSubagentOverride("Agent", {
+      subagent_type: "reviewer-neon",
+      model: "antigravity/gemini-4-neon",
+      thinking: "high",
+    }),
+    false,
+  );
+  assert.equal(isMismatchedSubagentOverride("Agent", { subagent_type: "reviewer" }), false);
+
+  const { call } = loaded();
+  // Masked check commands are blocked cleanly.
+  const masked = await call({ command: "./node_modules/.bin/vitest run foo.ts || true" }, "bash", "tc-m1");
+  assert.equal(masked?.block, true);
+  assert.equal(masked.reason, MASKED_CHECK_REFUSED);
+
+  // Requesting Neon high via `reviewer` instead of `reviewer-neon` is blocked with actionable redirect.
+  const wrongModel = await call(
+    { subagent_type: "reviewer", model: "antigravity/gemini-4-neon", thinking: "high" },
+    "Agent",
+    "tc-ov1",
+  );
+  assert.equal(wrongModel?.block, true);
+  assert.match(wrongModel.reason, /reviewer-neon/);
+
+  // Reading @outputty/pi's own `skills/build/SKILL.md` in its repo does not poison non-build sessions.
+  const ownRepoCtx = { cwd: "/home/ringolds/outputty/pi" };
+  assert.equal(await call({ path: "skills/build/SKILL.md" }, "read", "tc-r-own", ownRepoCtx), undefined);
+  assert.equal(await call({ path: "skills/plan/SKILL.md" }, "read", "tc-p-own", ownRepoCtx), undefined);
 });

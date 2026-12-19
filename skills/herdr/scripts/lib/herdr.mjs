@@ -2,11 +2,12 @@
 import { execFileSync } from "node:child_process";
 
 /** Runs `command` with `args` and returns its stdout; no shell, so no argument needs quoting. */
-export function shell(command, args) {
+export function shell(command, args, options = {}) {
   return execFileSync(command, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
+    ...options,
   });
 }
 

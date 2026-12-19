@@ -46,11 +46,12 @@ Fast path: When the change touches one or two files, the approach is obvious, an
    - **Done when**: first check runs **Solution** as the user would; every requirement is one runnable check that fails on Base today and passes after (no user docs, no repo-wide gate like `pnpm check`). Edge cases live here or under **Decisions**.
    - **Decisions**: only rulings specs and code don't settle. **Next**: target file paths via `lsp`, plus **Base** and **Drafted against**.
 7. **Prove on Base** (user's answers are approval; no draft review):
-   - `git fetch origin <base>`, point `tmp/base-check` at `origin/<base>` (`git worktree add tmp/base-check origin/<base>` or `git -C tmp/base-check checkout --detach origin/<base>`, symlinking `node_modules` if absent), and run all **Done when** test checks in **one batched runner invocation** there — rewrite any that already pass or fail to run.
-   - Run `node scripts/others.mjs <plans-dir> <slug>` and wire blockers for open tickets that must land first.
+   - `git fetch origin <base>`, point `tmp/base-check` at `origin/<base>` (`git worktree add tmp/base-check origin/<base>` or `git -C tmp/base-check checkout --detach origin/<base>`, symlinking `node_modules` if absent and prepending `.nvmrc` Node `>=26` `PATH`), and run all **Done when** checks in **one batched runner invocation** inside `cd tmp/base-check` — rewrite any that already pass or fail to run.
+   - **Re-check Base after any Turn-2 / pushback scope edit**: whenever follow-up edits add or broaden tickets, re-run the updated **Done when** checks inside `tmp/base-check` before removing it.
+   - Run `node scripts/others.mjs <plans-dir> <slug>` and wire blockers for open tickets that must land first (`--blocked-by`, reading `.ticket` / JSON output cleanly instead of leaving unlinked `blocked` notes).
 8. **File and stop**:
-   - File with `tickets.mjs file --feature feature/<slug>` (`tracker` skill), setting blockers, priority, **Drafted against** (verified Base commit), and only unsettled items under **Assumptions**. When filing, updating, or closing multiple tickets at once, use `tickets.mjs batch --file <ops.json>` (or one `node` script) in a single `bash` call — never spawn `general-purpose` subagents to run `gh` commands.
-   - Post the plan record as one comment, move the scratch file to `plans/filed/<slug>.md` with first line `Tickets: #<n> …`, and stop. Never end a turn with only a status while a step can run.
+   - File with `tickets.mjs file --feature feature/<slug>` (`tracker` skill), setting blockers, priority, **Drafted against** (verified Base commit), and only unsettled items under **Assumptions**. Never mark the `plan` `todo` item `completed` while any `ask` question remains `open`. When filing, updating, or closing multiple tickets at once, use `tickets.mjs batch --file <ops.json>` (or one `node` script) in a single `bash` call — never spawn `general-purpose` subagents to run `gh` commands.
+   - Post the plan record as one comment, move the scratch file to `plans/filed/<slug>.md` (removing temporary `tmp/` scripts before stopping) with first line `Tickets: #<n> …`, and stop. Never end a turn with only a status while a step can run.
 
 ## Auto mode
 

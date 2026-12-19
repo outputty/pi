@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const { default: orchestrateFileChanges } = await import(join(ROOT, "extensions/file-changes.ts"));
+const { default: orchestrateFileChanges, lintEditedFile } = await import(join(ROOT, "extensions/file-changes.ts"));
 
 // The extension as pi loads it: the tools it registers and any event handlers it adds.
 function loaded() {
@@ -107,4 +107,24 @@ test("edit supports 1-based startLine/endLine ranges, including repeated lines, 
     ),
     /Tip: use startLine\/endLine from numbered read output/,
   );
+});
+
+test("edit and write report immediate single-file oxlint diagnostics when node_modules/.bin/oxlint exists", async () => {
+  const { tools } = loaded();
+  const cwd = mkdtempSync(join(tmpdir(), "file-changes-oxlint-"));
+  const binDir = join(cwd, "node_modules/.bin");
+  mkdirSync(binDir, { recursive: true });
+  const fakeOxlint = join(binDir, "oxlint");
+  writeFileSync(
+    fakeOxlint,
+    "#!/usr/bin/env node\nconsole.log('a.ts:1:7: error eslint(no-unused-vars): x unused');\nprocess.exit(1);\n",
+  );
+  chmodSync(fakeOxlint, 0o755);
+  const res = await tools.write.execute("call-w", { path: "a.ts", content: "const x = 1;\n" }, undefined, undefined, {
+    cwd,
+  });
+  const combined = res.content.map((p) => p.text).join("\n");
+  assert.match(combined, /Oxlint errors in a\.ts:/);
+  assert.match(combined, /no-unused-vars/);
+  assert.equal(lintEditedFile(cwd, "README.md"), "");
 });

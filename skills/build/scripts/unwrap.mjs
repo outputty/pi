@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { applyLabels, applySize, assertClassification, classifyIssue, recordClassification } from "./classify.mjs";
 import { checkDrift } from "./drift.mjs";
+import { detectCodingBar, discoverTestLayout, excludeWorktreePath, resolveNodeBin } from "./lib/env.mjs";
 import { print, run } from "./lib/shell.mjs";
 
 /**
@@ -40,6 +41,7 @@ function ensureWorktree(worktreePath, startBranch, repoRoot) {
   const worktreeModules = join(worktreePath, "node_modules");
   if (existsSync(rootModules) && !existsSync(worktreeModules)) {
     symlinkSync(rootModules, worktreeModules, "dir");
+    excludeWorktreePath(worktreePath, "node_modules");
   }
   return worktreePath;
 }
@@ -116,6 +118,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     hasNodeModules = existsSync(join(worktree, "node_modules", ".bin"));
   }
 
+  const envRoot = worktree || repoRoot;
+  const nodeBin = resolveNodeBin(envRoot);
   print({
     ticket: Number(ticket),
     title: issue.title,
@@ -126,8 +130,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     worktree,
     ticketFile,
     hasNodeModules,
+    ...(nodeBin ? { nodeBin } : {}),
+    codingBar: detectCodingBar(envRoot),
+    testLayout: discoverTestLayout(envRoot),
     ...(!hasNodeModules && existsSync(join(repoRoot, "pnpm-lock.yaml"))
-      ? { nodeModulesHint: "Run corepack pnpm install --prefer-offline --frozen-lockfile in repoRoot" }
+      ? {
+          nodeModulesHint: `${nodeBin ? `PATH="${nodeBin}:$PATH" ` : ""}corepack pnpm install --prefer-offline (drop --frozen-lockfile if ERR_PNPM_OUTDATED_LOCKFILE)`,
+        }
       : {}),
     repoRoot,
   });

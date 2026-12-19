@@ -1,5 +1,17 @@
 # @outputty/pi
 
+## 0.56.0
+
+### Minor Changes
+
+- Harden build, plan, and review loops from 73-session audit: resolve `.nvmrc` Node `>=26` and `node_modules/.bin` PATH automatically (`env.mjs`, `unwrap.mjs`, `step-check.mjs`, `review-prep.mjs`, `herdr/session.mjs`), exclude symlinked `node_modules`, inspect committed changes and stamp `HEAD` verification receipts (`verify.mjs`) enforced by `layer.mjs merge`, bundle `todos.md`, `preflight.md`, coding-bar paths, and test layouts in `review-prep.mjs`, add `reviewer-neon` for Neon-high reviews with override/check-masking guards in `builder-runs.ts`, append instant single-file `oxlint` diagnostics in `file-changes.ts`, and normalize `#todo-` IDs in `extensions/outputty/`.
+
+## 0.55.0
+
+### Minor Changes
+
+- Harden build, plan, and review loops from 73-session audit: resolve `.nvmrc` Node `>=26` and `node_modules/.bin` PATH automatically (`env.mjs`, `unwrap.mjs`, `step-check.mjs`, `review-prep.mjs`, `herdr/session.mjs`), exclude symlinked `node_modules`, inspect committed changes and stamp `HEAD` verification receipts (`verify.mjs`) enforced by `layer.mjs merge`, bundle `todos.md`, `preflight.md`, coding-bar paths, and test layouts in `review-prep.mjs`, add `reviewer-neon` for Neon-high reviews with override/check-masking guards in `builder-runs.ts`, append instant single-file `oxlint` diagnostics in `file-changes.ts`, and normalize `#todo-` IDs in `extensions/outputty/`.
+
 ## 0.54.0
 
 ### Minor Changes

@@ -70,6 +70,12 @@ const STATUS_ALIASES: Record<string, TodoStatus> = {
   cancel: "cancelled",
 };
 
+/** Normalizes a todo ID passed by the model, stripping any `#` prefix rendered in tool outputs. */
+export function normalizeTodoId(raw: unknown): string {
+  if (raw == null) return "";
+  return String(raw).trim().replace(/^#/, "");
+}
+
 /**
  * Normalizes common status aliases (`done` -> `completed`, `todo` -> `pending`) to piqado's canonical `TodoStatus`.
  *
@@ -333,14 +339,16 @@ class OutputtyBridge {
 
   private mapCreateTodoInput(raw: Record<string, unknown>, taskId?: string): CreateTodoInput {
     const parentRaw = raw.parentId ?? raw.parent_id;
+    const parentId = parentRaw != null && parentRaw !== 0 && parentRaw !== "" ? normalizeTodoId(parentRaw) : "";
     const blockedRaw = raw.blockedBy ?? raw.blocked_by;
     const subtasksRaw = Array.isArray(raw.subtasks) ? raw.subtasks : undefined;
     const stepsRaw = Array.isArray(raw.steps) ? raw.steps : undefined;
+    const subjectRaw = raw.subject ?? raw.title ?? raw.name ?? "";
     return {
       ...(taskId ? { task_id: taskId } : {}),
-      ...(parentRaw != null && parentRaw !== 0 && parentRaw !== "" ? { parent_id: String(parentRaw) } : {}),
+      ...(parentId ? { parent_id: parentId } : {}),
       ...(typeof raw.kind === "string" ? { kind: raw.kind as TodoKind } : {}),
-      subject: String(raw.subject ?? ""),
+      subject: String(subjectRaw),
       ...(typeof raw.description === "string" ? { description: raw.description } : {}),
       ...(typeof (raw.activeForm ?? raw.active_form) === "string"
         ? { active_form: String(raw.activeForm ?? raw.active_form) }
@@ -352,7 +360,7 @@ class OutputtyBridge {
       ...(typeof (raw.codeExample ?? raw.code_example) === "string"
         ? { code_example: String(raw.codeExample ?? raw.code_example) }
         : {}),
-      ...(Array.isArray(blockedRaw) ? { blocked_by: blockedRaw.map((b) => String(b)) } : {}),
+      ...(Array.isArray(blockedRaw) ? { blocked_by: blockedRaw.map((b) => normalizeTodoId(b)).filter(Boolean) } : {}),
       ...(typeof (raw.blockedReason ?? raw.blocked_reason) === "string"
         ? { blocked_reason: String(raw.blockedReason ?? raw.blocked_reason) }
         : {}),
@@ -450,7 +458,7 @@ class OutputtyBridge {
           return { content: [{ type: "text", text }], details: { todos } };
         }
         if (action === "get") {
-          const id = params.id != null ? String(params.id) : "";
+          const id = normalizeTodoId(params.id);
           const todos = await this.client.listTodos({
             ...(this.v2ActiveTaskId ? { taskId: this.v2ActiveTaskId } : { projectId: this.v2ProjectId }),
             filter: "all",
@@ -491,7 +499,8 @@ class OutputtyBridge {
             const update: UpdateTodoInput = {};
             const parentRaw = raw.parentId ?? raw.parent_id;
             if (parentRaw !== undefined) {
-              update.parent_id = parentRaw === null || parentRaw === 0 || parentRaw === "" ? null : String(parentRaw);
+              const normalizedParent = normalizeTodoId(parentRaw);
+              update.parent_id = parentRaw === null || parentRaw === 0 || !normalizedParent ? null : normalizedParent;
             }
             if (typeof raw.kind === "string") update.kind = raw.kind as TodoKind;
             if (typeof raw.subject === "string") update.subject = raw.subject;
@@ -508,9 +517,11 @@ class OutputtyBridge {
             const url = raw.url ?? raw.pr_url;
             if (url !== undefined) update.pr_url = url as string | null;
             const addBlocked = raw.addBlockedBy ?? raw.add_blocked_by;
-            if (Array.isArray(addBlocked)) update.add_blocked_by = addBlocked.map((b) => String(b));
+            if (Array.isArray(addBlocked))
+              update.add_blocked_by = addBlocked.map((b) => normalizeTodoId(b)).filter(Boolean);
             const removeBlocked = raw.removeBlockedBy ?? raw.remove_blocked_by;
-            if (Array.isArray(removeBlocked)) update.remove_blocked_by = removeBlocked.map((b) => String(b));
+            if (Array.isArray(removeBlocked))
+              update.remove_blocked_by = removeBlocked.map((b) => normalizeTodoId(b)).filter(Boolean);
             const blockedReason = raw.blockedReason ?? raw.blocked_reason;
             if (blockedReason !== undefined) update.blocked_reason = blockedReason as string | null;
             const completeChildren = raw.completeChildren ?? raw.complete_children;
@@ -524,7 +535,7 @@ class OutputtyBridge {
             );
             const results: V2TodoItem[] = [];
             for (const entry of entries) {
-              const id = entry.id != null ? String(entry.id) : "";
+              const id = normalizeTodoId(entry.id);
               if (!id) {
                 return {
                   content: [{ type: "text", text: "Missing todo id in updates batch." }],
@@ -545,7 +556,7 @@ class OutputtyBridge {
             };
           }
 
-          const id = params.id != null ? String(params.id) : "";
+          const id = normalizeTodoId(params.id);
           if (!id) {
             return {
               content: [{ type: "text", text: "Missing todo id for update." }],
@@ -560,7 +571,7 @@ class OutputtyBridge {
           };
         }
         if (action === "delete") {
-          const id = params.id != null ? String(params.id) : "";
+          const id = normalizeTodoId(params.id);
           const deleted = await this.client.deleteTodo(id);
           await this.syncV2Snapshot();
           return {

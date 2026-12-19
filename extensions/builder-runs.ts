@@ -11,7 +11,7 @@
  *    via `bg_run` so they run synchronously in `bash` instead of as background tasks.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseUnwrapCommand } from "./context-cap.ts";
 
@@ -184,6 +184,70 @@ export function isBlockingSubagentWait(toolName: string, input: Record<string, u
   return toolName === "get_subagent_result" && input.wait === true;
 }
 
+/** The reason masking a test, typecheck, or lint exit code via `|| true` or `grep -v` is refused. */
+export const MASKED_CHECK_REFUSED =
+  "Refused: do not suppress check exit codes or filter errors with `|| true`, `|| :`, `; true`, or `| grep -v`. " +
+  "Fix the failure, run the targeted test file/directory directly, or record verified Base failures honestly.";
+
+/** The reason passing a mismatched model or thinking override to a pinned agent is refused. */
+export function mismatchedSubagentOverrideReason(
+  subagentType: string,
+  requestedModel: unknown,
+  requestedThinking: unknown,
+): string {
+  const asked = [requestedModel, requestedThinking].filter(Boolean).join(" / ");
+  if (subagentType === "reviewer") {
+    return (
+      `Refused: \`reviewer\` pins \`antigravity/gemini-4-hydrogen\` / \`medium\` and ignores caller overrides (${asked}). ` +
+      'Use `subagent_type: "reviewer-neon"` for Neon high review, or omit `model`/`thinking` to run `reviewer` on Hydrogen medium.'
+    );
+  }
+  return `Refused: \`${subagentType}\` pins its own model/thinking in frontmatter and ignores caller overrides (${asked}); omit \`model\`/\`thinking\` so reported results match actual execution.`;
+}
+
+const PINNED_AGENT_MODELS: Record<string, { model: string; thinking: string }> = {
+  reviewer: { model: "antigravity/gemini-4-hydrogen", thinking: "medium" },
+  "reviewer-neon": { model: "antigravity/gemini-4-neon", thinking: "high" },
+  scout: { model: "antigravity/gemini-4-hydrogen", thinking: "medium" },
+  oracle: { model: "antigravity/gemini-4-neon", thinking: "high" },
+};
+
+/** Returns whether an `Agent` call passes an incompatible `model` or `thinking` override to a frontmatter-pinned agent. */
+export function isMismatchedSubagentOverride(toolName: string, input: Record<string, unknown>): boolean {
+  if (toolName !== "Agent") return false;
+  const subagentType = typeof input.subagent_type === "string" ? input.subagent_type.trim() : "";
+  const pinned = PINNED_AGENT_MODELS[subagentType];
+  if (!pinned) return false;
+  const model = typeof input.model === "string" ? input.model.trim() : "";
+  const thinking = typeof input.thinking === "string" ? input.thinking.trim() : "";
+  if (model && model !== pinned.model) return true;
+  if (thinking && thinking !== pinned.thinking) return true;
+  return false;
+}
+
+const MASKED_EXIT =
+  /(?:step-check\.mjs|vitest|tsrs|tsc|oxlint|prettier|knip|node\s+--test|(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:test|check|typecheck|lint))[^\n;]*?(?:\|\|\s*(?:true|:)\b|;\s*true\b|\|\s*grep\s+-v\b)/i;
+
+/**
+ * Returns whether a `bash` command masks a test, typecheck, or lint failure with `|| true` or `grep -v`.
+ *
+ * @example
+ * isMaskedCheckCommand("bash", { command: "tsrs --noEmit | grep -v foo.ts || true" }) // true
+ * isMaskedCheckCommand("bash", { command: "vitest run a.test.ts" }) // false
+ */
+export function isMaskedCheckCommand(toolName: string, input: Record<string, unknown>): boolean {
+  if (toolName !== "bash") return false;
+  const command = typeof input.command === "string" ? input.command : "";
+  return MASKED_EXIT.test(command);
+}
+
+/**
+ * Returns whether `input.path` reads `@outputty/pi`'s own source copy inside `cwd` rather than an installed build skill.
+ */
+function isEditingOwnBuildSkill(pathValue: unknown, cwd: unknown): boolean {
+  if (typeof pathValue !== "string" || typeof cwd !== "string" || !cwd) return false;
+  return resolve(cwd, pathValue) === join(resolve(cwd), "skills", "build", "SKILL.md");
+}
 /** The reason `ask_advisor` is refused inside a build session. */
 export const ADVISOR_IN_BUILD_REFUSED =
   "Refused: do not call `ask_advisor` inside a build session. " +
@@ -261,6 +325,17 @@ export default function orchestrateBuilderRuns(
       return { block: true, reason: BG_TESTS_REFUSED };
     }
 
+    if (isMaskedCheckCommand(event.toolName, input)) {
+      return { block: true, reason: MASKED_CHECK_REFUSED };
+    }
+
+    if (isMismatchedSubagentOverride(event.toolName, input)) {
+      return {
+        block: true,
+        reason: mismatchedSubagentOverrideReason(String(input.subagent_type), input.model, input.thinking),
+      };
+    }
+
     if (inBuildSession && event.toolName === "ask_advisor") {
       return { block: true, reason: ADVISOR_IN_BUILD_REFUSED };
     }
@@ -274,7 +349,7 @@ export default function orchestrateBuilderRuns(
     }
 
     if (event.toolName === "read") {
-      if (readsBuildSkill(input.path)) {
+      if (readsBuildSkill(input.path) && !isEditingOwnBuildSkill(input.path, ctx?.cwd)) {
         inBuildSession = true;
         return;
       }
