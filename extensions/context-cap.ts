@@ -1,7 +1,7 @@
 /**
  * Manages session compaction:
  * 1. Auto-compacts a settled session past a token cap (`.pi/setup.json` `limits.compactAtTokens`, `OUTPUTTY_CONTEXT_CAP`,
- *    or 750k) when no background subagents or open blocking questions are pending.
+ *    or 750k) when no background subagents are running.
  * 2. Provides `compact_session` for intentional compaction with automatic wake-up.
  * 3. Bounds serialized compaction payloads when `provider === "antigravity"` or `.pi/setup.json` sets
  *    `limits.compactPromptMaxBytes`.
@@ -9,7 +9,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { loadRepoSetup } from "../skills/build/scripts/lib/setup.ts";
-import { hasBlockingQuestions, isSubagentChild, truncateUtf8HeadTail, utf8Bytes } from "./lib/shared.ts";
+import { isSubagentChild, truncateUtf8HeadTail, utf8Bytes } from "./lib/shared.ts";
 
 const DEFAULT_CAP = 750_000;
 export const AUTO_COMPACT_COOLDOWN_MS = 120_000;
@@ -318,7 +318,7 @@ function createContextCapService(env: Record<string, string | undefined>, fallba
       },
       evaluateAutoCompact(ctx: ExtensionContext): { run: boolean; cap: number } {
         const cap = ctx?.cwd ? getContextCap(env, ctx.cwd) : fallbackCap;
-        if (autoCompacting || hasBlockingQuestions(ctx?.cwd)) return { run: false, cap };
+        if (autoCompacting) return { run: false, cap };
         const usage = ctx.getContextUsage();
         if (!usage || !isOverCap(usage.tokens, usage.contextWindow, cap)) return { run: false, cap };
         const branch = (ctx as { sessionManager?: { getBranch?: () => unknown[] } }).sessionManager?.getBranch?.();

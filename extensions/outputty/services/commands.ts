@@ -272,7 +272,7 @@ export function createPiqadoCommandHandler(deps: {
 
     if (sub === "archive") {
       await client.commands.archiveBoard();
-      deps.questions.commands.markArchived(ctx.cwd);
+      deps.questions.commands.markArchived();
       ctx.ui.notify("Archived current piqado workspace board.", "info");
       return;
     }

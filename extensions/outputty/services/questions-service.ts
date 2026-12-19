@@ -1,13 +1,12 @@
 /**
  * Question board CQRS service split strictly into read-only `queries` and void-returning `commands`.
  */
-import { setBlockingQuestions } from "../../lib/shared.ts";
 import {
-  blockingQuestionCodesLabel,
   formatQuestionChanged,
   formatQuestionFinalPayload,
   formatQuestionUndone,
   formatSelectedOptions,
+  openQuestionCodesLabel,
   readAddressed,
   readOptionAnswer,
   type AddressedLine,
@@ -34,7 +33,7 @@ export interface QuestionsService {
     selectedOptions(): ReadonlyMap<string, ReadonlySet<number>>;
     hasAttention(): boolean;
     isAskPendingSync(): boolean;
-    blockingCodesLabel(): string;
+    openCodesLabel(): string;
     parseAddressed(text: string): AddressedLine | undefined;
     draftSelection(code: string): number[];
   };
@@ -47,14 +46,13 @@ export interface QuestionsService {
     submitOptions(code: string, optionIndices: readonly number[]): Promise<void>;
     submitAddressed(line: AddressedLine): Promise<void>;
     clearAttention(): void;
-    markArchived(cwd?: string): void;
-    reset(cwd?: string): void;
+    markArchived(): void;
+    reset(): void;
   };
 }
 
 export function createQuestionsService(deps: {
   getClient: () => QuestionsClientPort | undefined;
-  getCwd: () => string | undefined;
   onSurfacePanel: () => void;
   onChanged: () => void;
   onSteer: (customType: string, content: string) => void;
@@ -83,7 +81,6 @@ export function createQuestionsService(deps: {
       open: typeof status.open === "number" ? status.open : counts.open,
       blocking: typeof status.blocking === "number" ? status.blocking : counts.blocking,
     };
-    setBlockingQuestions(deps.getCwd(), counts.blocking);
 
     if (fullQuestions !== undefined) boardQuestions = fullQuestions;
     else if (counts.open === 0) boardQuestions = [];
@@ -159,7 +156,7 @@ export function createQuestionsService(deps: {
       selectedOptions: () => multiSelections,
       hasAttention: () => needsAttention,
       isAskPendingSync: () => askPendingSync,
-      blockingCodesLabel: () => blockingQuestionCodesLabel(boardQuestions, counts),
+      openCodesLabel: () => openQuestionCodesLabel(boardQuestions, counts),
       parseAddressed: readAddressed,
       draftSelection: (code) => [...(multiSelections.get(code) ?? [])].sort((a, b) => a - b),
     },
@@ -248,17 +245,15 @@ export function createQuestionsService(deps: {
       clearAttention() {
         needsAttention = false;
       },
-      markArchived(cwd) {
+      markArchived() {
         counts = { open: 0, blocking: 0 };
-        setBlockingQuestions(cwd, 0);
         boardQuestions = [];
         knownOpenCodes.clear();
         needsAttention = false;
         deps.onChanged();
       },
-      reset(cwd) {
+      reset() {
         clearTimers();
-        setBlockingQuestions(cwd, 0);
         counts = { open: 0, blocking: 0 };
         boardQuestions = [];
         knownOpenCodes.clear();

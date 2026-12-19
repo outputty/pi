@@ -8,8 +8,7 @@ import {
   ensureDaemon,
   parseSseChunk,
 } from "../extensions/outputty/adapters/piqado-client.ts";
-import outputtyExtension, { isMutatingCodemode, normalizeTodoStatus } from "../extensions/outputty/index.ts";
-import { clearBlockingQuestionsForTest, hasBlockingQuestions } from "../extensions/lib/shared.ts";
+import outputtyExtension, { normalizeTodoStatus } from "../extensions/outputty/index.ts";
 import { readAddressed, readOptionAnswer } from "../extensions/outputty/domain/questions.ts";
 import {
   footerStatus,
@@ -739,14 +738,6 @@ describe("piqado extension v2 commands", () => {
       assert.equal(normalizeTodoStatus("done"), "completed");
       assert.equal(normalizeTodoStatus("doing"), "in_progress");
       assert.equal(normalizeTodoStatus("todo"), "pending");
-      assert.equal(
-        isMutatingCodemode(
-          'const [a] = await Promise.all([tools.read({ path: "a" }), tools.lsp({ action: "refs", name: "x" })]);',
-        ),
-        false,
-      );
-      assert.equal(isMutatingCodemode('await tools.bash({ command: "ls" })'), true);
-      assert.equal(isMutatingCodemode('await tools["bash"]({ command: "ls" })'), true);
 
       await cmd.handler("skills", ctx);
       assert.match(notifications.at(-1).msg, /questions \(Ask questions\)/);
@@ -808,8 +799,7 @@ describe("piqado extension v2 commands", () => {
     }
   });
 
-  test("surfaces new open questions immediately, gates execution tools only when blocking > 0, and supports read-only codemode", async () => {
-    clearBlockingQuestionsForTest();
+  test("surfaces new open questions immediately in UI and prompt without blocking any tool calls", async () => {
     const handlers = new Map();
     const widgets = new Map();
     const rpcCalls = [];
@@ -885,7 +875,7 @@ describe("piqado extension v2 commands", () => {
       const widget = widgets.get("outputty");
       assert.ok(widget);
 
-      // 1. Non-blocking question surfaces in UI but does NOT block tools.
+      // 1. Non-blocking question surfaces in UI and leaves tools unblocked.
       openCount = 1;
       blockingCount = 0;
       boardQuestions = [
@@ -899,20 +889,19 @@ describe("piqado extension v2 commands", () => {
       ];
       await handlers.get("tool_result")({ toolName: "mcp__piqado__ask" }, ctx);
       assert.match(widget.render(120)[0], /<orange>● Questions \(1\)<\/orange>/);
-      assert.equal(hasBlockingQuestions(ctx.cwd), false);
       assert.equal(
         await handlers.get("tool_call")({ toolName: "bash", input: { command: "echo ok" } }, ctx),
         undefined,
       );
 
-      // 2. Blocking question gates mutating tools + Agent + bg_run + mutating codemode + completing todo_manage.
+      // 2. Open questions flagged `blocking: true` surface in UI & advisory prompt, while keeping ALL tools unblocked.
       openCount = 1;
       blockingCount = 1;
       boardQuestions[0].blocking = true;
       await handlers.get("tool_result")({ toolName: "mcp__piqado__ask" }, ctx);
-      assert.equal(hasBlockingQuestions(ctx.cwd), true);
+      assert.match(widget.render(120)[0], /<orange>● Questions \(1, 1 blocking\)<\/orange>/);
 
-      for (const blockedCall of [
+      for (const toolCall of [
         { toolName: "bash", input: { command: "gh issue create" } },
         { toolName: "edit", input: { path: "a.ts" } },
         { toolName: "write", input: { path: "a.ts" } },
@@ -921,48 +910,33 @@ describe("piqado extension v2 commands", () => {
         { toolName: "compact_session", input: {} },
         { toolName: "codemode", input: { code: "await tools.bash({ command: 'ls' });" } },
         { toolName: "mcp__piqado__todo_manage", input: { action: "update", id: "td-1", status: "completed" } },
-      ]) {
-        const res = await handlers.get("tool_call")(blockedCall, ctx);
-        assert.equal(res?.block, true, `${blockedCall.toolName} must block when blocking > 0`);
-      }
-
-      // Read-only tools, read-only codemode, listing todos, and mcp__piqado__ask stay unblocked.
-      for (const allowedCall of [
         { toolName: "read", input: { path: "README.md" } },
-        {
-          toolName: "codemode",
-          input: {
-            code: "const [r] = await Promise.all([tools.read({ path: 'a.ts' }), tools.lsp({ action: 'refs', name: 'x' })]);",
-          },
-        },
-        { toolName: "mcp__piqado__todo_manage", input: { action: "list" } },
         { toolName: "mcp__piqado__ask", input: { question: "follow-up" } },
       ]) {
         assert.equal(
-          await handlers.get("tool_call")(allowedCall, ctx),
+          await handlers.get("tool_call")(toolCall, ctx),
           undefined,
-          `${allowedCall.toolName} stays unblocked`,
+          `${toolCall.toolName} stays unblocked even with open blocking questions`,
         );
       }
 
       const promptStart = await handlers.get("before_agent_start")({ systemPrompt: "Base" }, ctx);
-      assert.match(promptStart.systemPrompt, /Open Blocking Questions/);
+      assert.match(promptStart.systemPrompt, /Open Board Questions/);
+      assert.match(promptStart.systemPrompt, /open questions never block tools/);
 
-      // 3. @Q1 input routing answers via board.answer and unblocks execution.
+      // 3. @Q1 input routing answers via board.answer cleanly.
       assert.deepEqual(readAddressed("@Q1a = Done via cli"), { code: "Q1a", rest: "= Done via cli" });
       assert.deepEqual(readOptionAnswer(3, "B keep old"), { option: 1, notes: "keep old" });
       await handlers.get("input")({ text: "@Q1 A keep it" }, ctx);
       const ans = rpcCalls.find((c) => c.method === "board.answer" && c.params.code === "Q1");
       assert.equal(ans?.params.answer, "A");
       assert.equal(ans?.params.notes, "keep it");
-      assert.equal(hasBlockingQuestions(ctx.cwd), false);
       assert.equal(
         await handlers.get("tool_call")({ toolName: "bash", input: { command: "pnpm test" } }, ctx),
         undefined,
       );
     } finally {
       await handlers.get("session_shutdown")({}, ctx);
-      clearBlockingQuestionsForTest();
     }
   });
 

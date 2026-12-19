@@ -18,12 +18,7 @@ import {
   type PiqadoClient,
 } from "./adapters/piqado-client.ts";
 import { createSteeringStore } from "./adapters/steering-store.ts";
-import {
-  formatBlockingSystemPrompt,
-  formatBlockingToolReason,
-  isGatedToolCall,
-  isMutatingCodemode,
-} from "./domain/guard.ts";
+import { formatOpenQuestionsSystemPrompt } from "./domain/questions.ts";
 import { STEERING_TOOL_NAME } from "./domain/steering.ts";
 import { normalizeTodoStatus } from "./domain/todos.ts";
 import type { DaemonState } from "./domain/types.ts";
@@ -33,7 +28,7 @@ import { createQuestionsService } from "./services/questions-service.ts";
 import { createSteeringService } from "./services/steering-service.ts";
 import { createTodosService } from "./services/todos-service.ts";
 
-export { isMutatingCodemode, normalizeTodoStatus };
+export { normalizeTodoStatus };
 
 const PIQADO_MCP_TIMEOUT_SECONDS = 86400;
 
@@ -99,7 +94,6 @@ export default function outputtyExtension(pi: ExtensionAPI, options: OutputtyExt
 
   const questions = createQuestionsService({
     getClient: () => client,
-    getCwd: () => currentCtx?.cwd,
     onSurfacePanel: () => panelRef?.commands.surfaceQuestions(),
     onChanged: refresh,
     onSteer: steer,
@@ -129,7 +123,7 @@ export default function outputtyExtension(pi: ExtensionAPI, options: OutputtyExt
     closeV2Events?.();
     closeV2Events = undefined;
     if (!preserveWidget) panelRef.commands.remove(currentCtx);
-    questions.commands.reset(currentCtx?.cwd);
+    questions.commands.reset();
     const prevClient = client;
     const prevSessionId = todos.queries.sessionId();
     todos.commands.reset();
@@ -229,8 +223,8 @@ export default function outputtyExtension(pi: ExtensionAPI, options: OutputtyExt
     const blocks: string[] = [];
     const steeringBlock = steering.queries.promptBlock();
     if (steeringBlock) blocks.push(steeringBlock);
-    const blocking = questions.queries.counts().blocking;
-    if (blocking > 0) blocks.push(formatBlockingSystemPrompt(blocking, questions.queries.blockingCodesLabel()));
+    const open = questions.queries.counts().open;
+    if (open > 0) blocks.push(formatOpenQuestionsSystemPrompt(open, questions.queries.openCodesLabel()));
     if (blocks.length === 0) return;
     const joined = blocks.join("\n\n");
     return { systemPrompt: event.systemPrompt ? `${event.systemPrompt}\n\n${joined}` : joined };
@@ -246,23 +240,7 @@ export default function outputtyExtension(pi: ExtensionAPI, options: OutputtyExt
   pi.on("tool_call", async (event, ctx) => {
     currentCtx = ctx;
     if (isSubagentChild(ctx, env)) return;
-    if (event.toolName === "mcp__piqado__ask") {
-      questions.commands.markAskPending();
-      return;
-    }
-    const input = (event.input ?? {}) as Record<string, unknown>;
-    if (!isGatedToolCall(event.toolName, input)) return;
-
-    if (questions.queries.counts().blocking > 0 || questions.queries.isAskPendingSync()) {
-      await questions.commands.sync({ surfaceNewQuestions: true });
-    }
-    const blocking = questions.queries.counts().blocking;
-    if (blocking > 0) {
-      return {
-        block: true,
-        reason: formatBlockingToolReason(blocking, questions.queries.blockingCodesLabel(), event.toolName),
-      };
-    }
+    if (event.toolName === "mcp__piqado__ask") questions.commands.markAskPending();
   });
 
   pi.on("tool_result", async (event, ctx) => {

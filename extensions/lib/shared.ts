@@ -28,18 +28,6 @@ export interface UnwrapTarget {
   isLayer: boolean;
 }
 
-const BLOCKING_QUESTIONS_SYMBOL = Symbol.for("outputty.pi.blockingQuestions");
-
-function blockingRegistry(): Map<string, number> {
-  const holder = globalThis as Record<symbol, Map<string, number> | undefined>;
-  let map = holder[BLOCKING_QUESTIONS_SYMBOL];
-  if (!map) {
-    map = new Map();
-    holder[BLOCKING_QUESTIONS_SYMBOL] = map;
-  }
-  return map;
-}
-
 /** Returns pi's agent directory, honouring `PI_CODING_AGENT_DIR`. */
 export function getAgentDir(env: Record<string, string | undefined> = process.env): string {
   const configured = env.PI_CODING_AGENT_DIR?.trim();
@@ -138,33 +126,4 @@ export function parseUnwrapCommand(source: unknown): UnwrapTarget | null {
     ticket: ticketMatch[1],
     isLayer: /[\s,"']--layer(?:\s|=|"|'|$)/.test(args),
   };
-}
-
-function blockingKeys(cwd?: string): string[] {
-  if (!cwd) return ["__default__"];
-  const abs = resolve(cwd);
-  const root = worktreeRootOf(abs);
-  return root && root !== abs ? [abs, root] : [abs];
-}
-
-/** Records the current count of open blocking piqado questions for `cwd`. */
-export function setBlockingQuestions(cwd: string | undefined, blockingCount: number): void {
-  const reg = blockingRegistry();
-  const count = Math.max(0, Number.isFinite(blockingCount) ? blockingCount : 0);
-  for (const key of blockingKeys(cwd)) {
-    if (count > 0) reg.set(key, count);
-    else reg.delete(key);
-  }
-}
-
-/** Returns whether `cwd` currently has any open blocking piqado questions. */
-export function hasBlockingQuestions(cwd?: string): boolean {
-  const reg = blockingRegistry();
-  if (!cwd) return [...reg.values()].some((count) => count > 0);
-  return blockingKeys(cwd).some((key) => (reg.get(key) ?? 0) > 0);
-}
-
-/** Clears shared blocking-question state between tests. */
-export function clearBlockingQuestionsForTest(): void {
-  blockingRegistry().clear();
 }

@@ -77,8 +77,8 @@ Extensions follow a class-free Onion + CQRS design split cleanly into **queries*
 extensions/
   lib/shared.ts                       # Shared helpers outside pi.extensions (agent dir, subagent detection, UTF-8 slicing, atomic JSON)
   outputty/                           # Unified workspace UI, piqado sync, guard, and persistent steering
-    domain/                           # Pure functions, state invariants, layout geometry, guard predicates
-      types.ts questions.ts todos.ts steering.ts guard.ts panel.ts
+    domain/                           # Pure functions, state invariants, layout geometry, addressing helpers
+      types.ts questions.ts todos.ts steering.ts panel.ts
     adapters/                         # External I/O boundaries (HTTP/SSE/MCP daemon client, disk/git steering store)
       piqado-client.ts steering-store.ts
     services/                         # Class-free { queries, commands } factories + slash-command router
@@ -111,7 +111,7 @@ All 9 extensions listed under `package.json` `pi.extensions` (plus helper module
    - Renders one tabbed above-editor widget (`Questions`, `Todos`, `Steering`) with orange attention indicators, clickable question answer checkboxes, inline `#Q<n>` replies, `Ctrl+Shift+E` (toggle runtime steps), and `Ctrl+Shift+H` (toggle finished todos).
    - Registers the `steer_session` tool and `/steer` command, persisting steering rules outside the repo (`~/.pi/agent/steering/`) and propagating orchestrator/worktree rules across compactions, child worktrees, and `PI_SUBAGENT_CHILD` subagents.
    - Registers `/piqado` (`status`, `open`, `task`, `todo`, `sync`, `skills`, `archive`, `context`) and `/todos`.
-   - Enforces the open-question execution guard across `tool_call` and `before_agent_start`, blocking mutating tools while blocking questions remain open.
+   - Surfaces open `piqado` questions in the UI and as advisory context in `before_agent_start` without blocking tool execution, letting the agent decide how to resolve or answer them with the user.
 
 2. **`extensions/builder-runs.ts`** - Build guardrails and repo setup injection:
    - Blocks inline `read` of `skills/plan/SKILL.md` once a build session starts, pointing straight at `skills/herdr/scripts/session.ts plan`.
@@ -122,7 +122,7 @@ All 9 extensions listed under `package.json` `pi.extensions` (plus helper module
 
 3. **`extensions/context-cap.ts`** - Context-cap compaction manager:
    - Registers `compact_session` to compact context before starting a distinct ticket (skipping compaction between stack layers of the same ticket) with automatic wake-up resume messages.
-   - Auto-compacts settled turns past `.pi/setup.json` `limits.compactAtTokens` / `OUTPUTTY_CONTEXT_CAP` (default `750000`) with a `120000` ms cooldown, deferring while background subagents or open blocking questions exist.
+   - Auto-compacts settled turns past `.pi/setup.json` `limits.compactAtTokens` / `OUTPUTTY_CONTEXT_CAP` (default `750000`) with a `120000` ms cooldown, deferring while background subagents are running.
    - Bounds oversized compaction payloads via pure `buildCompactionPreparation` + void `applyCompactionPreparation` when `provider === "antigravity"` (default `155000` bytes) or `limits.compactPromptMaxBytes` is set.
 
 4. **`extensions/lsp.ts`** - Repo-configured LSP navigation and post-edit diagnostics (backed by `extensions/typescript-server.ts` and `extensions/symbol-searches.ts`):

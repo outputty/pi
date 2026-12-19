@@ -26,11 +26,13 @@ export function readOptionAnswer(optionCount: number, rest: string): { option: n
   return { option, notes: (match[2] ?? "").trim() };
 }
 
-export function blockingQuestionCodesLabel(questions: readonly BoardQuestion[], counts: BoardCounts): string {
-  const blocking = questions.filter((q) => q.status === "open" && q.blocking).map((q) => q.code);
-  if (blocking.length > 0) return blocking.join(", ");
-  const anyOpen = questions.filter((q) => q.status === "open").map((q) => q.code);
-  return anyOpen.length > 0 ? anyOpen.join(", ") : `${counts.blocking} blocking`;
+export function openQuestionCodesLabel(questions: readonly BoardQuestion[], counts: BoardCounts): string {
+  const open = questions.filter((q) => q.status === "open").map((q) => q.code);
+  return open.length > 0 ? open.join(", ") : `${counts.open} open`;
+}
+
+export function formatOpenQuestionsSystemPrompt(openCount: number, codesLabel: string): string {
+  return `## Open Board Questions\n${openCount} open question(s) (${codesLabel}) are on the piqado board. You decide how to handle them (inspect, discuss with the user, answer, revise, or drop via piqado) and whether any question affects your next step — open questions never block tools.`;
 }
 
 export function formatSelectedOptions(question: BoardQuestion | undefined, optionIndices: readonly number[]): string {

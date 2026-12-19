@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.57.2
+
+### Patch Changes
+
+- Remove the open-question tool execution block and auto-compaction deferral: keep open `piqado` questions visible in the UI widget and as advisory context in `before_agent_start`, leaving it up to the agent and user whether to answer, drop, or proceed.
+
 ## 0.57.1
 
 ### Patch Changes

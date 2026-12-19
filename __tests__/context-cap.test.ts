@@ -19,7 +19,6 @@ import orchestrateContextCap, {
   isOverCap,
   shouldCompactSession,
 } from "../extensions/context-cap.ts";
-import { clearBlockingQuestionsForTest, setBlockingQuestions } from "../extensions/lib/shared.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -264,8 +263,7 @@ test("fitCompactionPreparation bounds antigravity or .pi/setup.json compactPromp
   assert.equal(unchangedTarget.messagesToSummarize.length, 1);
 });
 
-test("auto-compaction guards concurrent calls, defers on blocking questions/running subagents, and retries after error", async () => {
-  clearBlockingQuestionsForTest();
+test("auto-compaction guards concurrent calls, defers on running subagents, and retries after error", async () => {
   const handlers = {};
   let clock = 1_000_000;
   orchestrateContextCap(
@@ -287,12 +285,6 @@ test("auto-compaction guards concurrent calls, defers on blocking questions/runn
     },
     ui: { notify: () => {} },
   });
-
-  // Blocking piqado questions defer auto-compaction.
-  setBlockingQuestions("/tmp/cap-test", 1);
-  await handlers.agent_settled({}, makeCtx(250_000));
-  assert.equal(compactCalls, 0);
-  setBlockingQuestions("/tmp/cap-test", 0);
 
   const runningBranch = [
     { type: "custom", customType: "subagents:record", data: { id: "r1", status: "running" } },
@@ -323,7 +315,6 @@ test("auto-compaction guards concurrent calls, defers on blocking questions/runn
   clock += AUTO_COMPACT_COOLDOWN_MS + 1_000;
   await handlers.agent_settled({}, makeCtx(210_000));
   assert.equal(compactCalls, 4);
-  clearBlockingQuestionsForTest();
 });
 
 test(
