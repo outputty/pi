@@ -19,19 +19,28 @@ Sets up the machine once and each repo once for `@outputty/pi`, including the re
 
 **Verify prerequisites first. Never overwrite existing user config without consent.**
 
-- Run `node scripts/check.mjs` (from this skill's folder). Print any `machine` check that is not `ok` with its `fix`, and stop until resolved.
+- Run `node scripts/check.ts` (from this skill's folder; pass `--cwd <repo-root>` when running outside repo root). It verifies `pi`, `herdr`, and any models configured in `.pi/setup.json` / `.pi/setup.local.json`. Print any `machine` check that is not `ok` with its `fix`, and stop until resolved.
 - Ensure rule symlinks exist (`extensions/links.ts` creates missing ones on pi start; manual commands: `ln -s <root>/system/rules.md ~/.pi/agent/AGENTS.md` and `ln -s <root>/templates/rules.json ~/.pi/agent/rules.json`, which excludes `.claude/rules/`). If another file is there, show it and replace only on the user's yes.
-- From the same `check.mjs` output, show every `missing` `config` entry (`claude-bridge` safe mode in `auth.json` with `CLAUDE_CODE_SAFE_MODE=1`, `settings.json` `hideThinkingBlock: false` / `hideToolActivity: true`, and `@tintinweb/pi-subagents` defaults in `subagents.json`). On yes, run `node scripts/check.mjs --write` (adds missing entries only, keeps `.bak`). Show `differs` entries and leave them untouched.
+- From the same `check.ts` output, show every `missing` `config` entry (`claude-bridge` safe mode in `auth.json` with `CLAUDE_CODE_SAFE_MODE=1`, `settings.json` `hideThinkingBlock: false` / `hideToolActivity: true`, and `@tintinweb/pi-subagents` defaults in `subagents.json`). On yes, run `node scripts/check.ts --write` (adds missing entries only, keeps `.bak`). Show `differs` entries and leave them untouched.
 
-## 2. Copy repo templates & ignore scratch paths
+## 2. Copy repo templates, write `.pi/setup.json` & ignore scratch paths
 
 **Install missing templates only; offer diffs for existing ones.**
 
 - Copy when absent (print diff and ask before updating existing files):
-  - `<root>/templates/skills/tracker/` → `.agents/skills/tracker/` (repo tracker skill)
+  - `<root>/templates/skills/tracker/` → `.agents/skills/tracker/` (repo tracker skill, including its `package.json` `{ "type": "module" }` so `.ts` scripts run inside any repo)
   - `<root>/templates/ISSUE_TEMPLATE/task.md` and `<root>/templates/PULL_REQUEST_TEMPLATE.md` → `.github/`
-  - `<root>/templates/githooks/pre-commit` → `.githooks/pre-commit` (executable; set `git config core.hooksPath .githooks` unless hooks are already configured)
-- Ensure `plans/.gitkeep` exists and `plans/` and `.worktrees/` are gitignored. Ensure `.pi/skills/` is **not** gitignored.
+- Run `node scripts/detect.ts` (from this skill's folder) to inspect the repo's ecosystem, build/test tools, source roots, existing `.pi/setup.json` / `.pi/setup.local.json`, pre-commit hook, `.gitignore` gaps, and LSP command.
+- Walk through and write `.pi/setup.json` on the user's yes (keeping personal/machine overrides in gitignored `.pi/setup.local.json`):
+  - **Toolchain & layout:** `ecosystem`, `worktree.link`, `env` (`pathPrepend`, `node`), `sourceRoots`, `docsRoots`, `codingBar`, `test` (`roots`, `projects`, `extraArgs`), `lintExtensions`, `typecheckExtensions`, `checks` (`format`, `formatCheck`, `lint`, `lintOne`, `typecheck`, `testTargeted`, `testRelated`, `bootstrapHint`), and optional `lsp` (`{ command, extensions }` or `false`).
+  - **Models (`models`):** optional per-workflow overrides (`build`, `plan`, `research`, `prototype`, `orchestrator`, `classify`, `autoReplan`, `thinking: { ... }`). Leave `{}` when the repo should inherit the user's active pi model, or ask via `ask` which `<provider>/<model>` entries to pin.
+  - **Agents (`agents`):** shared `agents.rules` (appended to every spawned subagent), `agents.oracleMaxRulings` (default `1`), and optional per-role overrides (`reviewer`, `reviewer-neon`, `oracle`, `scout` with `{ model, thinking, rules }`). Ask via `ask` for any repo-specific subagent rules or role models.
+  - **Limits (`limits`):** optional overrides (`compactAtTokens`, `compactPromptMaxBytes`, `toolOutputMaxBytes`).
+  - **Skills (`skills`):** coding skills (`skills.coding`, e.g. `.pi/skills/typescript/SKILL.md`) and review entrypoint (`skills.review`, default `.pi/skills/review/SKILL.md`).
+- Whenever custom `models` or `agents.*.model` entries were added in `.pi/setup.json` or `.pi/setup.local.json`, re-run `node scripts/check.ts --cwd .` so every configured model is verified against `pi --list-models`.
+- Set up `.githooks/pre-commit` individually for this repo instead of copying a generic hook: ask what staged checks the repo wants (`format`, `lint`, stray-file checks), draft or generate it from `.pi/setup.json` (`node scripts/pre-commit.ts` to preview, `--write` or edit to customize), mark it executable, and set `git config core.hooksPath .githooks` unless hooks are already configured.
+- If the repo uses language-specific rules beyond `system/code.md` (for instance copying `<root>/skills/typescript/SKILL.md` or authoring `.pi/skills/<lang>/SKILL.md`), offer to add them under `.pi/skills/` and list them under `skills.coding` in `.pi/setup.json`.
+- Ensure `plans/.gitkeep` exists and `.gitignore` includes `plans/`, `.worktrees/`, `tmp/`, and `.pi/setup.local.json`. Ensure `.pi/setup.json` and `.pi/skills/` are **not** gitignored. If the target repo uses `"type": "commonjs"`, also write `.pi/package.json` (`{ "type": "module" }`) so `.pi/skills/**/*.ts` scripts run cleanly on Node.
 
 ## 3. Draft AGENTS.md, prd.md, trd.md, glossary.md & labels
 
@@ -65,27 +74,27 @@ Read the confirmed answers back as one short list, write `tmp/review-brief.md`, 
 
 ### 4b. Read the repo against the answers
 
-- **Rules & linter boundaries:** read `prd.md`, `trd.md`, `glossary.md`, optional `code.md` (extending `@outputty/pi`'s `system/code.md`), `AGENTS.md`/`CLAUDE.md`, linter/tsconfig/pre-push configs; list linter `"error"` rules so specialists never duplicate them, and note `"warn"` rules new lines must not grow.
-- **Public API & surfaces:** check `package.json` (`exports`), entry barrels, wire/storage schemas, and parity siblings.
+- **Rules & linter boundaries:** read `prd.md`, `trd.md`, `glossary.md`, optional `code.md` (extending `@outputty/pi`'s `system/code.md`), `AGENTS.md`/`CLAUDE.md`, `.pi/setup.json`, and linter/typecheck/pre-push configs; list linter `"error"` rules so specialists never duplicate them, and note `"warn"` rules new lines must not grow.
+- **Public API & surfaces:** check package manifests / exports, public entrypoints, wire/storage schemas, and parity siblings.
 - **Checks:** verify the exact commands that prove the brief (targeted tests, build prereqs, scripts) and note what passing output looks like.
 - Ask the user only what cannot be observed from code. If the checkout fails to build or checks fail to run, fix or report it before writing anything.
 
 ### 4c. Write the skills and helper script
 
-Write three artefacts under `.pi/skills/` with no placeholders, ensure `.pi/skills/` is **not** gitignored, and create **no `.pi/agents/` files** (`@outputty/pi`'s `agents/reviewer.md` runs in untrusted worktrees, stays read-only, creates no `todo` items, and uses Hydrogen medium):
+Write three artefacts under `.pi/skills/` with no placeholders, ensure `.pi/skills/` is **not** gitignored, and create **no `.pi/agents/` files** (`@outputty/pi`'s `agents/reviewer.md` runs in untrusted worktrees, stays read-only, and creates no `mcp__piqado__todo_manage` items):
 
-1. **Hunk helper script** `.pi/skills/review/scripts/hunks.mjs`:
-   - Copy [references/hunks.mjs](references/hunks.mjs), make it executable, and adapt `userDocs` for any repo-specific out-of-bounds paths.
+1. **Hunk helper script** `.pi/skills/review/scripts/hunks.ts`:
+   - Copy [references/hunks.ts](references/hunks.ts), make it executable, and adapt `userDocs` for any repo-specific out-of-bounds paths.
 2. **Specialist review skills** `.pi/skills/review-<axis>/SKILL.md` (one per confirmed axis, typically 3-4):
    - Frontmatter: `name: review-<axis>` and a concise `description` naming scope, tags, and HALT/PASS role. Never set `disable-model-invocation: true` on specialist skills.
    - Give each specialist its own **Strict Out of Bounds** (zero overlap with linter `"error"` rules, builder gates, user docs, or sibling specialists), concrete commands to run in the prompt's `Worktree`, and exact output (`Done when` + `Fact` + `Findings` for done-when/breakage; `Findings` for others).
    - Reference `@outputty/pi`'s `system/code.md` (and optional `<repo>/code.md` override) instead of duplicating coding-standard prose in each specialist skill, citing `code.md:<line>` for violations (primitives reuse, pattern consistency, justified abstractions, competing patterns, surgical diffs). Instruct public API/DX specialists to audit against `prd.md:<n>` + `glossary.md`, and architectural/DI specialists to audit against `trd.md:<n>` + `glossary.md`.
-   - State clearly that the reviewer edits nothing, creates no `todo` items, and spawns no subagents.
+   - State clearly that the reviewer edits nothing, creates no `mcp__piqado__todo_manage` items, and spawns no subagents.
 3. **Review playbook** `.pi/skills/review/SKILL.md`:
    - Frontmatter: write `.pi/skills/review/SKILL.md` with frontmatter `name: review` and a description naming the repo, specialist skills, HALT gate, PR review trigger, and folder audit mode.
-   - **Out of bounds:** user docs, builder-only sweeps (`vitest related` across the whole repo, `knip`), and linter `"error"` rules. Cite `$TMP_DIR/preflight.md` for `tsrs`, `oxlint`, and `--rg-zero` outputs instead of claiming `skipped - owned by the builder`.
-   - **Phase 1 - Pre-fetch shared context (once):** run `review-prep.mjs --pr <pr> --ticket <n> --base <branch> --todos-file tmp/todos.md` inside `<worktree>` to populate `$TMP_DIR` with `diff.patch`, `<= 7 KB` `diffs/*.patch` chunks, `hunks.txt`, `todos.md`, `preflight.md`, and `brief.md` (`## Coding Bar & Specs` + `## Environment & Test Paths`).
-   - **Phase 2 - Direct parallel specialist fanout:** list every `.pi/skills/review-<axis>/SKILL.md` axis so the build session spawns all of them in **one turn** with `Agent({ subagent_type: "reviewer", name: "review-<axis>", description: "PR <pr> <axis> review", prompt: "Worktree: <abs-worktree>\nSkill: <abs-worktree>/.pi/skills/review-<axis>/SKILL.md\nPR: <pr>, Ticket: #<n>, tmpDir: <$TMP_DIR>\nRead the specialist skill file and the shared context files in tmpDir first in one codemode Promise.all call. Edit nothing and create no todo items; return only your structured sections and evidence-backed findings." })` (use `subagent_type: "reviewer-neon"` when `complexity: high`, stacked, or Neon-high is requested), then ends its turn for grouped completion wakeup. Retry a failed specialist **only** once (optionally using `reviewer-neon`).
+   - **Out of bounds:** user docs, builder-only sweeps (whole-repo test/dead-code gates), and linter `"error"` rules. Cite `$TMP_DIR/preflight.md` for configured typecheck, lint, and `--rg-zero` outputs instead of claiming `skipped - owned by the builder`.
+   - **Phase 1 - Pre-fetch shared context (once):** run `review-prep.ts --pr <pr> --ticket <n> --base <branch> --todos-file tmp/todos.md` inside `<worktree>` to populate `$TMP_DIR` with `diff.patch`, `<= 7 KB` `diffs/*.patch` chunks, `hunks.txt`, `todos.md`, `preflight.md`, and `brief.md` (`## Coding Bar & Specs` + `## Environment & Test Paths`).
+   - **Phase 2 - Direct parallel specialist fanout:** list every `.pi/skills/review-<axis>/SKILL.md` axis so the build session spawns all of them in **one turn** with `Agent({ subagent_type: "reviewer", name: "review-<axis>", description: "PR <pr> <axis> review", prompt: "Worktree: <abs-worktree>\nSkill: <abs-worktree>/.pi/skills/review-<axis>/SKILL.md\nPR: <pr>, Ticket: #<n>, tmpDir: <$TMP_DIR>\nRead the specialist skill file and the shared context files in tmpDir first in one codemode Promise.all call. Edit nothing and create no mcp__piqado__todo_manage items; return only your structured sections and evidence-backed findings." })` (use `subagent_type: "reviewer-neon"` when `complexity: high`, stacked, or heavy escalation is requested - actual model/thinking/rules come from `.pi/setup.json`), then ends its turn for grouped completion wakeup. Retry a failed specialist **only** once (optionally using `reviewer-neon`).
    - **Phase 3 - Validate, create finding steps, fix & re-verify:** spot-check every candidate finding by actually reading `file:line`, diff hunk, `prd.md:<n>`, `trd.md:<n>`, `glossary.md:<n>`, or command output; drop proven false positives, Out of Bounds leaks, and re-litigated Decisions; deduplicate (higher severity + combined proof); order by priority; apply the HALT gate; remove `$TMP_DIR` (`rm -rf "$TMP_DIR"`). Create **one individual `kind: "fix"` todo step (with its own Definition of Done) per surviving finding**, fix clear local bugs and `prd.md` / `trd.md` / `glossary.md` violations directly (one commit per finding), settle routine `needs a ruling` items via `blocked.md` section 1, and escalate to `oracle` only as a rare last resort on cross-cutting HALT conflicts.
    - **Folder audit mode (standalone read-only audit):** when invoked on file/folder paths instead of a PR (e.g. `/skill:review src/foo` or `"audit src/foo"`), skip PR pre-fetch and fan out the same `.pi/skills/review-<axis>/SKILL.md` specialists in parallel over the named paths against `system/code.md`, optional `<repo>/code.md`, `prd.md`, `trd.md`, `glossary.md`, and `AGENTS.md`, validate findings, ask unclear cases via `ask`, and return findings with `file:line` plus an ordered refactor plan without editing files.
    - **Finding line format:** `<tag> <file:line> - <what> - proof: <command and output, or quoted line> - fix: <the change>` (add `- needs a ruling` if unsettled by the ticket).
@@ -94,8 +103,8 @@ Write three artefacts under `.pi/skills/` with no placeholders, ensure `.pi/skil
 Copy these build contract lines verbatim into `.pi/skills/review/SKILL.md`:
 
 - The review input is `PR <pr>, ticket <n>[, from <branch>][, earlier <pr>,<pr>]`.
-- Specialist `reviewer` subagents edit nothing in the repository worktree, create no `todo` items, spawn no subagents, and ask the user nothing.
-- The build session runs this playbook directly: it pre-fetches shared context (`review-prep.mjs`), fans out parallel `reviewer` (or `reviewer-neon`) subagents (one per `.pi/skills/review-*/SKILL.md`), validates their findings, creates an individual `kind: "fix"` todo step per surviving finding, fixes clear local findings and settles routine rulings itself, escalates to `oracle` only as a rare last resort on unresolved cross-cutting HALT conflicts, and re-verifies on final `HEAD` (`step-check.mjs --base <branch> --typecheck --test ...`).
+- Specialist `reviewer` subagents edit nothing in the repository worktree, create no `mcp__piqado__todo_manage` items, spawn no subagents, and ask the user nothing.
+- The build session runs this playbook directly: it pre-fetches shared context (`review-prep.ts`), fans out parallel `reviewer` (or `reviewer-neon`) subagents (one per `.pi/skills/review-*/SKILL.md`), validates their findings, creates an individual `kind: "fix"` todo step per surviving finding, fixes clear local findings and settles routine rulings itself, escalates to `oracle` only as a rare last resort on unresolved cross-cutting HALT conflicts, and re-verifies on final `HEAD` (`step-check.ts --base <branch> --typecheck --test ...`).
 - Re-run affected reviewers whenever a `VERDICT: HALT` fix alters architecture or >20 lines before merging.
 
 ### 4d. Prove the review playbook on a merged PR

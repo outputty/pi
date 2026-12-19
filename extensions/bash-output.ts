@@ -1,87 +1,26 @@
 /**
- * Keeps `bash`, `codemode`, and `read` tool results inline under Antigravity's ~10 KB truncation threshold, returns a
- * compact line-numbered symbol outline on wide large-file reads, warns before sessions hit Antigravity's ~700 KB
- * server-side compaction cliff, saves cut `bash`/`codemode` outputs to disk, and preserves failure indicators from cut
- * test output.
- *
- * Antigravity saves any tool result past ~10 KB to an external `output.txt` file and returns zero inline lines,
- * forcing serial retry reads. Keeping outputs within `MAX_BYTES` (8.5 KB) with outline-first large reads prevents
- * linear paging loops and checkpoint amnesia.
+ * Keeps `bash`, `codemode`, and `read` tool results inline within `limits.toolOutputMaxBytes` (default 8.5 KB),
+ * saves overflowing `bash`/`codemode` outputs to disk while preserving failure indicators from the cut middle,
+ * and emits non-blocking cumulative read-budget warnings.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
+import { loadRepoSetup } from "../skills/build/scripts/lib/setup.ts";
+import { sliceUtf8Head, sliceUtf8Tail, utf8Bytes } from "./lib/shared.ts";
 
-/** Byte ceiling kept safely below Antigravity's ~10 KB external-file cutoff (with headroom for MCP framing). */
 export const MAX_BYTES = 8_500;
-/** Cumulative read-output byte mark where the extension appends a non-blocking compaction-budget warning. */
 export const READ_BUDGET_WARN_BYTES = 350_000;
 const READ_BUDGET_STEP_BYTES = 100_000;
 const READ_FOOTER_RESERVE = 180;
-const WIDE_READ_LINE_LIMIT = 150;
-const OUTLINE_HEAD_LINES = 50;
-const OUTLINE_HEAD_MAX_BYTES = 2_400;
-const MIN_OUTLINE_ENTRIES = 4;
-const MAX_OUTLINE_SOURCE_BYTES = 2 * 1024 * 1024;
 const FAILURE_EXCERPT_RATIO = 0.22;
 const PI_READ_FOOTER = /\n\n\[\d+ more lines in file\. Use offset=\d+ to continue\.\]$/;
 const FAILURE_LINE =
   /^\s*(FAIL\b|❯|×|✘|ERROR\b|AssertionError\b|TypeError:|ReferenceError:|SyntaxError:|Error:|.*error TS\d+:)/;
-const KEYWORD_BLOCK = /^(if|for|while|switch|catch|return|throw|new|await|typeof|delete|void|yield|case|default)\b/;
-const CODE_DECLARATIONS = [
-  /^(export\s+)?(default\s+)?(declare\s+)?(abstract\s+)?(async\s+)?(function|class|interface|type|enum|namespace)\s+[\w$]+/,
-  /^(export\s+)?(const|let|var)\s+[\w$]+\s*(=|:)/,
-  /^(public|private|protected|static|override|abstract|async|get|set)(\s+(public|private|protected|static|override|abstract|async|get|set))*\s+[\w$]+\s*(<[^>{}]*>)?\s*\(/,
-  /^(async\s+)?[a-zA-Z_$][\w$]*\s*(<[^>{}]*>)?\s*\([^)]*\)\s*(:\s*[^={]+)?\s*\{/,
-  /^(async\s+)?def\s+[\w$]+/,
-  /^func\s+/,
-  /^(pub(\([^)]*\))?\s+)?(async\s+)?(fn|struct|enum|trait|impl|mod)\s+/,
-];
 const OUTPUT_DIR = join(tmpdir(), "pi-bash-output");
 
-interface OutlineEntry {
-  line: number;
-  indent: number;
-  summary: string;
-}
-
-/** Options controlling whether `cutReadOutput` renders an outline or a raw line slice. */
-export interface CutReadOptions {
-  limit?: number;
-  filePath?: string;
-  sourceText?: string;
-}
-
-/** Returns the UTF-8 byte length of `text`. */
-function byteLength(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
-
-/** Slices `text` from the start to fit within `maxBytes` without splitting a UTF-8 code point. */
-function sliceHeadBytes(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  if (byteLength(text) <= maxBytes) return text;
-  let end = Math.min(text.length, maxBytes);
-  while (end > 0 && byteLength(text.slice(0, end)) > maxBytes) end -= Math.max(1, Math.floor((end * 1) / 10));
-  while (end < text.length && byteLength(text.slice(0, end + 1)) <= maxBytes) end += 1;
-  return text.slice(0, end);
-}
-
-/** Slices `text` from the end to fit within `maxBytes` without splitting a UTF-8 code point. */
-function sliceTailBytes(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  if (byteLength(text) <= maxBytes) return text;
-  let start = Math.max(0, text.length - maxBytes);
-  while (start < text.length && byteLength(text.slice(start)) > maxBytes) {
-    start += Math.max(1, Math.floor(((text.length - start) * 1) / 10));
-  }
-  while (start > 0 && byteLength(text.slice(start - 1)) <= maxBytes) start -= 1;
-  return text.slice(start);
-}
-
-/** Extracts bounded test- and error-indicator lines from a cut middle slice so failures are never hidden. */
 function extractFailureExcerpt(middleLines: string[], maxBytes: number): string[] {
   if (maxBytes <= 80 || middleLines.length === 0) return [];
   const picked: string[] = [];
@@ -89,9 +28,9 @@ function extractFailureExcerpt(middleLines: string[], maxBytes: number): string[
   let used = 0;
   for (const line of middleLines) {
     if (!FAILURE_LINE.test(line)) continue;
-    const clipped = sliceHeadBytes(line, 240);
+    const clipped = sliceUtf8Head(line, 240);
     if (seen.has(clipped)) continue;
-    const cost = byteLength(clipped) + 1;
+    const cost = utf8Bytes(clipped) + 1;
     if (used + cost > maxBytes) break;
     seen.add(clipped);
     picked.push(clipped);
@@ -100,17 +39,15 @@ function extractFailureExcerpt(middleLines: string[], maxBytes: number): string[
   return picked;
 }
 
-/** Trims `text` to `maxBytes`, keeping head, failure indicators from the cut middle, and tail lines. */
 function trimMiddleByBytes(
   text: string,
   maxBytes: number,
   noteFor: (cutLines: number, cutBytes: number) => string,
   includeFailures = false,
 ): string {
-  if (byteLength(text) <= maxBytes) return text;
+  if (utf8Bytes(text) <= maxBytes) return text;
   const lines = text.split("\n");
-  const reserve = 240;
-  const usable = Math.max(400, maxBytes - reserve);
+  const usable = Math.max(400, maxBytes - 240);
   const headBudget = Math.floor(usable * 0.22);
   const failureBudget = includeFailures ? Math.floor(usable * FAILURE_EXCERPT_RATIO) : 0;
   const tailBudget = Math.max(200, usable - headBudget - failureBudget);
@@ -118,7 +55,7 @@ function trimMiddleByBytes(
   const head: string[] = [];
   let headUsed = 0;
   for (const line of lines) {
-    const cost = byteLength(line) + 1;
+    const cost = utf8Bytes(line) + 1;
     if (headUsed + cost > headBudget) break;
     head.push(line);
     headUsed += cost;
@@ -128,32 +65,30 @@ function trimMiddleByBytes(
   let tailUsed = 0;
   for (let index = lines.length - 1; index >= head.length; index -= 1) {
     const line = lines[index];
-    const cost = byteLength(line) + 1;
+    const cost = utf8Bytes(line) + 1;
     if (tailUsed + cost > tailBudget) break;
     tail.unshift(line);
     tailUsed += cost;
   }
 
-  // A single huge line (such as minified JSON) cannot fit whole; keep its head and tail bytes.
   if (head.length === 0 && tail.length === 0) {
-    const note = noteFor(lines.length, byteLength(text));
-    const available = Math.max(200, maxBytes - byteLength(note) - 4);
-    const left = sliceHeadBytes(text, Math.floor(available * 0.25));
-    const right = sliceTailBytes(text, available - byteLength(left));
+    const note = noteFor(lines.length, utf8Bytes(text));
+    const available = Math.max(200, maxBytes - utf8Bytes(note) - 4);
+    const left = sliceUtf8Head(text, Math.floor(available * 0.25));
+    const right = sliceUtf8Tail(text, available - utf8Bytes(left));
     return `${left}\n${note}\n${right}`;
   }
 
   const middleLines = lines.slice(head.length, lines.length - tail.length);
   const failures = includeFailures ? extractFailureExcerpt(middleLines, failureBudget) : [];
 
-  // Reclaim unused failure budget for extra tail lines so summaries and verdicts stay complete.
   if (includeFailures) {
-    const failureUsed = failures.reduce((sum, line) => sum + byteLength(line) + 1, 0);
+    const failureUsed = failures.reduce((sum, line) => sum + utf8Bytes(line) + 1, 0);
     const extraTailBudget = failureBudget - failureUsed - (failures.length > 0 ? 32 : 0);
     let extraUsed = 0;
     for (let index = lines.length - tail.length - 1; index >= head.length; index -= 1) {
       const line = lines[index];
-      const cost = byteLength(line) + 1;
+      const cost = utf8Bytes(line) + 1;
       if (extraUsed + cost > extraTailBudget) break;
       tail.unshift(line);
       tailUsed += cost;
@@ -161,295 +96,161 @@ function trimMiddleByBytes(
     }
   }
 
-  const cutLines = Math.max(0, lines.length - head.length - tail.length);
-  const cutBytes = Math.max(0, byteLength(text) - headUsed - tailUsed);
-  const note = noteFor(cutLines, cutBytes);
+  const note = noteFor(
+    Math.max(0, lines.length - head.length - tail.length),
+    Math.max(0, utf8Bytes(text) - headUsed - tailUsed),
+  );
   const middleParts = failures.length > 0 ? [note, "[Failures from cut middle:]", ...failures] : [note];
   const candidate = [...head, ...middleParts, ...tail].join("\n");
-  if (byteLength(candidate) <= maxBytes) return candidate;
+  if (utf8Bytes(candidate) <= maxBytes) return candidate;
   const fallback = [...head, note, ...tail].join("\n");
-  if (byteLength(fallback) <= maxBytes) return fallback;
-  return sliceTailBytes(fallback, maxBytes);
+  return utf8Bytes(fallback) <= maxBytes ? fallback : sliceUtf8Tail(fallback, maxBytes);
 }
 
-/** Returns a fresh temp path for saving a full tool output that exceeds `MAX_BYTES`. */
-function buildOutputPath(): string {
-  return join(OUTPUT_DIR, `${randomUUID()}.log`);
-}
-
-/** Writes a full tool output to `filePath` so the agent can read or grep it instead of rerunning. */
-function saveFullOutput(filePath: string, text: string): void {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  writeFileSync(filePath, text, "utf8");
-}
-
-/**
- * Returns a `bash` or `codemode` output cut in the middle when it exceeds `MAX_BYTES`, naming `savedPath` when the
- * full output was persisted and surfacing failure-indicator lines from the cut middle.
- *
- * @example
- * cutOutput(bigOutput, "/tmp/pi-bash-output/abc.log") // head, failure excerpt, cut note with path, tail <= MAX_BYTES
- */
-export function cutOutput(text: string, savedPath?: string): string {
-  if (byteLength(text) <= MAX_BYTES) return text;
+/** Cuts `bash` or `codemode` output in the middle when exceeding `maxBytes`, naming `savedPath` and surfacing failure lines. */
+export function cutOutput(text: string, savedPath?: string, maxBytes: number = MAX_BYTES): string {
+  if (utf8Bytes(text) <= maxBytes) return text;
   const hint = savedPath
     ? `full output saved to ${savedPath} - read or rg it instead of rerunning`
     : "rerun with a filter, such as | rg <pattern> or | tail -n <k>, for the lines you need";
   return trimMiddleByBytes(
     text,
-    MAX_BYTES,
+    maxBytes,
     (cutLines, cutBytes) => `[${cutLines} lines (${cutBytes} bytes) cut; ${hint}]`,
     true,
   );
 }
 
-/** Returns whether `filePath` is a markdown document, whose outline is its headings outside fenced blocks. */
-function isMarkdownPath(filePath?: string): boolean {
-  return typeof filePath === "string" && /\.(md|mdx|markdown)$/i.test(filePath);
-}
-
-/** Extracts line-numbered declarations or markdown headings from `lines` starting at 1-based `startLine`. */
-function extractFileOutline(lines: string[], startLine: number, isMarkdown: boolean): OutlineEntry[] {
-  const entries: OutlineEntry[] = [];
-  let inFence = false;
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const rawLine = lines[lineIndex];
-    const trimmed = rawLine.trim();
-    if (isMarkdown && /^```/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (lineIndex < startLine - 1) continue;
-    if (isMarkdown) {
-      if (!inFence && /^#{1,3}\s+\S/.test(trimmed)) {
-        entries.push({ line: lineIndex + 1, indent: 0, summary: trimmed });
-      }
-      continue;
-    }
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
-    const indent = rawLine.length - rawLine.trimStart().length;
-    if (indent > 4) continue;
-    if (KEYWORD_BLOCK.test(trimmed)) continue;
-    if (indent > 0 && /^(const|let|var)\s+/.test(trimmed)) continue;
-    if (!CODE_DECLARATIONS.some((pattern) => pattern.test(trimmed))) continue;
-    entries.push({ line: lineIndex + 1, indent, summary: trimmed.replace(/\s+/g, " ") });
-  }
-  return entries;
-}
-
-/** Formats an outline entry capped at `maxSummaryChars` characters. */
-function formatOutlineEntry(entry: OutlineEntry, maxSummaryChars: number): string {
-  const clipped =
-    entry.summary.length <= maxSummaryChars ? entry.summary : `${entry.summary.slice(0, maxSummaryChars - 1)}…`;
-  return `L${entry.line}: ${clipped}`;
-}
-
-/** Packs `entries` into `maxBytes`, tightening entry width, then prioritizing top-level entries, then head+tail. */
-function fitOutlineEntries(entries: OutlineEntry[], maxBytes: number): { lines: string[]; omitted: number } {
-  for (const width of [88, 64]) {
-    const formatted = entries.map((entry) => formatOutlineEntry(entry, width));
-    if (byteLength(formatted.join("\n")) <= maxBytes) return { lines: formatted, omitted: 0 };
-  }
-
-  const topLevel = entries.filter((entry) => entry.indent === 0);
-  if (topLevel.length >= MIN_OUTLINE_ENTRIES && topLevel.length < entries.length) {
-    const formatted = topLevel.map((entry) => formatOutlineEntry(entry, 64));
-    if (byteLength(formatted.join("\n")) <= maxBytes) {
-      return { lines: formatted, omitted: entries.length - topLevel.length };
-    }
-  }
-
-  const source = topLevel.length >= MIN_OUTLINE_ENTRIES ? topLevel : entries;
-  const formatted = source.map((entry) => formatOutlineEntry(entry, 64));
-  const noteReserve = 96;
-  const budget = Math.max(200, maxBytes - noteReserve);
-  const headBudget = Math.floor(budget * 0.65);
-  const tailBudget = budget - headBudget;
-
-  const head: string[] = [];
-  let headUsed = 0;
-  for (const line of formatted) {
-    const cost = byteLength(line) + 1;
-    if (headUsed + cost > headBudget) break;
-    head.push(line);
-    headUsed += cost;
-  }
-
-  const tail: string[] = [];
-  let tailUsed = 0;
-  for (let index = formatted.length - 1; index >= head.length; index -= 1) {
-    const line = formatted[index];
-    const cost = byteLength(line) + 1;
-    if (tailUsed + cost > tailBudget) break;
-    tail.unshift(line);
-    tailUsed += cost;
-  }
-
-  const omitted = entries.length - head.length - tail.length;
-  const middle = `[... ${omitted} outline entries omitted; use rg -n or lsp to locate specific symbols]`;
-  return { lines: [...head, middle, ...tail], omitted };
-}
-
-/**
- * Builds a head-plus-outline view of a large code or markdown file under `MAX_BYTES`, or returns `undefined` when the
- * file lacks enough declarations or headings to outline meaningfully.
- *
- * @example
- * buildReadOutline(largeTsSource, "src/engine.ts") // top lines + "L54: function ..." + targeted jump hint
- */
-export function buildReadOutline(sourceText: string, filePath?: string): string | undefined {
-  const lines = sourceText.split("\n");
-  const headLines: string[] = [];
-  let headBytes = 0;
-  for (let lineIndex = 0; lineIndex < Math.min(OUTLINE_HEAD_LINES, lines.length); lineIndex += 1) {
-    const line = lines[lineIndex];
-    const cost = byteLength(line) + (headLines.length > 0 ? 1 : 0);
-    if (headBytes + cost > OUTLINE_HEAD_MAX_BYTES) break;
-    headLines.push(line);
-    headBytes += cost;
-  }
-  if (headLines.length === 0) return undefined;
-
-  const startOutlineLine = headLines.length + 1;
-  const entries = extractFileOutline(lines, startOutlineLine, isMarkdownPath(filePath));
-  if (entries.length < MIN_OUTLINE_ENTRIES) return undefined;
-
-  const footer =
-    "[File exceeds 8.5 KB inline cap. Jump directly with read({ path, offset: <line>, limit: 120 }), or use rg -n / lsp.]";
-  const headerPrefix = `[Outline of lines ${startOutlineLine}-${lines.length} (${lines.length} lines total`;
-  const outlineBudget = MAX_BYTES - headBytes - byteLength(footer) - byteLength(headerPrefix) - 64;
-  if (outlineBudget < 300) return undefined;
-
-  const { lines: outlineLines, omitted } = fitOutlineEntries(entries, outlineBudget);
-  const headerSuffix = omitted > 0 ? `, ${omitted} entries omitted):]` : "):]";
-  const candidate = [headLines.join("\n"), "", `${headerPrefix}${headerSuffix}`, ...outlineLines, "", footer].join(
-    "\n",
-  );
-  if (byteLength(candidate) <= MAX_BYTES) return candidate;
-  return sliceHeadBytes(candidate, MAX_BYTES);
-}
-
-/**
- * Returns a `read` output capped at `MAX_BYTES`: wide reads from line 1 of large code or markdown files return a top
- * preview plus a compact line-numbered outline; targeted slices and non-code files return exact lines with an
- * `offset=` / `limit=120` hint.
- *
- * @example
- * cutReadOutput(bigFileText, 10) // targeted lines under 8.5 KB + "[Truncated ... Use offset=N, limit=120 ...]"
- */
-export function cutReadOutput(text: string, offset = 1, options: CutReadOptions = {}): string {
-  if (byteLength(text) <= MAX_BYTES) return text;
+/** Returns `read` output capped at `maxBytes` with an `offset=` / `limit=120` paging hint. */
+export function cutReadOutput(text: string, offset = 1, maxBytes: number = MAX_BYTES): string {
+  if (utf8Bytes(text) <= maxBytes) return text;
   const cleaned = text.replace(PI_READ_FOOTER, "");
-  const isWideStart = offset <= 1 && (options.limit === undefined || options.limit > WIDE_READ_LINE_LIMIT);
-  if (isWideStart) {
-    const outline = buildReadOutline(options.sourceText ?? cleaned, options.filePath);
-    if (outline) return outline;
-  }
-
   const lines = cleaned.split("\n");
-  const budget = MAX_BYTES - READ_FOOTER_RESERVE;
+  const budget = Math.max(200, maxBytes - READ_FOOTER_RESERVE);
   const kept: string[] = [];
   let used = 0;
 
   for (const line of lines) {
-    const cost = byteLength(line) + (kept.length > 0 ? 1 : 0);
+    const cost = utf8Bytes(line) + (kept.length > 0 ? 1 : 0);
     if (used + cost > budget) break;
     kept.push(line);
     used += cost;
   }
 
+  const startOffset = Math.max(1, offset);
   if (kept.length === 0) {
-    const startOffset = Math.max(1, offset);
-    const slice = sliceHeadBytes(lines[0], budget);
-    return `${slice}\n\n[Truncated line ${startOffset} (${MAX_BYTES} B inline cap). Use offset=${startOffset + 1}, limit=120 for the next slice.]`;
+    return `${sliceUtf8Head(lines[0], budget)}\n\n[Truncated line ${startOffset} (${maxBytes} B inline cap). Use offset=${startOffset + 1}, limit=120 for the next slice.]`;
   }
-
-  const nextOffset = Math.max(1, offset) + kept.length;
-  return `${kept.join("\n")}\n\n[Truncated at ${kept.length} lines (${MAX_BYTES} B inline cap). Use offset=${nextOffset}, limit=120 for the next slice.]`;
+  return `${kept.join("\n")}\n\n[Truncated at ${kept.length} lines (${maxBytes} B inline cap). Use offset=${startOffset + kept.length}, limit=120 for the next slice.]`;
 }
 
-/**
- * Appends a non-blocking session read-budget warning to `text` while keeping the combined result within `MAX_BYTES`.
- *
- * @example
- * appendReadBudgetNote("const x = 1;", 360_000) // "const x = 1;\n\n[Context budget: ~360 KB read ...]"
- */
-export function appendReadBudgetNote(text: string, cumulativeBytes: number): string {
-  const approxKb = Math.round(cumulativeBytes / 1_000);
+/** Appends a non-blocking session read-budget warning while staying within `maxBytes`. */
+export function appendReadBudgetNote(text: string, cumulativeBytes: number, maxBytes: number = MAX_BYTES): string {
   const note =
-    `[Context budget: ~${approxKb} KB read this session; ~700 KB triggers server compaction that drops earlier reads. ` +
+    `[Context budget: ~${Math.round(cumulativeBytes / 1_000)} KB read this session; high read volume can trigger server compaction. ` +
     "Prefer rg -n, lsp, narrow offset/limit (<=120), or editing what you already read.]";
   const combined = `${text}\n\n${note}`;
-  if (byteLength(combined) <= MAX_BYTES) return combined;
-  const available = Math.max(100, MAX_BYTES - byteLength(note) - 2);
-  return `${sliceHeadBytes(text, available)}\n\n${note}`;
+  if (utf8Bytes(combined) <= maxBytes) return combined;
+  const available = Math.max(100, maxBytes - utf8Bytes(note) - 2);
+  return `${sliceUtf8Head(text, available)}\n\n${note}`;
 }
 
-/** Reads the full source file from disk for outlining when it exists and stays within `MAX_OUTLINE_SOURCE_BYTES`. */
-function readFullSourceIfSmall(cwd: string, rawPath: unknown): string | undefined {
-  if (typeof rawPath !== "string" || !rawPath.trim()) return undefined;
-  const normalized = rawPath.startsWith("@") ? rawPath.slice(1) : rawPath;
-  const resolved = isAbsolute(normalized) ? normalized : resolve(cwd, normalized);
-  if (!existsSync(resolved)) return undefined;
-  const stats = statSync(resolved);
-  if (!stats.isFile() || stats.size > MAX_OUTLINE_SOURCE_BYTES) return undefined;
-  return readFileSync(resolved, "utf8");
-}
-
-/** Registers the inline byte cap, outline-first large reads, and read-budget warnings. */
-export default function orchestrateBashOutput(pi: ExtensionAPI): void {
+/** CQRS bash-output service split strictly into read-only `queries` and void-returning `commands`. */
+function createBashOutputService() {
   let cumulativeReadBytes = 0;
   let nextBudgetWarnAt = READ_BUDGET_WARN_BYTES;
+  let cachedCwd: string | undefined;
+  let cachedMaxBytes = MAX_BYTES;
 
-  const resetReadBudget = () => {
-    cumulativeReadBytes = 0;
-    nextBudgetWarnAt = READ_BUDGET_WARN_BYTES;
+  return {
+    queries: {
+      maxBytesFor(cwd?: string): number {
+        const target = cwd || process.cwd();
+        if (target === cachedCwd) return cachedMaxBytes;
+        const configured = loadRepoSetup(target)?.limits?.toolOutputMaxBytes;
+        return typeof configured === "number" && configured >= 512 ? configured : MAX_BYTES;
+      },
+      shouldRefreshLimit: (cwd?: string): boolean => (cwd || process.cwd()) !== cachedCwd,
+      cumulativeReadBytes: () => cumulativeReadBytes,
+      shouldWarnBudget: () => cumulativeReadBytes >= nextBudgetWarnAt,
+    },
+    commands: {
+      refreshMaxBytes(cwd?: string) {
+        const target = cwd || process.cwd();
+        cachedCwd = target;
+        const configured = loadRepoSetup(target)?.limits?.toolOutputMaxBytes;
+        cachedMaxBytes = typeof configured === "number" && configured >= 512 ? configured : MAX_BYTES;
+      },
+      resetReadBudget(cwd?: string) {
+        cumulativeReadBytes = 0;
+        nextBudgetWarnAt = READ_BUDGET_WARN_BYTES;
+        cachedCwd = undefined;
+        if (cwd) {
+          cachedCwd = cwd;
+          const configured = loadRepoSetup(cwd)?.limits?.toolOutputMaxBytes;
+          cachedMaxBytes = typeof configured === "number" && configured >= 512 ? configured : MAX_BYTES;
+        }
+      },
+      saveOverflowLog(path: string, text: string) {
+        mkdirSync(OUTPUT_DIR, { recursive: true });
+        writeFileSync(path, text, "utf8");
+      },
+      recordReadBytes(bytes: number) {
+        cumulativeReadBytes += bytes;
+      },
+      advanceBudgetThreshold() {
+        while (nextBudgetWarnAt <= cumulativeReadBytes) nextBudgetWarnAt += READ_BUDGET_STEP_BYTES;
+      },
+    },
   };
-  pi.on("session_start", resetReadBudget);
-  pi.on("session_compact", resetReadBudget);
+}
+
+/** Registers the inline byte cap and cumulative read-budget warnings. */
+export default function orchestrateBashOutput(pi: ExtensionAPI): void {
+  const { queries, commands } = createBashOutputService();
+
+  pi.on("session_start", (_ev, ctx) => commands.resetReadBudget(ctx?.cwd));
+  pi.on("session_compact", (_ev, ctx) => commands.resetReadBudget(ctx?.cwd));
 
   pi.on("tool_result", async (event, ctx) => {
+    if (queries.shouldRefreshLimit(ctx?.cwd)) commands.refreshMaxBytes(ctx?.cwd);
+    const maxBytes = queries.maxBytesFor(ctx?.cwd);
+
     if (event.toolName === "bash" || event.toolName === "codemode") {
       const content = event.content.map((part) => {
-        if (part.type !== "text") return part;
-        if (byteLength(part.text) <= MAX_BYTES) return part;
-        const savedPath = buildOutputPath();
-        saveFullOutput(savedPath, part.text);
-        return { ...part, text: cutOutput(part.text, savedPath) };
+        if (part.type !== "text" || utf8Bytes(part.text) <= maxBytes) return part;
+        const savedPath = join(OUTPUT_DIR, `${randomUUID()}.log`);
+        commands.saveOverflowLog(savedPath, part.text);
+        return { ...part, text: cutOutput(part.text, savedPath, maxBytes) };
       });
       return { content };
     }
 
     if (event.toolName === "read") {
-      const input = (event.input ?? {}) as { path?: unknown; offset?: unknown; limit?: unknown };
+      const input = (event.input ?? {}) as { offset?: unknown };
       const offset = typeof input.offset === "number" && input.offset > 0 ? input.offset : 1;
-      const limit = typeof input.limit === "number" && input.limit > 0 ? input.limit : undefined;
-      const filePath = typeof input.path === "string" ? input.path : undefined;
-      const isWideStart = offset <= 1 && (limit === undefined || limit > WIDE_READ_LINE_LIMIT);
-      const hasOverflow = event.content.some((part) => part.type === "text" && byteLength(part.text) > MAX_BYTES);
-      const sourceText =
-        isWideStart && hasOverflow ? readFullSourceIfSmall(ctx?.cwd ?? process.cwd(), input.path) : undefined;
-
       let changed = false;
+      let addedBytes = 0;
       const content = event.content.map((part) => {
         if (part.type !== "text") return part;
-        const next = cutReadOutput(part.text, offset, { limit, filePath, sourceText });
+        const next = cutReadOutput(part.text, offset, maxBytes);
         if (next !== part.text) changed = true;
-        cumulativeReadBytes += byteLength(next);
+        addedBytes += utf8Bytes(next);
         return { ...part, text: next };
       });
+      commands.recordReadBytes(addedBytes);
 
-      if (cumulativeReadBytes >= nextBudgetWarnAt) {
-        while (nextBudgetWarnAt <= cumulativeReadBytes) nextBudgetWarnAt += READ_BUDGET_STEP_BYTES;
-        for (let partIndex = content.length - 1; partIndex >= 0; partIndex -= 1) {
-          const part = content[partIndex];
+      if (queries.shouldWarnBudget()) {
+        commands.advanceBudgetThreshold();
+        const total = queries.cumulativeReadBytes();
+        for (let i = content.length - 1; i >= 0; i -= 1) {
+          const part = content[i];
           if (part.type !== "text") continue;
-          content[partIndex] = { ...part, text: appendReadBudgetNote(part.text, cumulativeReadBytes) };
+          content[i] = { ...part, text: appendReadBudgetNote(part.text, total, maxBytes) };
           changed = true;
           break;
         }
       }
-
       return changed ? { content } : undefined;
     }
 

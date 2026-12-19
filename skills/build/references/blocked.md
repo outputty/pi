@@ -18,7 +18,7 @@ Record `Inferred: <ruling> - <source>` in the PR's Assumptions and report. Leave
 ## 2. Amend or defer
 
 - **Amend** small work serving the ticket's goal: `gh issue edit`, comment what changed, record `Amended: <what> - <why>`.
-- **Defer** edge cases, hardening, pre-existing defects, or out-of-scope work: file with `tickets.mjs file` (`ready` when decided, `--blocked-by` if needed) and record `Deferred: <part> - #<m>`.
+- **Defer** edge cases, hardening, pre-existing defects, or out-of-scope work: file with `tickets.ts file` (`ready` when decided, `--blocked-by` if needed) and record `Deferred: <part> - #<m>`.
 
 ## 3. Specs and review halt
 
@@ -31,6 +31,6 @@ Record `Inferred: <ruling> - <source>` in the PR's Assumptions and report. Leave
 
 ## 4. Send back or pause mid-build
 
-- **Send back**: `tickets.mjs send-back <n> --why "<premise/ruling at file:line>" --what "<remaining work, choice needed, tickets touched>"`, then re-plan per the `build` skill (`HALT <n>`).
+- **Send back**: `tickets.ts send-back <n> --why "<premise/ruling at file:line>" --what "<remaining work, choice needed, tickets touched>"`, then re-plan per the `build` skill (`HALT <n>`).
 - **Code differs from plan**: if criteria still hold, continue; if part can ship, ship it and defer the rest (section 2); if nothing can ship, push work, comment state, label `needs-planning`, and stop; on an unseverable false premise, close PR(s) and send back.
 - **Unanswered `ask`**: finish untouched parts and record `BLOCKED: <question>`. Work owned by a following ticket stays there (`left to #<m>: <the part>`).

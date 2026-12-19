@@ -1,10 +1,10 @@
 # outputty for pi
 
-outputty is a [pi](https://pi.dev) package that turns tickets into reviewed pull requests: you plan a ticket with pi, and a build session in [Herdr](https://herdr.dev) builds each ticket inline in its worktree, fans out parallel specialist reviewers directly, validates and fixes findings, and merges into the feature branch.
+`outputty` (`@outputty/pi`) is a [pi](https://pi.dev) package that plans, builds, reviews, and merges tickets inside [Herdr](https://herdr.dev) using repo-configured models, language servers, and checks.
 
 ## Installation
 
-Install pi and Herdr first, then run:
+Install `pi` and Herdr first, then install `@outputty/pi`:
 
 ```bash
 herdr integration install pi
@@ -12,134 +12,189 @@ pi install npm:@outputty/pi
 claude auth login
 ```
 
-Then, in pi, run `/login` and pick **Google Antigravity (ACP)**, and add the entry under [Configuration](#configuration).
+Authenticate with your preferred provider via `/login` in `pi`, and configure repo-specific models, checks, and LSP settings in `.pi/setup.json` (plus optional gitignored `.pi/setup.local.json`).
 
-- Each time pi starts, outputty links `~/.pi/agent/AGENTS.md` and `~/.pi/agent/rules.json` into the installed package when they are missing; a file you already have at one of those paths stays.
-- `pi update` updates `@outputty/pi` and, within their version ranges, the packages it depends on. The links point into the installed package, so they follow the update.
+- `extensions/links.ts` links `~/.pi/agent/AGENTS.md` to `system/rules.md` and `~/.pi/agent/rules.json` to `templates/rules.json` whenever those targets are free (never overwriting existing files).
+- `pi update` updates `@outputty/pi` and its dependency packages within their semver ranges.
+- **Local development checkout**: if `~/.pi/agent/settings.json` points a package entry at a local checkout (for example `"source": "../../outputty/pi"`), `pi` loads extensions, skills, agents, and rules directly from the working tree on startup or `/reload`.
 
 ### What it installs
 
-`@outputty/pi` depends on these pi packages; npm installs them beside it and pi loads them through its manifest:
+`@outputty/pi` declares its runtime extensions, skills, subagent prompts, and dependency packages in `package.json`:
 
-| Package | Gives |
-| --- | --- |
-| `pi-claude-bridge` | Claude models through your Claude Code login |
-| `@estebanforge/pi-antigravity-bridge` | Gemini Neon and Hydrogen through Google Antigravity |
-| `@tintinweb/pi-subagents` | `Agent`, `get_subagent_result`, and `steer_subagent`, loading `reviewer`, `oracle`, and `scout` from `agents/` with background execution and grouped parallel wakeups |
-| `pi-background-tasks` | background shell tasks |
-| `pi-web-access` | `web_search`, `fetch_content` |
-| `outputty` + `piqado` (bundled in `extensions/outputty/`) | Unified Questions / Todos / Steering widget, MCP 2.0 tools (`ask`, `reopen_question`, `write_summary`, `session_attach`, `task_activate`, `todo_manage`, `sync_run`), `/piqado`, `/todos`, `/steer` commands, open-question execution guard, and SEP-2640 skills (`questions`, `tasks`, `sessions`) |
-| `@tigorhutasuhut/pi-rules` | path rules from `~/.pi/agent/rules/` |
+- **`pi-claude-bridge`** - Claude models through your Claude Code login
+- **`@estebanforge/pi-antigravity-bridge`** - Google Antigravity provider bridge (optional if using another provider)
+- **`@tintinweb/pi-subagents`** - `Agent`, `get_subagent_result`, and `steer_subagent`, loading `reviewer`, `reviewer-neon`, `oracle`, and `scout` from `agents/`
+- **`pi-background-tasks`** - background shell task runner (`bg_run`, `bg_status`, `bg_logs`, `bg_kill`)
+- **`pi-web-access`** - web search and fetch (`web_search`, `fetch_content`)
+- **`@tigorhutasuhut/pi-rules`** - scoped path rules from `~/.pi/agent/rules/` and `.pi/rules/`
+- **Bundled `outputty` extensions (`extensions/`)** - 9 pure TypeScript runtime extensions (no build step on Node 24+ / `.nvmrc` `26`)
 
 ## Quick Start
 
-In a repo, inside Herdr:
+In a repository inside Herdr:
 
 <!-- illustrative -->
 
 ```text
 pi
-/skill:init                                        # once per repo: templates, labels, AGENTS.md, prd.md, trd.md, glossary.md, review skills
-/skill:herdr plan CSV export on the reports page   # a plan tab opens; its interview files ticket #12
-/skill:tracker                                     # #12 buildable
-/skill:herdr build #12                             # a build session opens and runs /skill:build 12
+/skill:init                                        # once per repo: templates, .pi/setup.json, hook, labels, docs, review skills
+/skill:herdr plan CSV export on the reports page   # opens a plan tab; files ticket #12
+/skill:tracker                                     # lists buildable tickets (e.g. #12)
+/skill:herdr build #12                             # opens a build session and runs /skill:build 12
 ```
 
-The build session's tab ends with a PR into a feature branch, and the orchestrator tab tells you it is `READY`.
+Verify skill discovery from the CLI:
 
-## Core Concepts
+```bash
+pi -p "List the skills available to you"
+# build, charts, documentation, herdr, plan, prototype, research, steer, typescript
+```
+
+## Architecture
+
+Every shipped module in `@outputty/pi` uses erasable TypeScript (`"type": "module"`, `tsconfig.json` `erasableSyntaxOnly: true`) executed directly by Node without a transpile step. Repo- and language-specific behaviour lives in `<repo>/.pi/setup.json` rather than inside `@outputty/pi`.
 
 ```mermaid
 flowchart LR
-  you([you]) --> plan[plan session<br/>Neon]
-  plan -->|ticket| tracker[(the repo's tracker)]
-  tracker --> build[build session, builds & fixes inline<br/>Neon medium]
-  build -->|parallel Agent calls| specialists[reviewer subagents, review-* skills<br/>Hydrogen medium]
-  specialists -->|grouped completion| build
-  build -.->|HALT / auto re-plan| oracle[oracle subagent<br/>Neon high]
+  pi([pi runtime]) --> manifest[package.json pi manifest]
+  manifest --> ext[9 extensions/*.ts]
+  manifest --> skills[10 skills/*/SKILL.md]
+  manifest --> agents[4 agents/*.md]
+  manifest --> rules[system/rules.md & system/code.md]
+  repo[Target repo .pi/setup.json] --> ext
+  repo --> skills
+  repo --> tracker[.agents/skills/tracker/]
+  ext --> piqado[(piqado daemon + MCP 2.0)]
+  ext --> lsp[(Repo LSP stdio server)]
+```
+
+### Onion Architecture and Strict CQRS
+
+Extensions follow a class-free Onion + CQRS design split cleanly into **queries** (side-effect-free reads) and **commands** (`void` / `Promise<void>` mutations with no domain return values):
+
+```
+extensions/
+  lib/shared.ts                       # Shared helpers outside pi.extensions (agent dir, subagent detection, UTF-8 slicing, atomic JSON)
+  outputty/                           # Unified workspace UI, piqado sync, guard, and persistent steering
+    domain/                           # Pure functions, state invariants, layout geometry, guard predicates
+      types.ts questions.ts todos.ts steering.ts guard.ts panel.ts
+    adapters/                         # External I/O boundaries (HTTP/SSE/MCP daemon client, disk/git steering store)
+      piqado-client.ts steering-store.ts
+    services/                         # Class-free { queries, commands } factories + slash-command router
+      questions-service.ts todos-service.ts steering-service.ts panel-service.ts commands.ts
+    index.ts                          # Composition root wiring pi hooks, tools, shortcuts, and TUI widgets
+  *.ts                                # Single-concern root extensions built on { queries, commands } factories
+```
+
+- **Domain (`domain/`)**: pure TypeScript with zero filesystem, network, process, or `ExtensionAPI` dependencies.
+- **Adapters (`adapters/`)**: isolate HTTP/SSE/MCP calls (`piqado-client.ts`), git common-dir resolution and steering persistence (`steering-store.ts`), and JSON-RPC LSP stdio (`typescript-server.ts`). Mutations under `commands` return `Promise<void>` and record receipts exposed under `queries`.
+- **Services (`services/`) & root extension factories**: return `{ queries, commands }` plain objects (zero `class` declarations). Callers dispatch a command, then read updated state from `queries`.
+- **Composition roots (`index.ts` and root `export default` factories)**: register `pi.on(...)` event handlers, tools, commands, and shortcuts and hold no domain logic.
+
+### Repo- and Model-Agnostic Setup (`.pi/setup.json`)
+
+`skills/build/scripts/lib/setup.ts` loads `<repo>/.pi/setup.json` (deep-merged with optional gitignored `.pi/setup.local.json`) and falls back to marker detection when unconfigured. Everything repo-specific is configured there:
+
+- **`ecosystem`, `worktree.link`, `env`**: runtime binaries, `PATH` prepends, and symlinked worktree caches (such as `node_modules`).
+- **`sourceRoots`, `docsRoots`, `codingBar`, `skills`**: source/doc roots, coding standards (`code.md`, `prd.md`, `trd.md`, `glossary.md`), and review playbook pointers.
+- **`test`, `checks`, `lintExtensions`, `typecheckExtensions`**: `format`, `formatCheck`, `lintOne`, `typecheck`, `testTargeted`, `testRelated`, and `bootstrapHint` command templates.
+- **`lsp`**: language server command (defaulting to TypeScript 7 `tsc --lsp --stdio`) and served extensions.
+- **`models` and `agents`**: optional overrides per session role (`build`, `plan`, `research`, `prototype`, `orchestrator`, `classify`, `autoReplan`) and subagent role (`reviewer`, `reviewer-neon`, `oracle`, `scout`), plus shared `agents.rules` and `agents.oracleMaxRulings`. When omitted, sessions and subagents inherit your active `pi` model.
+- **`limits`**: `compactAtTokens`, `compactPromptMaxBytes`, and `toolOutputMaxBytes`.
+
+## Extensions
+
+All 9 extensions listed under `package.json` `pi.extensions` (plus helper modules kept out of `pi.extensions` so `pi` never tries to load them as entrypoints):
+
+1. **`extensions/outputty/index.ts`** - Unified Questions / Todos / Steering workspace extension backed by `piqado` over HTTP, SSE, and MCP 2.0 (`86400s` tool timeout):
+   - Renders one tabbed above-editor widget (`Questions`, `Todos`, `Steering`) with orange attention indicators, clickable question answer checkboxes, inline `#Q<n>` replies, `Ctrl+Shift+E` (toggle runtime steps), and `Ctrl+Shift+H` (toggle finished todos).
+   - Registers the `steer_session` tool and `/steer` command, persisting steering rules outside the repo (`~/.pi/agent/steering/`) and propagating orchestrator/worktree rules across compactions, child worktrees, and `PI_SUBAGENT_CHILD` subagents.
+   - Registers `/piqado` (`status`, `open`, `task`, `todo`, `sync`, `skills`, `archive`, `context`) and `/todos`.
+   - Enforces the open-question execution guard across `tool_call` and `before_agent_start`, blocking mutating tools while blocking questions remain open.
+
+2. **`extensions/builder-runs.ts`** - Build guardrails and repo setup injection:
+   - Blocks inline `read` of `skills/plan/SKILL.md` once a build session starts, pointing straight at `skills/herdr/scripts/session.ts plan`.
+   - Suppresses `pi-advisor-flow` review prompts and blocks `ask_advisor` inside build sessions.
+   - Caps `oracle` ruling calls per ticket (`agents.oracleMaxRulings` or `OUTPUTTY_MAX_ORACLE_RULINGS`, default `1`; never counts headless `auto` re-planning).
+   - Refuses running tests, typechecks, linters, or formatters through `bg_run` and blocks exit-code masking (`|| true`, `; true`, `| grep -v`).
+   - Injects repo `.pi/setup.json` `models`, `thinking`, and `agents.<role>.rules` on `Agent` calls and `agents.rules` into `before_agent_start`.
+
+3. **`extensions/context-cap.ts`** - Context-cap compaction manager:
+   - Registers `compact_session` to compact context before starting a distinct ticket (skipping compaction between stack layers of the same ticket) with automatic wake-up resume messages.
+   - Auto-compacts settled turns past `.pi/setup.json` `limits.compactAtTokens` / `OUTPUTTY_CONTEXT_CAP` (default `750000`) with a `120000` ms cooldown, deferring while background subagents or open blocking questions exist.
+   - Bounds oversized compaction payloads via pure `buildCompactionPreparation` + void `applyCompactionPreparation` when `provider === "antigravity"` (default `155000` bytes) or `limits.compactPromptMaxBytes` is set.
+
+4. **`extensions/lsp.ts`** - Repo-configured LSP navigation and post-edit diagnostics (backed by `extensions/typescript-server.ts` and `extensions/symbol-searches.ts`):
+   - Registers the `lsp` tool (`find`, `symbols`, `def`, `refs`, `impls`, `hover`, `callers`, `callees`) by symbol name using `.pi/setup.json` `lsp` (defaulting to TypeScript 7 `tsc --lsp`).
+   - Syncs edited/written files and appends newly introduced or remaining LSP diagnostics directly to `edit` and `write` results.
+   - Enriches `bash` symbol searches (`rg` / `grep`) with `lsp` declaration hints.
+
+5. **`extensions/file-changes.ts`** - Extended file read/write/edit tools:
+   - Adds 1-based line numbers to `read` output and strips built-in `read` / `write` / `edit` prompt guidelines.
+   - Extends `edit` with `startLine`/`endLine`, `from`/`to` range blocks, and `replaceAll` on top of exact `oldText`.
+   - Runs the repo's `.pi/setup.json` `checks.lintOne` command after `edit` / `write` when the file extension matches `lintExtensions`.
+
+6. **`extensions/bash-output.ts`** - Tool output cap and read-budget tracker:
+   - Keeps `bash`, `codemode`, and `read` outputs inline within `.pi/setup.json` `limits.toolOutputMaxBytes` (default `8500` bytes).
+   - Preserves failure lines inline and writes full overflowing `bash`/`codemode` logs to `<tmpdir>/pi-bash-output/`.
+   - Emits non-blocking cumulative read-budget warnings starting at `350000` bytes (`READ_BUDGET_WARN_BYTES`).
+
+7. **`extensions/tool-activity.ts`** - Opt-in hidden tool activity display:
+   - Toggled via `Ctrl+Shift+O` or `/tool-activity` (`toggle`, `hide`, `show`, `status`) and persisted in `~/.pi/agent/settings.json` (`hideToolActivity`).
+   - Hides model-initiated tool calls, streaming arguments, tool results, errors, and tool images while keeping assistant text visible, revealing collapsed entries when toggled back on.
+
+8. **`extensions/respond.ts`** - Live mid-work progress bridge (`respond` tool):
+   - Registers `respond` and the `outputty-agent-update` renderer so main agents and in-process background subagents (`reviewer`, `reviewer-neon`, `oracle`, `scout`) can emit live status updates without ending their turn.
+
+9. **`extensions/links.ts`** - Global rule link bootstrapper:
+   - Symlinks `~/.pi/agent/AGENTS.md` -> `system/rules.md` and `~/.pi/agent/rules.json` -> `templates/rules.json` before context loading if those paths are unoccupied.
+
+## Core Workflow
+
+```mermaid
+flowchart LR
+  you([you]) --> plan[plan session]
+  plan -->|ticket| tracker[(repo tracker)]
+  tracker --> build[build session, builds & fixes inline]
+  build -->|parallel Agent calls| specialists[reviewer / reviewer-neon subagents]
+  specialists -->|grouped wakeup| build
+  build -.->|HALT / auto re-plan| oracle[oracle subagent]
   oracle -.->|ruling / PLANNED| build
-  build -->|READY| orch[orchestrator<br/>Hydrogen]
+  build -->|READY| orch[orchestrator]
   orch -->|GO-AHEAD| build
   build -.->|ask| you
 ```
 
-### The pieces
-
-- **pi** is the agent in every Herdr pane and every subagent; `@tintinweb/pi-subagents` runs the `reviewer`, `oracle`, and `scout` agents from `agents/` natively via `package.json`'s `pi.subagents.agents`, always in the background with `defaultJoinMode: "smart"` so parallel reviewers wake the build session once as a group and never hit Antigravity's 180 s MCP deadline. Interactive sessions read outputty's rules from `~/.pi/agent/AGENTS.md`, a link to `system/rules.md`, which carry four working habits (goal first, settle by running, prove it works, encode repeated corrections) and concise reply/code rules. `extensions/todo.ts` (backed by XState v5 state machines, reusable components, and distinct pages under `extensions/todo/`) provides a built-in hierarchical `todo` tool, live mid-work `respond` tool (allowing both main agents and running subagents to post live chat updates without ending their turn), `/todos` modal app (`TaskListPage` and `TaskDetailPage`), and clickable `aboveEditor` tree overlay (`OverlayPage`, `Ctrl+Shift+T` or click heading to collapse, `Ctrl+Shift+E` or click `[▾ steps]` to collapse runtime steps) supporting planned tasks/subtasks (`parentId`, `subtasks[]`, `ticket`/`layer`/`plan`/`ruling`/`research`) vs collapsible runtime steps (`steps[]`, `step`, nested `review`/`fix`), blockable tickets (`blockedBy` + external `blockedReason`, highlighted green when active, yellow when pending/unblocked, gray when blocked or completed), descendant rollup counts `(done/total)`, in-process parent-child session bridging (`respond` and bridged `todo`), and session-branch persistence across compaction and reload. `extensions/context-cap.ts` provides `compact_session` and enforces session compaction before starting a new ticket (never between stack layers of the same ticket), alongside the `OUTPUTTY_CONTEXT_CAP` auto-compaction guard. `extensions/file-changes.ts` gives `edit` `replaceAll` for the same change in many places and `from`/`to` to replace a block without quoting it, and strips built-in `read`/`write`/`edit` prompt guidelines. `extensions/builder-runs.ts` blocks inline `read` of `skills/plan/SKILL.md` once a build or ticket session starts, pointing straight at `session.mjs plan` so planning stays in its own Herdr tab. `extensions/bash-output.ts` keeps `bash`, `codemode`, and `read` outputs inline below Antigravity's truncation cutoff (8.5 KB) with outline-first large-file reads and read-budget warnings. `extensions/tool-activity.ts` adds opt-in hidden tool activity mode (`hideToolActivity` in `~/.pi/agent/settings.json`, toggled with `Ctrl+Shift+O` or `/tool-activity`), hiding model-initiated tool calls, results, errors, and tool images while keeping assistant text visible and revealing collapsed activity on demand. After each TypeScript `edit` or `write`, `extensions/lsp.ts` asks the repo's TypeScript 7 server about the file and the files that import it, and the result ends with the errors the change added, else the ones left, else that there are none. Each session loads its skills from `skills/`. `pi update` updates both.
-- **Path rules** come from `@tigorhutasuhut/pi-rules`, which reads `~/.pi/agent/rules/` and `.pi/rules/`. `templates/rules.json` keeps Claude Code's user and repo `.claude/rules/` out of pi; TypeScript rules load through the `typescript` skill.
-- **The `lsp` tool** navigates TypeScript by symbol name: `lsp({ action: "refs", file: "src/engine.ts", name: "stateFor" })` lists every call site as `file:line:column`, tests included; `find`, `symbols`, `def`, `impls`, `hover`, `callers` and `callees` work the same way. It asks the repo's own TypeScript 7 server, `node_modules/.bin/tsc --lsp`, else the global one from `npm install -g typescript@7` in a worktree with no node_modules yet, started on the first call and kept for the session. A `bash` search for one symbol, such as `rg -n 'stateFor\(' src`, ends with `lsp: stateFor is declared at src/engine.ts:1:17  function stateFor(name: string): string`, and a search for text is left as it came back. Every session's rules send symbol lookups to the language server for the code's language, `lsp` for TypeScript and JavaScript, and keep `rg` for text and for languages with no server.
-- **Herdr** holds the sessions: one tab per plan, research or prototype session, and an agents tab with the orchestrator and the build sessions. `skills/herdr/scripts/session.mjs` starts each one in its own worktree under `.worktrees/`.
-- **Models** run on Gemini Neon and Hydrogen through Google Antigravity (`@estebanforge/pi-antigravity-bridge`); `pi-claude-bridge` stays installed if you also use Claude manually in pi.
-- **The tracker** is each repo's own `tracker` skill, which `/skill:init` copies from `templates/skills/tracker/` into the repo's `.agents/skills/tracker/`; pi loads it once you trust the repo. The template files tickets as GitHub issues, each labelled `feature:<slug>` for the feature branch it targets, so a build takes only its feature's tickets and you filter them with `gh issue list --label feature:<slug>`; there is no project board. It can be edited per repo.
-- **GitHub** holds the work as PRs.
-
-### A build
-
-A build session runs `/skill:build` with the tickets it names, or every buildable ticket when it names none; you add tickets by naming them. It processes tickets sequentially in the same session, tracking the full queue, layers, parallel reviews, rulings, fixes, and re-planning in the hierarchical `piqado` todo tree (`todo_manage`), compacting the session before starting each new ticket (never between stack layers of the same ticket), unwrapping each into its own worktree, building and fixing inline, and moving to the next ticket once merged. GitHub shows the progress: a claimed ticket is assigned, a merged one is closed with its PR. The session writes to you only to answer a question or to ask one that needs you via `ask`.
-
-1. The session takes the tickets, picks them in dependency-safe order (`pick.mjs`), and seeds `todo_manage` with one `kind: "ticket"` root per queued ticket.
-2. Before starting a new ticket (skipping compaction between stack layers `--layer <k>` of the same ticket), the session calls `compact_session` so each new ticket begins on a clean compacted context (`extensions/context-cap.ts` also blocks unwrapping a distinct ticket until compaction runs). Then `unwrap.mjs` runs `drift.mjs` (verifying its plan was read on the branch the build starts from and every path it read at its draft commit still exists; a stale ticket goes back to planning before any code is written), classifies it with `classify.mjs` (Hydrogen), claims it, and creates its worktree. A ticket is one PR, its tests included, unless it is labelled `stack` or the estimate passes 1000 lines; a larger change stacks in the fewest layers of about 600 lines. Each layer is rated `simple`, `standard` or `high`, and added as `kind: "layer"` subtasks in `todo_manage`.
-3. The build session builds each layer inline in that worktree, saving the ticket once to `tmp/ticket-<n>.md`, working incrementally, following existing repo patterns, and running only targeted tests while editing.
-4. Before its review, the build session runs the repo's typecheck once, runs `vitest related` over its branch diff once, pushes (the repo's pre-push hook checks format and lint), checks its own diff (no old names left, PR body rewritten from code), and opens its PR. It then reads the repo's `.pi/skills/review/SKILL.md`, pre-fetches shared PR/ticket/diff context into `/tmp/`, adds concurrent `kind: "review"` subtasks in `todo_manage`, and spawns parallel read-only `reviewer` subagents (`Agent({ subagent_type: "reviewer", ... })`, one per `.pi/skills/review-<axis>/SKILL.md`; they edit nothing and create no todo items). When the grouped completion wakes it, the build session independently validates and deduplicates the findings, creates an individual `kind: "fix"` todo step for each surviving finding, fixes clear bugs and local `prd.md`, `trd.md`, or `glossary.md` violations directly (one commit per fix step, targeted tests on review-fix files, no re-review), and settles routine questions itself from `blocked.md` section 1; it escalates to `oracle` only as a rare last resort on unresolved cross-cutting HALT conflicts or `REACHES` risks. A `simple` layer below a stack's top skips review and the next layer's review reads its diff too.
-5. Once the review passes (or its ruling is applied) and fixes are pushed, the build session merges its PR into the feature branch via `layer.mjs merge` (a stack's top layer merges the whole stack), posts the PR report, updates `ledger.mjs`, notifies `<repo>-orchestrator` with `READY`, completes the ticket's `todo_manage` node (`complete_children: true`), and continues to the next ticket. On `STOP`, it leaves the PR open for the user.
-
-### Models
-
-- **Build session (builds, reviews synthesis, fixes, merges)**: `antigravity/gemini-4-neon` (`medium` thinking); **orchestrator**: `antigravity/gemini-4-hydrogen`.
-- **Specialist reviewers (`agents/reviewer.md`)**: `antigravity/gemini-4-hydrogen:medium` (read-only, background, one per `.pi/skills/review-*/SKILL.md`, spawned directly in parallel; create no `todo` items).
-- **Oracle (`agents/oracle.md`)**: `antigravity/gemini-4-neon:high` (rare last-resort escalation only — target `0` calls on most tickets, capped at `1` ruling call per ticket by `extensions/builder-runs.ts` — for unresolved cross-cutting HALT/`prd.md`/`trd.md` conflicts, twice-failed blockers, and headless `auto` re-planning).
-- **Plan & research sessions**: `antigravity/gemini-4-neon` (`high` thinking for research).
-- **Classifiers, scouts (`agents/scout.md`) & prototype sessions**: `antigravity/gemini-4-hydrogen` (`medium` thinking for scouts).
-
-### Questions
-
-The build session settles routine questions itself from the ticket, `prd.md`, `trd.md`, `glossary.md`, sibling code, and following open tickets, and asks the user directly via `ask` (`mcp__piqado__ask`) from [`piqado`](https://github.com/outputty/piqado#readme) when a choice clearly changes what you see or ship. Only when a blocking conflict contradicts ticket **Decisions**, may reach merged code or another open ticket (`REACHES`), or fails twice after two real diagnoses does it escalate to `oracle` (Neon high, capped at `1` ruling call per ticket).
+1. **Plan (`/skill:plan` / `/skill:herdr plan`)**: interviews on undecided product choices, proves every **Done when** check on Base, and files a ticket into the repo's tracker (`.agents/skills/tracker/`).
+2. **Unwrap (`skills/build/scripts/unwrap.ts`)**: picks buildable tickets in path-disjoint order (`pick.ts`), checks `drift.ts` against the draft commit, classifies complexity/layers (`classify.ts`), claims the ticket, and creates its worktree under `.worktrees/`.
+3. **Build & Check (`/skill:build`)**: compacts before each new ticket (never between stack layers), implements incrementally against `system/code.md` + repo specs, runs configured typecheck/tests once before review, and opens a PR.
+4. **Parallel Review & Merge**: reads `.pi/skills/review/SKILL.md`, bundles context with `review-prep.ts`, spawns parallel read-only `reviewer` (or `reviewer-neon`) subagents (`allowed_subagents: none`), validates and fixes surviving findings with one commit per `fix` todo, verifies `HEAD` receipts (`verify.ts`), merges via `layer.ts merge`, and updates `ledger.ts`.
 
 ## Configuration
 
-Subagents run in the background through `@tintinweb/pi-subagents`, configured in `~/.pi/agent/subagents.json` (`backgroundByDefault: true`, `defaultJoinMode: "smart"`, `workflowsEnabled: false`, `schedulingEnabled: false`, `maxSubagentDepth: 2`, `maxConcurrentNested: 0`, `toolDescriptionMode: "compact"`, `fallbackSubagent: "none"`, `widgetMode: "off"` so only the clickable below-editor FleetView renders). Antigravity runs through `@estebanforge/pi-antigravity-bridge`, which bridges Pi's active tools over a local loopback MCP server so file reads/edits route through Pi's `read`/`write`/`edit` tools with live progress and diffs. Claude Code would otherwise bring its own plugins, skills and output style into every Claude turn; safe mode keeps them out, in `~/.pi/agent/auth.json`:
+Subagents run through `@tintinweb/pi-subagents` configured in `~/.pi/agent/subagents.json` (`backgroundByDefault: true`, `defaultJoinMode: "smart"`, `workflowsEnabled: false`, `schedulingEnabled: false`, `maxSubagentDepth: 2`, `maxConcurrentNested: 0`, `toolDescriptionMode: "compact"`, `fallbackSubagent: "none"`, `widgetMode: "off"`). Safe mode for `claude-bridge` lives in `~/.pi/agent/auth.json`:
 
 ```json
 { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
 ```
 
-`/skill:init` checks these with `skills/init/scripts/check.mjs` and, on your yes, adds the missing entries with `check.mjs --write`, which keeps a `.bak` of each file it changes and leaves an entry you set differently.
+`/skill:init` inspects machine config with `skills/init/scripts/check.ts` and writes missing defaults with `check.ts --write` (creating `.bak` backups and preserving custom settings).
 
-- `OUTPUTTY_CONTEXT_CAP` - optional, default `200000`. A session that settles with more context tokens than this compacts, so a long-lived sequential build session re-reads at most about the cap on each turn. A model whose window is at or under the cap keeps pi's own threshold.
-- Unified `outputty` widget (`extensions/outputty/`): single tabbed bar above the editor for `Questions`, `Todos`, and `Steering` (`Ctrl+Shift+E` or `/piqado todo steps` collapses runtime steps; `/todos` lists todos; `/steer` manages rules; `/piqado open` opens the `piqado` TUI).
-- `OUTPUTTY_MAX_ORACLE_RULINGS` - optional, default `1`. Maximum non-`auto` `oracle` ruling calls allowed per ticket in a build session (`extensions/builder-runs.ts`), keeping `oracle` a rare last resort.
-
-## How Claude and Antigravity load these skills
-
-Claude and Gemini Neon see these skills, and the rules, only inside pi. pi loads the skills from this package and the rules from `~/.pi/agent/AGENTS.md`, and puts both in its system prompt; both providers pass pi's prompt to the model, and the model opens a skill's `SKILL.md` with pi's own `read` tool.
-
-```bash
-pi -p --model antigravity/gemini-4-hydrogen "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, build, charts, documentation, herdr, plan, prototype, research, tracker, typescript
-
-pi -p --model antigravity/gemini-4-neon:medium "List the skills available to you"
-# wallaby-cli, pi-advisor-flow, build, charts, documentation, herdr, plan, prototype, research, tracker, typescript
-
-pi -p --model antigravity/gemini-4-hydrogen "Use the charts skill: read its SKILL.md and give its title and the tool you used"
-# # charts
-# Tool used: read
-```
-
-1. **pi** finds the skills through `package.json`'s `pi.skills`, and also picks up `~/.agents/skills/` and the skills other pi packages ship. `init` sets `disable-model-invocation: true`, so the model is not offered it; you run it as `/skill:init`.
-2. **Claude** runs as Claude Code through `pi-claude-bridge`: pi's whole prompt, skill list included, is appended to Claude Code's, and pi's tools reach it as `mcp__custom-tools__*`. Claude Code's own skills and plugins stay out because of `CLAUDE_CODE_SAFE_MODE` (see [Configuration](#configuration)); without it, the output style of a Claude Code plugin reached the model in testing.
-3. **Gemini Neon** runs through `@estebanforge/pi-antigravity-bridge` and Antigravity's ACP server, and gets the same list as Claude; Antigravity's own skills and plugins do not appear.
-4. **Outside pi**, neither loads them. `claude` reads `~/.claude/skills/` and its plugins, and `agy` reads `.agents/skills/`, `~/.agents/skills/` and `~/.gemini/config/plugins/`; this repo ships to neither. The skills also call tools only pi has: `Agent`, `todo_manage`, `ask`, `lsp`.
+- `OUTPUTTY_CONTEXT_CAP` - optional, default `750000` (overridden per repo by `.pi/setup.json` `limits.compactAtTokens`). Token threshold where settled sessions auto-compact.
+- `OUTPUTTY_MAX_ORACLE_RULINGS` - optional, default `1` (overridden per repo by `.pi/setup.json` `agents.oracleMaxRulings`). Maximum non-`auto` `oracle` ruling calls per ticket in a build session.
 
 ## Skills
 
-- **plan**: interviews you and files one ticket: its goal, your program once it ships, its **Done when** checks, the first of which runs your program, the **Decisions** the code does not settle, and the files it lands in. It settles by a spike what a run can settle and asks you only product calls, runs every check on the ticket's Base before filing, and skips the interview for a one- or two-file change with nothing to decide.
-- **Re-planning**: a `prd.md`/`trd.md`/`glossary.md` finding is ruled by `oracle` and fixed in the build, with the ruling recorded under the ticket's **Decisions**; a ticket goes back only when the ruling needs you or reaches past it, or when it drifted from its Base. `oracle` in `auto` mode then re-aligns it in four steps (load context, rewrite the lines that broke, prove on Base, update the ticket) with no subagents; only when it needs you does a Herdr plan tab open, asking just its open questions.
-- **build**: runs a build sequentially inline in the build session - picks and unwraps tickets, compacts before each new ticket, builds each layer incrementally to its **Done when** checks against `system/code.md` (and optional `<repo>/code.md`), runs typecheck + related tests once before review, fans out parallel `reviewer` subagents directly, validates and fixes findings under one consolidated `kind: "fix"` todo, and merges.
-- **init** (`/skill:init`, `/skill:init review`): one-time repo onboarding - verifies prerequisites and user config, copies templates and tracker, drafts `AGENTS.md`, `prd.md`, `trd.md`, and `glossary.md`, and generates the repo's direct-fanout `review` playbook in `.pi/skills/review/` (supporting both PR reviews and read-only folder audits) plus parallel specialist skills in `.pi/skills/review-*/`, proving them on a merged PR. A build starts no work until the repo has `.pi/skills/review/SKILL.md`.
+- **`init`** (`/skill:init`, `/skill:init review`) - detects repo tooling (`detect.ts`), validates machine config (`check.ts`), generates `.pi/setup.json` and an individual `.githooks/pre-commit` (`pre-commit.ts`), copies templates and `.agents/skills/tracker/`, drafts `AGENTS.md` / `prd.md` / `trd.md` / `glossary.md`, and generates `.pi/skills/review/` + specialist `.pi/skills/review-*/`.
+- **`plan`** - interviews on product decisions, runs spikes, verifies **Done when** checks on Base, and runs in headless `Auto mode` under `oracle` when a drifted or halted ticket only needs mechanical realignment.
+- **`build`** - orchestrates sequential ticket execution inside a build session across unwrap, incremental implementation, pre-review verification, parallel reviewer fanout, fixes, and merge.
+- **`herdr`** - opens and messages separate Herdr tabs/panes (`plan`, `build`, `research`, `prototype`, `orchestrator`) via `skills/herdr/scripts/session.ts`.
+- **`steer`** - persists confirmed workflow/process corrections outside the repo via `steer_session` and `/steer`.
+- **`typescript`** - TypeScript rules for validation, narrowing, TSDoc, and targeted tests.
+- **`research`**, **`prototype`**, **`documentation`**, **`charts`** - multi-agent repo research, isolated prototyping, Diátaxis doc authoring, and text-fence diagrams.
+- **`tracker`** (copied per repo from `templates/skills/tracker/`) - GitHub issue tracker scripts (`tickets.ts`) using `feature:<slug>` labels.
 
-The planning and review habits follow Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/main/pstack) in a lighter form: plan through runs, keep a ticket to its goal and checks, and keep only findings a run proves.
+## License
 
-- **herdr**: starts plan, build, research, prototype and orchestrator sessions.
-- **tracker** (per repo, from `templates/skills/tracker/`): lists, files, reads and moves tickets. `tickets.mjs file` files a settled ticket `ready` and one with open questions under **Assumptions** `needs-planning`, so a ticket a plan or build session settles needs no second plan session.
-- **typescript**: the TypeScript rules for building and reviewing TypeScript code.
-- **research**, **prototype**, **documentation**, **charts**.
+Unlicense

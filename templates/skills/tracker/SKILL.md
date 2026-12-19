@@ -10,15 +10,15 @@ Tickets are GitHub issues; there is no project board. Every session files, reads
 ## 1. File, read and change tickets with these commands
 
 - Follow `.github/ISSUE_TEMPLATE/task.md` for a ticket body, one paragraph per line.
-- List the open, unparked tickets in build order: `node references/tickets.mjs list` (from this skill's folder), and one feature's alone with `--feature feature/<slug>`. Read one with its comments, open blockers, base and draft commit: `tickets.mjs read <n>`.
-- File: `node references/tickets.mjs file --title "<title>" --body-file tmp/issue.md --feature feature/<slug> [--blocked-by <n>,<m>] [--stack]`, with the body in the template's whole shape and `--feature` the feature branch the ticket targets: it labels the ticket `feature:<slug>`, so `gh issue list --label feature:<slug>` filters by it. It labels the ticket `ready` when nothing is left under **Assumptions**, `needs-planning` when its open questions are listed there, and refuses a stub: a settled ticket needs its **Done when** checks. Never file with `gh issue create` directly. `--stack` only for a ticket the user opted into a stack.
-- Label an existing ticket with its feature: `tickets.mjs tag <n> --feature feature/<slug>`.
+- List the open, unparked tickets in build order: `node references/tickets.ts list` (from this skill's folder), and one feature's alone with `--feature feature/<slug>`. Read one with its comments, open blockers, base and draft commit: `tickets.ts read <n>`.
+- File: `node references/tickets.ts file --title "<title>" --body-file tmp/issue.md --feature feature/<slug> [--blocked-by <n>,<m>] [--stack]`, with the body in the template's whole shape and `--feature` the feature branch the ticket targets: it labels the ticket `feature:<slug>`, so `gh issue list --label feature:<slug>` filters by it. It labels the ticket `ready` when nothing is left under **Assumptions**, `needs-planning` when its open questions are listed there, and refuses a stub: a settled ticket needs its **Done when** checks. Never file with `gh issue create` directly. `--stack` only for a ticket the user opted into a stack.
+- Label an existing ticket with its feature: `tickets.ts tag <n> --feature feature/<slug>`.
 - Set dependencies with `--blocked-by` and `--blocking` (50 per issue), or on an existing ticket `gh issue edit <n> --add-blocked-by <m>` and `--remove-blocked-by <m>`.
 - List open blockers: `gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by --jq '.[] | select(.state == "open") | .number'`
-- Claim: `tickets.mjs claim <n>`. Release: `gh issue edit <n> --remove-assignee @me`.
-- Send a ticket back to planning: `tickets.mjs send-back <n> --why "…" --what "…"`, which posts the `needs-planning:` comment with the Why and What, labels the ticket and releases it, and prints the plan prompt. It takes a Why and a What.
+- Claim: `tickets.ts claim <n>`. Release: `gh issue edit <n> --remove-assignee @me`.
+- Send a ticket back to planning: `tickets.ts send-back <n> --why "…" --what "…"`, which posts the `needs-planning:` comment with the Why and What, labels the ticket and releases it, and prints the plan prompt. It takes a Why and a What.
 - Reverse it with `gh issue edit <n> --remove-label needs-planning --remove-label parked --add-label ready`, which `/plan <n>` does.
-- Park a ticket with `tickets.mjs park <n>`, which keeps its other labels, and release it with `unpark <n>`.
+- Park a ticket with `tickets.ts park <n>`, which keeps its other labels, and release it with `unpark <n>`.
 - Set `stack` on an existing ticket only on the user's say: `gh issue edit <n> --add-label stack`, or `--remove-label stack`.
 - Call a ticket buildable only when every blocker is closed, whatever its label.
 
@@ -26,17 +26,17 @@ Tickets are GitHub issues; there is no project board. Every session files, reads
 
 On "what's next", "show me tickets" or "list tickets":
 
-1. **Print the features with a buildable ticket now.** Run `tickets.mjs features` and print its features in the shape of [references/list.md](references/list.md): the features with a buildable ticket now, the most buildable first, and the count of features with none.
+1. **Print the features with a buildable ticket now.** Run `tickets.ts features` and print its features in the shape of [references/list.md](references/list.md): the features with a buildable ticket now, the most buildable first, and the count of features with none.
 2. **Hand a picked feature to the build loop case per the `herdr` skill with `--feature feature/<slug>`.** It builds that feature's buildable tickets.
 
 On "show the tickets of <feature>":
 
-1. **List that feature's open, unparked tickets.** List them with `tickets.mjs list --feature feature/<slug>`, their open blockers and each ticket's PRs (`gh pr list --state all --search "#<n>" --json number,title,state,isDraft,mergeable`), and print them in the shape of [references/list.md](references/list.md).
+1. **List that feature's open, unparked tickets.** List them with `tickets.ts list --feature feature/<slug>`, their open blockers and each ticket's PRs (`gh pr list --state all --search "#<n>" --json number,title,state,isDraft,mergeable`), and print them in the shape of [references/list.md](references/list.md).
 2. **Order buildable tickets first, then `priority:high`, unlabelled and `priority:low`.** Newest first within a tier.
 3. **Follow a ticket's line with the before/after its body shows, copied from the body.**
 4. **Hand a pick to its own session per the `herdr` skill.** The build case with `--ticket <n> --feature <branch>`, or the plan case with `plan --ticket <n>` for a `needs-planning` pick, which carries the Why and What from the ticket.
 
-On "show parked tickets", run `tickets.mjs list --parked`, and hand a pick to the plan case with `plan --ticket <n>`.
+On "show parked tickets", run `tickets.ts list --parked`, and hand a pick to the plan case with `plan --ticket <n>`.
 
 On the user's "prototype", a buildable pick opens the prototype case with `/prototype <n>` instead.
 

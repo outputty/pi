@@ -20,12 +20,16 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { loadRepoSetup, matchesExtensions } from "../skills/build/scripts/lib/setup.ts";
+import { worktreeRootOf } from "./lib/shared.ts";
 import { cdTargetOf, searchedDir, searchedSymbols } from "./symbol-searches.ts";
-import { type Diagnostic, TypeScriptServer } from "./typescript-server.ts";
+import { type Diagnostic, type LanguageServer, startLanguageServer } from "./typescript-server.ts";
+
+export { worktreeRootOf };
 
 const ACTIONS = ["find", "symbols", "def", "refs", "impls", "hover", "callers", "callees"] as const;
 type Action = (typeof ACTIONS)[number];
@@ -68,7 +72,49 @@ interface CallHierarchyItem {
 }
 
 const TYPESCRIPT_FILES = ["*.ts", "*.tsx", "*.mts", "*.cts"];
-const SERVED_EXTENSION = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const DEFAULT_SERVED_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+
+interface LspProfile {
+  enabled: boolean;
+  command?: string[];
+  extensions: string[];
+  languageIds?: Record<string, string>;
+}
+
+interface LspSetupConfig {
+  command?: unknown;
+  extensions?: unknown;
+  languageIds?: unknown;
+}
+
+function lspProfileFor(repo: string): LspProfile {
+  const raw = loadRepoSetup(repo).lsp;
+  if (raw === false) return { enabled: false, extensions: [] };
+  if (raw && typeof raw === "object") {
+    const cfg = raw as LspSetupConfig;
+    const extensions =
+      Array.isArray(cfg.extensions) && cfg.extensions.length > 0
+        ? cfg.extensions.filter((e): e is string => typeof e === "string")
+        : DEFAULT_SERVED_EXTENSIONS;
+    const command =
+      Array.isArray(cfg.command) && cfg.command.length > 0
+        ? cfg.command.filter((c): c is string => typeof c === "string")
+        : undefined;
+    const languageIds =
+      cfg.languageIds && typeof cfg.languageIds === "object" ? (cfg.languageIds as Record<string, string>) : undefined;
+    return {
+      enabled: true,
+      ...(command?.length ? { command } : {}),
+      extensions,
+      ...(languageIds ? { languageIds } : {}),
+    };
+  }
+  return { enabled: true, extensions: DEFAULT_SERVED_EXTENSIONS };
+}
+
+function globsFor(extensions: string[]): string[] {
+  return extensions.length > 0 ? extensions.map((ext) => (ext.startsWith("*") ? ext : `*${ext}`)) : TYPESCRIPT_FILES;
+}
 
 /** Returns `file:line:column`, 1-based and relative to the repo, for a uri and a range. */
 function placeOf(repo: string, uri: string, range: Range): string {
@@ -88,188 +134,193 @@ function flattenSymbols(symbols: DocumentSymbol[]): DocumentSymbol[] {
   return symbols.flatMap((symbol) => [symbol, ...flattenSymbols(symbol.children ?? [])]);
 }
 
-/** Returns the repo's TypeScript files that mention `name` as a whole word, so the server sees them. */
-function filesMentioning(repo: string, name: string): string[] {
-  const search = spawnSync("git", ["grep", "-l", "-w", "-F", "-e", name, "--", ...TYPESCRIPT_FILES], {
+/** Returns the repo's served source files that mention `name` as a whole word, so the server sees them. */
+function filesMentioning(repo: string, name: string, extensions: string[] = TYPESCRIPT_FILES): string[] {
+  const search = spawnSync("git", ["grep", "-l", "-w", "-F", "-e", name, "--", ...globsFor(extensions)], {
     cwd: repo,
     encoding: "utf8",
   });
   return search.stdout.split("\n").filter(Boolean);
 }
 
-/** Returns one TypeScript file of the project, preferring src/, so a workspace search has a project loaded. */
-function anchorFile(repo: string): string {
-  const files = spawnSync("git", ["ls-files", "--", ...TYPESCRIPT_FILES], { cwd: repo, encoding: "utf8" })
+/** Returns one source file of the project, preferring src/, so a workspace search has a project loaded. */
+function anchorFile(repo: string, extensions: string[] = TYPESCRIPT_FILES): string {
+  const files = spawnSync("git", ["ls-files", "--", ...globsFor(extensions)], { cwd: repo, encoding: "utf8" })
     .stdout.split("\n")
     .filter(Boolean);
   const anchor = files.find((file) => file.startsWith("src/")) ?? files[0];
-  // A repo with no tracked TypeScript file has no project for the server to load.
-  if (!anchor) throw new Error("lsp found no tracked TypeScript file in " + repo);
+  if (!anchor) throw new Error("lsp found no tracked source file matching " + extensions.join(", ") + " in " + repo);
   return anchor;
 }
 
-/** Answers one lookup against a running server. */
-class Lookup {
-  private readonly server: TypeScriptServer;
+/** Creates a lookup service against a running language server using its `queries` and void `commands`. */
+function createLspLookupService(server: LanguageServer, profile: LspProfile = lspProfileFor(server.repo)) {
+  const at = async (file: string, name: string, firstUse: boolean) => {
+    server.commands.syncDocument(file);
+    const textDocument = { uri: server.queries.uriOf(file) };
+    const tree = ((await server.queries.request("textDocument/documentSymbol", { textDocument })) ??
+      []) as DocumentSymbol[];
+    const declared = flattenSymbols(tree).find((symbol) => symbol.name === name);
+    if (declared && !firstUse) return { textDocument, position: declared.selectionRange.start };
+    return { textDocument, position: firstUseOf(server.repo, file, name) };
+  };
 
-  constructor(server: TypeScriptServer) {
-    this.server = server;
-  }
-
-  async run(input: LspInput): Promise<string> {
-    if (input.action === "find") return this.find(required(input.name, "name"));
-    if (input.action === "symbols") {
-      const file = assertServedFile(required(input.file, "file"));
-      return this.symbols(file);
-    }
-    const name = required(input.name, "name");
-    if (input.file) {
-      const file = assertServedFile(input.file);
-      return this.runInFile(input.action, file, name);
-    }
-    const locations = await this.declarationLocations(name);
-    if (input.action === "def") return listPlaces(this.server.repo, locations);
-    const files = [
-      ...new Set(
-        locations
-          .map((location) => relative(this.server.repo, fileURLToPath((location.uri ?? location.targetUri)!)))
-          .filter((file) => SERVED_EXTENSION.test(file)),
-      ),
-    ];
-    if (files.length === 0) throw new Error("lsp found no declaration of '" + name + "'; pass file to resolve a use");
-    if (files.length === 1) return this.runInFile(input.action, files[0], name);
-    const results: string[] = [];
-    for (const file of files) {
-      const output = await this.runInFile(input.action, file, name);
-      if (output === "(none)") continue;
-      if (input.action === "hover") results.push(file + ":\n" + output);
-      else results.push(...output.split("\n"));
-    }
-    if (results.length === 0) return "(none)";
-    return input.action === "hover" ? results.join("\n\n") : [...new Set(results)].sort().join("\n");
-  }
-
-  private async runInFile(action: Exclude<Action, "find" | "symbols">, file: string, name: string): Promise<string> {
-    if (action === "refs") return this.refs(file, name);
-    if (action === "def") return this.locations("textDocument/definition", file, name, true);
-    if (action === "impls") return this.locations("textDocument/implementation", file, name, false);
-    if (action === "hover") return this.hover(file, name);
-    return this.calls(action, file, name);
-  }
-
-  private async declarationLocations(name: string): Promise<Location[]> {
-    this.server.open(anchorFile(this.server.repo));
-    const hits = ((await this.server.request("workspace/symbol", { query: name })) ?? []) as {
+  const declarationLocations = async (name: string): Promise<Location[]> => {
+    server.commands.syncDocument(anchorFile(server.repo, profile.extensions));
+    const hits = ((await server.queries.request("workspace/symbol", { query: name })) ?? []) as {
       name: string;
       location: Location;
     }[];
     return hits
-      .filter((hit) => hit.name === name && inRepo(this.server.repo, hit.location.uri!))
+      .filter((hit) => hit.name === name && inRepo(server.repo, hit.location.uri!))
       .slice(0, MAX_DECLARATIONS)
       .map((hit) => hit.location);
-  }
+  };
 
-  private async find(query: string): Promise<string> {
-    this.server.open(anchorFile(this.server.repo));
-    const hits = ((await this.server.request("workspace/symbol", { query })) ?? []) as {
-      name: string;
-      location: Location;
-    }[];
-    const lines = hits.map((hit) => listPlaces(this.server.repo, [hit.location]) + "  " + hit.name);
-    return lines.length ? lines.sort().join("\n") : "(none)";
-  }
-
-  /** Returns each declaration in the repo named exactly `name`, at most three, as `file:line:column  type`. */
-  async declarations(name: string): Promise<string[]> {
-    const locations = await this.declarationLocations(name);
-    const lines: string[] = [];
-    for (const location of locations)
-      lines.push(listPlaces(this.server.repo, [location]) + "  " + (await this.typeOf(location, name)));
-    return lines;
-  }
-
-  /** Returns the first line of the type the server shows for `name` at the declaration that starts at `location`. */
-  private async typeOf(location: Location, name: string): Promise<string> {
-    const file = relative(this.server.repo, fileURLToPath(location.uri!));
-    const textDocument = { uri: this.server.open(file) };
-    const position = nameAfter(join(this.server.repo, file), name, location.range!.start);
-    const result = (await this.server.request("textDocument/hover", { textDocument, position })) as {
+  const typeOf = async (location: Location, name: string): Promise<string> => {
+    const file = relative(server.repo, fileURLToPath(location.uri!));
+    server.commands.syncDocument(file);
+    const textDocument = { uri: server.queries.uriOf(file) };
+    const position = nameAfter(join(server.repo, file), name, location.range!.start);
+    const result = (await server.queries.request("textDocument/hover", { textDocument, position })) as {
       contents?: { value: string } | string;
     } | null;
     const contents = result?.contents;
     const text = typeof contents === "string" ? contents : (contents?.value ?? "");
     const code = text.match(/```\w*\n([\s\S]*?)```/)?.[1] ?? text;
     return code.replace(/\s+/g, " ").trim().slice(0, MAX_TYPE);
-  }
+  };
 
-  private async symbols(file: string): Promise<string> {
-    const uri = this.server.open(file);
-    const tree = ((await this.server.request("textDocument/documentSymbol", { textDocument: { uri } })) ??
-      []) as DocumentSymbol[];
+  const find = async (query: string): Promise<string> => {
+    server.commands.syncDocument(anchorFile(server.repo, profile.extensions));
+    const hits = ((await server.queries.request("workspace/symbol", { query })) ?? []) as {
+      name: string;
+      location: Location;
+    }[];
+    const lines = hits.map((hit) => listPlaces(server.repo, [hit.location]) + "  " + hit.name);
+    return lines.length ? lines.sort().join("\n") : "(none)";
+  };
+
+  const symbols = async (file: string): Promise<string> => {
+    server.commands.syncDocument(file);
+    const tree = ((await server.queries.request("textDocument/documentSymbol", {
+      textDocument: { uri: server.queries.uriOf(file) },
+    })) ?? []) as DocumentSymbol[];
     const lines: string[] = [];
-    const walk = (symbols: DocumentSymbol[], depth: number) =>
-      symbols.forEach((symbol) => {
+    const walk = (nodes: DocumentSymbol[], depth: number) =>
+      nodes.forEach((symbol) => {
         lines.push("  ".repeat(depth) + (symbol.selectionRange.start.line + 1) + "  " + symbol.name);
         walk(symbol.children ?? [], depth + 1);
       });
     walk(tree, 0);
     return lines.join("\n") || "(none)";
-  }
+  };
 
-  private async refs(file: string, name: string): Promise<string> {
-    // The server reports references only in files it has open, tests included, so open every file naming it.
-    for (const mention of filesMentioning(this.server.repo, name)) this.server.open(mention);
-    const params = { ...(await this.at(file, name, false)), context: { includeDeclaration: false } };
+  const refs = async (file: string, name: string): Promise<string> => {
+    for (const mention of filesMentioning(server.repo, name, profile.extensions)) {
+      server.commands.syncDocument(mention);
+    }
+    const params = { ...(await at(file, name, false)), context: { includeDeclaration: false } };
     return listPlaces(
-      this.server.repo,
-      ((await this.server.request("textDocument/references", params)) ?? []) as Location[],
+      server.repo,
+      ((await server.queries.request("textDocument/references", params)) ?? []) as Location[],
     );
-  }
+  };
 
-  private async locations(method: string, file: string, name: string, firstUse: boolean): Promise<string> {
-    const result = (await this.server.request(method, await this.at(file, name, firstUse))) ?? [];
-    return listPlaces(this.server.repo, [result].flat() as Location[]);
-  }
+  const locations = async (method: string, file: string, name: string, firstUse: boolean): Promise<string> => {
+    const result = (await server.queries.request(method, await at(file, name, firstUse))) ?? [];
+    return listPlaces(server.repo, [result].flat() as Location[]);
+  };
 
-  private async hover(file: string, name: string): Promise<string> {
-    const result = (await this.server.request("textDocument/hover", await this.at(file, name, false))) as {
+  const hover = async (file: string, name: string): Promise<string> => {
+    const result = (await server.queries.request("textDocument/hover", await at(file, name, false))) as {
       contents?: { value: string } | string;
     } | null;
     const contents = result?.contents;
     if (!contents) return "(none)";
     return typeof contents === "string" ? contents : contents.value;
-  }
+  };
 
-  private async calls(action: "callers" | "callees", file: string, name: string): Promise<string> {
-    // Callers live in other files, which the server reads only once they are open.
-    if (action === "callers") for (const mention of filesMentioning(this.server.repo, name)) this.server.open(mention);
-    const items = ((await this.server.request("textDocument/prepareCallHierarchy", await this.at(file, name, false))) ??
+  const calls = async (action: "callers" | "callees", file: string, name: string): Promise<string> => {
+    if (action === "callers") {
+      for (const mention of filesMentioning(server.repo, name, profile.extensions)) {
+        server.commands.syncDocument(mention);
+      }
+    }
+    const items = ((await server.queries.request("textDocument/prepareCallHierarchy", await at(file, name, false))) ??
       []) as CallHierarchyItem[];
     const method = action === "callers" ? "callHierarchy/incomingCalls" : "callHierarchy/outgoingCalls";
     const lines: string[] = [];
     for (const item of items) {
-      const calls = ((await this.server.request(method, { item })) ?? []) as {
+      const edges = ((await server.queries.request(method, { item })) ?? []) as {
         from?: CallHierarchyItem;
         to?: CallHierarchyItem;
       }[];
-      for (const call of calls) {
+      for (const call of edges) {
         const other = (call.from ?? call.to)!;
-        lines.push(placeOf(this.server.repo, other.uri, other.selectionRange) + "  " + other.name);
+        lines.push(placeOf(server.repo, other.uri, other.selectionRange) + "  " + other.name);
       }
     }
     return lines.length ? [...new Set(lines)].sort().join("\n") : "(none)";
-  }
+  };
 
-  /** Returns the request position of `name` in `file`: its first declaration, else (or for a definition) its first use. */
-  private async at(file: string, name: string, firstUse: boolean) {
-    const uri = this.server.open(file);
-    const textDocument = { uri };
-    const tree = ((await this.server.request("textDocument/documentSymbol", { textDocument })) ??
-      []) as DocumentSymbol[];
-    const declared = flattenSymbols(tree).find((symbol) => symbol.name === name);
-    if (declared && !firstUse) return { textDocument, position: declared.selectionRange.start };
-    return { textDocument, position: firstUseOf(this.server.repo, file, name) };
-  }
+  const runInFile = async (
+    action: Exclude<Action, "find" | "symbols">,
+    file: string,
+    name: string,
+  ): Promise<string> => {
+    if (action === "refs") return refs(file, name);
+    if (action === "def") return locations("textDocument/definition", file, name, true);
+    if (action === "impls") return locations("textDocument/implementation", file, name, false);
+    if (action === "hover") return hover(file, name);
+    return calls(action, file, name);
+  };
+
+  return {
+    queries: {
+      async lookup(input: LspInput): Promise<string> {
+        if (input.action === "find") return find(required(input.name, "name"));
+        if (input.action === "symbols") {
+          const file = assertServedFile(required(input.file, "file"), profile);
+          return symbols(file);
+        }
+        const name = required(input.name, "name");
+        if (input.file) {
+          const file = assertServedFile(input.file, profile);
+          return runInFile(input.action, file, name);
+        }
+        const foundLocations = await declarationLocations(name);
+        if (input.action === "def") return listPlaces(server.repo, foundLocations);
+        const files = [
+          ...new Set(
+            foundLocations
+              .map((location) => relative(server.repo, fileURLToPath((location.uri ?? location.targetUri)!)))
+              .filter((file) => matchesExtensions(file, profile.extensions)),
+          ),
+        ];
+        if (files.length === 0)
+          throw new Error("lsp found no declaration of '" + name + "'; pass file to resolve a use");
+        if (files.length === 1) return runInFile(input.action, files[0], name);
+        const results: string[] = [];
+        for (const file of files) {
+          const output = await runInFile(input.action, file, name);
+          if (output === "(none)") continue;
+          if (input.action === "hover") results.push(file + ":\n" + output);
+          else results.push(...output.split("\n"));
+        }
+        if (results.length === 0) return "(none)";
+        return input.action === "hover" ? results.join("\n\n") : [...new Set(results)].sort().join("\n");
+      },
+      async declarations(name: string): Promise<string[]> {
+        const foundLocations = await declarationLocations(name);
+        const lines: string[] = [];
+        for (const location of foundLocations) {
+          lines.push(listPlaces(server.repo, [location]) + "  " + (await typeOf(location, name)));
+        }
+        return lines;
+      },
+    },
+  };
 }
 
 /** Returns the position of `name` at or after `start` in `path`, where a declaration's keywords come first. */
@@ -452,26 +503,8 @@ export async function collectDiagnosticsWithinBudget(
 const MAX_SERVERS = 3;
 
 /**
- * Walks up from `targetPath` to the nearest git checkout or worktree root (`.git` directory or worktree pointer file),
- * or returns undefined when none exists.
- */
-export function worktreeRootOf(targetPath: string): string | undefined {
-  let dir =
-    existsSync(targetPath) && statSync(targetPath).isDirectory() ? resolve(targetPath) : dirname(resolve(targetPath));
-  while (true) {
-    if (existsSync(join(dir, ".git"))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
-  }
-}
-
-/**
- * Resolves the worktree/repo root and repo-relative TypeScript file an `edit` or `write` changes, or undefined for
+ * Resolves the worktree/repo root and repo-relative file an `edit` or `write` changes, or undefined for
  * any other call or non-project file.
- *
- * Handles inline builds where the session stays in `.worktrees/build-loop` while editing absolute paths inside a
- * sibling `.worktrees/ticket-<n>` worktree.
  */
 export function checkedTarget(cwd: string, toolName: string, input: { path?: unknown }): CheckedTarget | undefined {
   // Only edit and write change files; every other tool leaves them as they were.
@@ -481,51 +514,32 @@ export function checkedTarget(cwd: string, toolName: string, input: { path?: unk
   const abs = isAbsolute(raw) ? resolve(raw) : resolve(cwd, raw);
   const repo = worktreeRootOf(abs) ?? cwd;
   const file = relative(repo, abs);
-  // The server checks TypeScript files inside the repo/worktree; scratch files under tmp/ or node_modules are skipped.
-  if (
-    !CHECKED_FILE.test(file) ||
-    file.startsWith("..") ||
-    file.startsWith("tmp/") ||
-    file.split("/").includes("node_modules")
-  ) {
+  const profile = lspProfileFor(repo);
+  if (!profile.enabled) return undefined;
+  const matchesTarget = profile.command ? matchesExtensions(file, profile.extensions) : CHECKED_FILE.test(file);
+  if (!matchesTarget || file.startsWith("..") || file.startsWith("tmp/") || file.split("/").includes("node_modules")) {
     return undefined;
   }
   return { repo, file };
 }
 
-/** Ensures `file` is a TypeScript or JavaScript source file served by `tsc --lsp`. */
-function assertServedFile(file: string): string {
-  // tsc --lsp answers TypeScript and JavaScript; another language needs its own server, or rg.
-  if (!SERVED_EXTENSION.test(file))
-    throw new Error("lsp answers TypeScript and JavaScript files only; " + file + " needs its language's server or rg");
+/** Ensures `file` is served by the repo's configured LSP profile (defaults to TypeScript and JavaScript). */
+function assertServedFile(file: string, profile: LspProfile): string {
+  if (!profile.enabled) {
+    throw new Error("lsp is disabled for this repo in .pi/setup.json; use rg instead");
+  }
+  if (!matchesExtensions(file, profile.extensions)) {
+    const label = profile.command ? profile.extensions.join(", ") : "TypeScript and JavaScript";
+    throw new Error(`lsp answers ${label} files only; ${file} needs its language's server or rg`);
+  }
   return file;
 }
 
 /**
  * Resolves the target worktree/repo root and normalized repo-relative `file` for an `lsp` tool call.
- *
- * Accepts repo-relative paths (in `cwd` or `input.worktree`) as well as absolute or `../` sibling-worktree paths.
- * When a build-loop session has an `activeWorktree` from recent edits or `cd` commands and no explicit `worktree` or
- * absolute path is given, routes relative and name-only calls to that active worktree so stale `build-loop` checkouts
- * never mask ticket files.
  */
-export function resolveLspTarget(
-  cwd: string,
-  input: LspInput,
-  activeWorktree?: string,
-): { repo: string; input: LspInput } {
-  const useActive =
-    !input.worktree &&
-    Boolean(activeWorktree) &&
-    activeWorktree !== cwd &&
-    existsSync(activeWorktree!) &&
-    (basename(cwd) === "build-loop" ||
-      (Boolean(input.file) &&
-        !isAbsolute(input.file!) &&
-        !input.file!.startsWith("..") &&
-        !existsSync(join(cwd, input.file!)) &&
-        existsSync(join(activeWorktree!, input.file!))));
-  const baseRepo = input.worktree ? resolve(cwd, input.worktree) : useActive ? activeWorktree! : cwd;
+export function resolveLspTarget(cwd: string, input: LspInput): { repo: string; input: LspInput } {
+  const baseRepo = input.worktree ? resolve(cwd, input.worktree) : cwd;
   if (!input.file) {
     const repo = input.worktree ? (worktreeRootOf(baseRepo) ?? baseRepo) : baseRepo;
     return { repo, input };
@@ -539,88 +553,104 @@ export function resolveLspTarget(
   return { repo, input: { ...input, file } };
 }
 
-/** Returns a required input, or raises naming it. */
 function required(value: string | undefined, field: string): string {
-  // symbols needs file; every other action needs name.
   if (!value) throw new Error("lsp needs " + field + " for this action");
   return value;
 }
 
-/** Registers the `lsp` tool and stops each session's servers when it ends. */
-export default function orchestrateLsp(pi: ExtensionAPI): void {
-  const servers = new Map<string, Promise<TypeScriptServer>>();
+/** CQRS server pool and pre-edit diagnostics state split strictly into `queries` and void `commands`. */
+function createLspSessionService() {
+  const servers = new Map<string, Promise<LanguageServer>>();
   const before = new Map<string, { repo: string; files: string[]; errors: Map<string, Diagnostic[]> }>();
-  const diagCache = new Map<string, { gen: number; files: Map<string, { text: string; errors: Diagnostic[] }> }>();
-  const repoGen = new Map<string, number>();
-  const genOf = (repo: string) => repoGen.get(repo) ?? 0;
-  const bumpGen = (repo: string) => {
-    const next = genOf(repo) + 1;
-    repoGen.set(repo, next);
-    return next;
-  };
-  const readDiskText = (repo: string, file: string): string | undefined => {
-    const full = join(repo, file);
-    if (!existsSync(full)) return undefined;
-    try {
-      return readFileSync(full, "utf8");
-    } catch {
-      return undefined;
-    }
-  };
-  const READ_ONLY_BASH =
-    /^\s*(?:rg|grep|git\s+(?:status|diff|log|show|grep|branch|rev-parse)|ls|cat|head|tail|find|wc)\b/;
-  let activeWorktree: string | undefined;
-  const rememberWorktree = (repo: string, cwd: string) => {
-    if (repo !== cwd && existsSync(repo)) activeWorktree = repo;
-  };
-  const stopServer = (entry: Promise<TypeScriptServer>) => {
+  const stopServer = (entry: Promise<LanguageServer>) => {
     void entry.then(
-      (server) => server.stop(),
+      (server) => server.commands.stop(),
       () => undefined,
     );
   };
-  const evictStaleServers = (keepRepo: string) => {
-    const activeRepos = new Set<string>([keepRepo]);
-    for (const pending of before.values()) activeRepos.add(pending.repo);
-    for (const [repo, entry] of [...servers]) {
-      if (!activeRepos.has(repo) && !existsSync(repo)) {
+
+  return {
+    queries: {
+      hasServer: (repo: string) => servers.has(repo),
+      getServer: (repo: string) => servers.get(repo),
+      beforeSnapshot: (toolCallId: string) => before.get(toolCallId),
+    },
+    commands: {
+      touchServer(repo: string) {
+        const existing = servers.get(repo);
+        if (!existing) return;
         servers.delete(repo);
-        stopServer(entry);
-      }
-    }
-    while (servers.size > MAX_SERVERS) {
-      const oldest = [...servers.keys()].find((repo) => !activeRepos.has(repo));
-      if (!oldest) break;
-      const entry = servers.get(oldest)!;
-      servers.delete(oldest);
-      stopServer(entry);
-    }
+        servers.set(repo, existing);
+      },
+      startServer(repo: string, profile: LspProfile) {
+        const started = startLanguageServer(repo, {
+          command: profile.command,
+          languageIds: profile.languageIds,
+        }).catch((error: Error) => {
+          if (servers.get(repo) === started) servers.delete(repo);
+          throw error;
+        });
+        servers.set(repo, started);
+        const activeRepos = new Set<string>([repo]);
+        for (const pending of before.values()) activeRepos.add(pending.repo);
+        for (const [candidate, entry] of [...servers]) {
+          if (!activeRepos.has(candidate) && !existsSync(candidate)) {
+            servers.delete(candidate);
+            stopServer(entry);
+          }
+        }
+        while (servers.size > MAX_SERVERS) {
+          const oldest = [...servers.keys()].find((candidate) => !activeRepos.has(candidate));
+          if (!oldest) break;
+          const entry = servers.get(oldest)!;
+          servers.delete(oldest);
+          stopServer(entry);
+        }
+      },
+      recordBefore(toolCallId: string, snapshot: { repo: string; files: string[]; errors: Map<string, Diagnostic[]> }) {
+        before.set(toolCallId, snapshot);
+      },
+      deleteBefore(toolCallId: string) {
+        before.delete(toolCallId);
+      },
+      async stopAll() {
+        for (const entry of servers.values()) {
+          await entry.then(
+            (server) => server.commands.stop(),
+            () => undefined,
+          );
+        }
+        servers.clear();
+        before.clear();
+      },
+    },
   };
-  const serverFor = (repo: string) => {
-    const existing = servers.get(repo);
-    if (existing) {
-      servers.delete(repo);
-      servers.set(repo, existing);
-      return existing;
+}
+
+/** Registers the `lsp` tool and stops each session's servers when it ends. */
+export default function orchestrateLsp(pi: ExtensionAPI): void {
+  const { queries, commands } = createLspSessionService();
+
+  const ensureServer = async (repo: string): Promise<LanguageServer> => {
+    const profile = lspProfileFor(repo);
+    if (!profile.enabled) throw new Error("lsp is disabled for this repo in .pi/setup.json");
+    if (queries.hasServer(repo)) {
+      commands.touchServer(repo);
+      return queries.getServer(repo)!;
     }
-    // A start that fails is forgotten, so the next call starts again once the repo has its tsc.
-    const started = TypeScriptServer.start(repo).catch((error: Error) => {
-      if (servers.get(repo) === started) servers.delete(repo);
-      throw error;
-    });
-    servers.set(repo, started);
-    evictStaleServers(repo);
-    return started;
+    commands.startServer(repo, profile);
+    return queries.getServer(repo)!;
   };
   pi.registerTool({
     name: "lsp",
     label: "LSP",
     description:
-      "Navigates TypeScript and JavaScript code by symbol name through the repo's TypeScript 7 server (~100-200ms); other languages need their own server or rg: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. `file` is optional for def/refs/impls/hover/callers/callees when the symbol is declared in the repo. Results are file:line:column, 1-based.",
-    promptSnippet: "Navigate TypeScript code by symbol name (refs, callers, def, hover, find, symbols; file optional)",
+      "Navigates code by symbol name through the repo's configured language server (defaulting to TypeScript 7 for TS/JS, ~100-200ms); other languages use .pi/setup.json lsp or rg: find a declaration by name, a file's symbols, a symbol's definition, references, implementations, callers, callees and type. `file` is optional for def/refs/impls/hover/callers/callees when the symbol is declared in the repo. Results are file:line:column, 1-based.",
+    promptSnippet:
+      "Navigate code by symbol name via repo LSP (refs, callers, def, hover, find, symbols; file optional)",
     promptGuidelines: [
-      'Use lsp, not rg or grep, to find where a TypeScript symbol is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file\'s declarations (symbols). You can call lsp({ action: "refs", name: "myFn" }) or lsp({ action: "callers", name: "myFn" }) directly without knowing the file; pass file only for symbols or local disambiguation, and never pass a line or column. In another worktree, pass worktree or an absolute file path (or omit after editing/cd-ing into that worktree).',
-      "Trust what lsp returns: read only the lines it points to rather than searching again. Use rg for strings, logs, docs, config, regexes, and non-TypeScript files.",
+      'Use lsp, not rg or grep, to find where a symbol in a configured LSP language (TS/JS by default, or `.pi/setup.json` `lsp`) is declared (find, def), what uses it (refs, callers), what it calls (callees), what implements it (impls), its type (hover) and a file\'s declarations (symbols). You can call lsp({ action: "refs", name: "myFn" }) or lsp({ action: "callers", name: "myFn" }) directly without knowing the file; pass file only for symbols or local disambiguation, and never pass a line or column. In another worktree, pass worktree or an absolute file path.',
+      "Trust what lsp returns: read only the lines it points to rather than searching again. Use rg for strings, logs, docs, config, regexes, and non-LSP files.",
     ],
     parameters: Type.Object({
       action: Type.Union(
@@ -640,104 +670,56 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
       worktree: Type.Optional(
         Type.String({
           description:
-            "Worktree or repo directory to query when outside the session's cwd (optional when file is absolute or after working in that worktree)",
+            "Worktree or repo directory to query when outside the session's cwd (optional when file is absolute)",
         }),
       ),
     }),
     execute: async (_id, rawInput: LspInput, _signal, _onUpdate, ctx) => {
-      const { repo, input } = resolveLspTarget(ctx.cwd, rawInput, activeWorktree);
-      rememberWorktree(repo, ctx.cwd);
-      const text = await new Lookup(await serverFor(repo)).run(input);
+      const { repo, input } = resolveLspTarget(ctx.cwd, rawInput);
+      const server = await ensureServer(repo);
+      const text = await createLspLookupService(server).queries.lookup(input);
       return { content: [{ type: "text", text }], details: {} };
     },
   });
-  // Before the change runs, the errors in the file and its importers are what the change is measured against.
   pi.on("tool_call", async (event, ctx) => {
     const target = checkedTarget(ctx.cwd, event.toolName, event.input as { path?: unknown });
     if (!target) return;
-    rememberWorktree(target.repo, ctx.cwd);
     const files = [target.file, ...importersOf(target.repo, target.file)];
-    const currentGen = genOf(target.repo);
-    const cachedRepo = diagCache.get(target.repo);
-    const errors = new Map<string, Diagnostic[]>();
-    const uncached: string[] = [];
-    if (cachedRepo && cachedRepo.gen === currentGen) {
-      for (const each of files) {
-        const hit = cachedRepo.files.get(each);
-        const disk = hit ? readDiskText(target.repo, each) : undefined;
-        if (hit && disk !== undefined && hit.text === disk) errors.set(each, hit.errors);
-        else uncached.push(each);
-      }
-    } else {
-      uncached.push(...files);
-    }
-    if (uncached.length > 0) {
-      const server = await serverFor(target.repo).catch(() => undefined);
-      // A repo without TypeScript 7's tsc has no server; the edit goes on unchecked.
-      if (!server) return;
-      const fetched = await collectDiagnosticsWithinBudget(target.repo, uncached, (each) => server.diagnostics(each));
-      for (const [each, list] of fetched.errors) errors.set(each, list);
-      if (fetched.timedOut && !errors.has(target.file)) return;
-    }
-    const checkedFiles = files.filter((each) => errors.has(each));
-    before.set(event.toolCallId, { repo: target.repo, files: checkedFiles, errors });
+    const server = await ensureServer(target.repo).catch(() => undefined);
+    if (!server) return;
+    const fetched = await collectDiagnosticsWithinBudget(target.repo, files, (each) =>
+      server.queries.diagnostics(each),
+    );
+    if (fetched.timedOut && !fetched.errors.has(target.file)) return;
+    const checkedFiles = files.filter((each) => fetched.errors.has(each));
+    commands.recordBefore(event.toolCallId, { repo: target.repo, files: checkedFiles, errors: fetched.errors });
   });
-  // A text search for a symbol ends with where the symbol is declared and its type, the read that usually follows.
   const answerSearch = async (event: { input: Record<string, unknown>; isError: boolean }, cwd: string) => {
     const command = String(event.input.command ?? "");
-    const movedDir = cdTargetOf(command, cwd);
-    if (movedDir) {
-      const movedRepo = worktreeRootOf(movedDir);
-      if (movedRepo) rememberWorktree(movedRepo, cwd);
-    }
     const names = searchedSymbols(command);
-    // A search for no single symbol, or one that failed, is left as it came back.
     if (names.length === 0 || event.isError) return undefined;
     const searchDir = searchedDir(command, cwd);
     const repo = worktreeRootOf(searchDir) ?? (existsSync(searchDir) ? searchDir : cwd);
-    rememberWorktree(repo, cwd);
-    const server = await serverFor(repo).catch(() => undefined);
-    // A repo without TypeScript 7's tsc has no server to ask.
+    const server = await ensureServer(repo).catch(() => undefined);
     if (!server) return undefined;
-    const lookup = new Lookup(server);
+    const lookup = createLspLookupService(server);
     const declared = new Map<string, string[]>();
-    for (const name of names) declared.set(name, await lookup.declarations(name));
+    for (const name of names) declared.set(name, await lookup.queries.declarations(name));
     return searchReport(declared);
   };
   pi.on("tool_result", async (event, ctx) => {
     if (event.toolName === "bash") {
-      const command = String((event.input as { command?: unknown })?.command ?? "");
-      if (!READ_ONLY_BASH.test(command)) {
-        const movedDir = cdTargetOf(command, ctx.cwd) ?? ctx.cwd;
-        const repo = worktreeRootOf(movedDir) ?? ctx.cwd;
-        bumpGen(repo);
-      }
       const report = await answerSearch(event, ctx.cwd);
       return report ? { content: [...event.content, { type: "text", text: report }] } : undefined;
     }
-    if (event.toolName === "codemode") {
-      bumpGen(ctx.cwd);
-      return undefined;
-    }
-    const was = before.get(event.toolCallId);
-    before.delete(event.toolCallId);
-    // A call measured before it ran, that changed its file, is the one to report on.
+    const was = queries.beforeSnapshot(event.toolCallId);
+    commands.deleteBefore(event.toolCallId);
     if (!was || event.isError) return;
-    const server = await serverFor(was.repo);
-    const nextGen = bumpGen(was.repo);
+    const server = await ensureServer(was.repo);
     const { errors: afterErrors, timedOut } = await collectDiagnosticsWithinBudget(was.repo, was.files, (each) =>
-      server.diagnostics(each),
+      server.queries.diagnostics(each),
     );
     if (timedOut && !afterErrors.has(was.files[0])) return;
-    let cachedRepo = diagCache.get(was.repo);
-    if (!cachedRepo || cachedRepo.gen !== nextGen) {
-      cachedRepo = { gen: nextGen, files: new Map() };
-      diagCache.set(was.repo, cachedRepo);
-    }
-    for (const [each, list] of afterErrors) {
-      const disk = readDiskText(was.repo, each);
-      if (disk !== undefined) cachedRepo.files.set(each, { text: disk, errors: list });
-    }
     const checkedFiles = was.files.filter((each) => afterErrors.has(each));
     const fresh: Located[] = [];
     const remaining: Located[] = [];
@@ -749,13 +731,5 @@ export default function orchestrateLsp(pi: ExtensionAPI): void {
     const report = diagnosticReport(checkedFiles[0], checkedFiles.length - 1, fresh, remaining);
     return { content: [...event.content, { type: "text", text: report }] };
   });
-  pi.on("session_shutdown", async () => {
-    for (const entry of servers.values()) {
-      await entry.then(
-        (server) => server.stop(),
-        () => undefined,
-      );
-    }
-    servers.clear();
-  });
+  pi.on("session_shutdown", async () => commands.stopAll());
 }

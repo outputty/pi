@@ -1,0 +1,33 @@
+{
+  "ecosystem": "typescript",
+  "worktree": {
+    "link": ["node_modules"]
+  },
+  "env": {
+    "pathPrepend": ["node_modules/.bin"],
+    "node": true
+  },
+  "sourceRoots": ["extensions/", "skills/", "templates/"],
+  "test": {
+    "roots": ["__tests__/"],
+    "projects": [],
+    "extraArgs": []
+  },
+  "lintExtensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+  "typecheckExtensions": [".ts", ".tsx", ".mts", ".cts"],
+  "checks": {
+    "format": "prettier --write --ignore-unknown {files}",
+    "formatCheck": "prettier --check .",
+    "testTargeted": "node --test {tests}",
+    "testRelated": "node --test '__tests__/*.test.ts'",
+    "bootstrapHint": "pnpm install --prefer-offline"
+  },
+  "lsp": {
+    "command": ["tsc", "--lsp", "--stdio"],
+    "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
+  },
+  "models": {},
+  "agents": {
+    "rules": []
+  }
+}

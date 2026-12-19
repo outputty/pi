@@ -6,9 +6,9 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { lstatSync, mkdirSync, symlinkSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getAgentDir } from "./lib/shared.ts";
 
 /** One link: a file in this package and where pi's agent folder expects it. */
 interface RuleLink {
@@ -22,11 +22,6 @@ const RULE_LINKS: RuleLink[] = [
   { source: "system/rules.md", target: "AGENTS.md" },
   { source: "templates/rules.json", target: "rules.json" },
 ];
-
-/** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */
-function getAgentDir(): string {
-  return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-}
 
 /** Returns whether anything, a broken link included, already sits at `path`. */
 function isTaken(path: string): boolean {

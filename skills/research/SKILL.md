@@ -7,13 +7,13 @@ description: 'Researches a topic with many agents, grills the user until every b
 
 Turns a topic into a source-verified reference document `docs/research/<slug>.md` (opened as a PR) so `/plan` decides from evidence instead of guesses. `<slug>` is the topic in kebab case.
 
-**Edit scope:** End at the research document PR (tickets stay with planning). Run on `antigravity/gemini-4-neon` with `--thinking high`.
+**Edit scope:** End at the research document PR (tickets stay with planning). Model and thinking come from `.pi/setup.json` (`models.researcher` / `models.thinking.researcher`) or the session default.
 
 ## 1. Think before researching
 
 **Nail down what `/plan` must decide before spawning a single scout.**
 
-- Read `../../system/code.md` (and `<repo>/code.md` when present) so options are evaluated through its `deletions -> simplification -> additions` bar, and open a `todo` tree (`kind: "research"`) with subtasks for interview, scout research, sorting, validation, document write, and PR.
+- Read `../../system/code.md` (and `<repo>/code.md` when present) so options are evaluated through its `deletions -> simplification -> additions` bar, and open a `mcp__piqado__todo_manage` tree (`kind: "research"`) with subtasks for interview, scout research, sorting, validation, document write, and PR.
 - Grill the user with `ask` (one call per question, `parent` for follow-ups): what must `/plan` be able to decide, what is already known, and what is out of scope? Keep asking until every branch has an answer.
 
 ## 2. Fan out read-only scouts in parallel

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.57.0
+
+### Minor Changes
+
+- Migrate extensions, skills, templates, and tests to pure erasable TypeScript (`erasableSyntaxOnly: true`), make all repo checks/LSP/models/subagent rules configurable via `.pi/setup.json` (and `/skill:init`), refactor `extensions/outputty/` into Onion Architecture (`domain/`, `adapters/`, `services/`) with strict CQRS `{ queries, commands }` factories across all extensions, and rewrite `README.md` with full architecture and extension docs.
+
 ## 0.56.0
 
 ### Minor Changes

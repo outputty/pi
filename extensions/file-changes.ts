@@ -13,11 +13,12 @@ import {
   createWriteToolDefinition,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Type } from "typebox";
-import { buildChildEnv } from "../skills/build/scripts/lib/env.mjs";
+import { buildChildEnv } from "../skills/build/scripts/lib/env.ts";
+import { loadRepoSetup, matchesExtensions, runCommandTemplate } from "../skills/build/scripts/lib/setup.ts";
+import { worktreeRootOf } from "./lib/shared.ts";
 
 /** One change as a caller writes it: an exact replacement, every occurrence of one, a block between two marks, or a line range. */
 export interface FileEdit {
@@ -176,27 +177,24 @@ export function numberReadLines(text: string, startLine = 1): string {
   return numbered + footer;
 }
 
-const LINTED_FILE = /\.[cm]?[jt]sx?$/;
-
-/** Runs single-file `oxlint` if installed in `cwd` and returns a concise error/warning note, or `""` when clean/absent. */
+/** Runs the repo's configured single-file linter (`checks.lintOne`) when applicable and returns concise errors/warnings. */
 export function lintEditedFile(cwd: string, filePath: string): string {
-  if (!LINTED_FILE.test(filePath)) return "";
-  const bin = join(cwd, "node_modules", ".bin", "oxlint");
   const abs = isAbsolute(filePath) ? filePath : join(cwd, filePath);
-  if (!existsSync(bin) || !existsSync(abs)) return "";
-  const res = spawnSync(bin, ["--report-unused-disable-directives-severity=error", abs], {
-    cwd,
-    env: buildChildEnv(cwd),
-    encoding: "utf8",
+  if (!existsSync(abs)) return "";
+  const root = worktreeRootOf(abs) ?? cwd;
+  const config = loadRepoSetup(root);
+  if (!config.checks.lintOne || !matchesExtensions(abs, config.lintExtensions)) return "";
+  const res = runCommandTemplate(config.checks.lintOne, { file: abs, files: [abs] }, root, buildChildEnv(root), {
     timeout: 3_000,
   });
-  const out = ((res.stdout || "") + (res.stderr || "")).trim();
-  if (res.status === 0) {
-    const warnings = out.split("\n").filter((line) => /\bwarning\b/.test(line));
-    return warnings.length > 0 ? `\nOxlint (${filePath}): 0 errors, ${warnings.length} warning(s).` : "";
+  if (!res.ran) return "";
+  const label = /\boxlint\b/i.test(res.command) ? "Oxlint" : "Lint";
+  if (res.ok) {
+    const warnings = res.output.split("\n").filter((line) => /\bwarning\b/.test(line));
+    return warnings.length > 0 ? `\n${label} (${filePath}): 0 errors, ${warnings.length} warning(s).` : "";
   }
-  if (!out) return "";
-  return `\nOxlint errors in ${filePath}:\n${out.split("\n").slice(0, 12).join("\n")}`;
+  if (!res.output) return "";
+  return `\n${label} errors in ${filePath}:\n${res.output.split("\n").slice(0, 12).join("\n")}`;
 }
 
 /**

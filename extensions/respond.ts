@@ -26,7 +26,6 @@ interface ParentRespondBridge {
 
 interface GlobalRespondRegistry {
   bySessionFile: Map<string, ParentRespondBridge>;
-  bySessionId: Map<string, ParentRespondBridge>;
   activeForeground?: ParentRespondBridge;
 }
 
@@ -36,7 +35,7 @@ function getRegistry(): GlobalRespondRegistry {
   const holder = globalThis as Record<symbol, GlobalRespondRegistry | undefined>;
   let registry = holder[REGISTRY_SYMBOL];
   if (!registry) {
-    registry = { bySessionFile: new Map(), bySessionId: new Map() };
+    registry = { bySessionFile: new Map() };
     holder[REGISTRY_SYMBOL] = registry;
   }
   return registry;
@@ -45,7 +44,6 @@ function getRegistry(): GlobalRespondRegistry {
 export function clearRespondBridgeForTest(): void {
   const registry = getRegistry();
   registry.bySessionFile.clear();
-  registry.bySessionId.clear();
   registry.activeForeground = undefined;
 }
 
@@ -119,53 +117,79 @@ const RESPOND_PROMPT_GUIDELINES = [
   "Both main agents and background subagents (`reviewer`, `oracle`, `scout`) can call `respond`; pass `taskId` when an update relates to a specific todo item.",
 ];
 
-export default function respondExtension(pi: ExtensionAPI): void {
+/** CQRS respond bridge service split strictly into read-only `queries` and void-returning `commands`. */
+function createRespondService(pi: ExtensionAPI) {
   let ownBridge: ParentRespondBridge | undefined;
 
-  const registerForeground = (ctx: ExtensionContext): void => {
-    if (!ctx.hasUI) return;
-    const mgr = ctx.sessionManager as SessionManagerLike | undefined;
-    const sessionId = sessionIdOf(ctx);
-    const sessionFile = mgr?.getSessionFile?.();
-    const registry = getRegistry();
-    if (ownBridge) {
-      if (ownBridge.sessionFile && registry.bySessionFile.get(ownBridge.sessionFile) === ownBridge) {
-        registry.bySessionFile.delete(ownBridge.sessionFile);
-      }
-      if (ownBridge.sessionId && registry.bySessionId.get(ownBridge.sessionId) === ownBridge) {
-        registry.bySessionId.delete(ownBridge.sessionId);
-      }
-    }
-    ownBridge = {
-      sessionId,
-      sessionFile,
-      emitAgentUpdate(data: AgentUpdateData) {
-        if (typeof pi.appendEntry === "function") {
-          pi.appendEntry(AGENT_UPDATE_ENTRY_TYPE, data);
-        }
+  return {
+    queries: {
+      buildPayload(
+        rawParams: { message?: string; label?: string; taskId?: string | number },
+        ctx: Partial<ExtensionContext> | undefined,
+      ): { error?: string; payload?: AgentUpdateData; targetBridge?: ParentRespondBridge } {
+        const message = typeof rawParams.message === "string" ? rawParams.message.trim() : "";
+        if (!message) return { error: "Error: message required for respond" };
+        const id = sessionIdOf(ctx);
+        const targetBridge = resolveParentBridge(ctx, id);
+        const defaultSender = targetBridge ? sessionLabelOf(ctx, "subagent") : sessionLabelOf(ctx, "agent");
+        const sender =
+          typeof rawParams.label === "string" && rawParams.label.trim() ? sanitize(rawParams.label) : defaultSender;
+        return {
+          targetBridge,
+          payload: {
+            sender,
+            message,
+            ...(rawParams.taskId !== undefined ? { taskId: rawParams.taskId } : {}),
+            timestamp: Date.now(),
+          },
+        };
       },
-    };
-    if (sessionFile) registry.bySessionFile.set(sessionFile, ownBridge);
-    if (sessionId) registry.bySessionId.set(sessionId, ownBridge);
-    registry.activeForeground = ownBridge;
+    },
+    commands: {
+      registerForeground(ctx: ExtensionContext) {
+        if (!ctx.hasUI) return;
+        const mgr = ctx.sessionManager as SessionManagerLike | undefined;
+        const sessionId = sessionIdOf(ctx);
+        const sessionFile = mgr?.getSessionFile?.();
+        const registry = getRegistry();
+        if (ownBridge?.sessionFile && registry.bySessionFile.get(ownBridge.sessionFile) === ownBridge) {
+          registry.bySessionFile.delete(ownBridge.sessionFile);
+        }
+        ownBridge = {
+          sessionId,
+          sessionFile,
+          emitAgentUpdate(data: AgentUpdateData) {
+            if (typeof pi.appendEntry === "function") pi.appendEntry(AGENT_UPDATE_ENTRY_TYPE, data);
+          },
+        };
+        if (sessionFile) registry.bySessionFile.set(sessionFile, ownBridge);
+        registry.activeForeground = ownBridge;
+      },
+      shutdownForeground() {
+        if (!ownBridge) return;
+        const registry = getRegistry();
+        if (ownBridge.sessionFile && registry.bySessionFile.get(ownBridge.sessionFile) === ownBridge) {
+          registry.bySessionFile.delete(ownBridge.sessionFile);
+        }
+        if (registry.activeForeground === ownBridge) {
+          registry.activeForeground = [...registry.bySessionFile.values()].at(-1);
+        }
+        ownBridge = undefined;
+      },
+      emitUpdate(payload: AgentUpdateData, targetBridge?: ParentRespondBridge) {
+        if (targetBridge) targetBridge.emitAgentUpdate(payload);
+        else if (typeof pi.appendEntry === "function") pi.appendEntry(AGENT_UPDATE_ENTRY_TYPE, payload);
+      },
+    },
   };
+}
 
-  pi.on("session_start", async (_event, ctx) => registerForeground(ctx));
-  pi.on("session_tree", async (_event, ctx) => registerForeground(ctx));
-  pi.on("session_shutdown", async () => {
-    if (!ownBridge) return;
-    const registry = getRegistry();
-    if (ownBridge.sessionFile && registry.bySessionFile.get(ownBridge.sessionFile) === ownBridge) {
-      registry.bySessionFile.delete(ownBridge.sessionFile);
-    }
-    if (ownBridge.sessionId && registry.bySessionId.get(ownBridge.sessionId) === ownBridge) {
-      registry.bySessionId.delete(ownBridge.sessionId);
-    }
-    if (registry.activeForeground === ownBridge) {
-      registry.activeForeground = [...registry.bySessionId.values()].at(-1);
-    }
-    ownBridge = undefined;
-  });
+export default function respondExtension(pi: ExtensionAPI): void {
+  const { queries, commands } = createRespondService(pi);
+
+  pi.on("session_start", async (_event, ctx) => commands.registerForeground(ctx));
+  pi.on("session_tree", async (_event, ctx) => commands.registerForeground(ctx));
+  pi.on("session_shutdown", async () => commands.shutdownForeground());
 
   if (typeof pi.registerEntryRenderer === "function") {
     pi.registerEntryRenderer<AgentUpdateData>(AGENT_UPDATE_ENTRY_TYPE, (entry, _options, theme: Theme) => {
@@ -187,33 +211,18 @@ export default function respondExtension(pi: ExtensionAPI): void {
     parameters: RespondParamsSchema,
 
     async execute(_toolCallId, rawParams, _signal, _onUpdate, ctx) {
-      const params = rawParams as { message?: string; label?: string; taskId?: string | number };
-      const message = typeof params.message === "string" ? params.message.trim() : "";
-      if (!message) {
-        return { content: [{ type: "text", text: "Error: message required for respond" }], details: {} };
+      const res = queries.buildPayload(
+        rawParams as { message?: string; label?: string; taskId?: string | number },
+        ctx,
+      );
+      if (res.error || !res.payload) {
+        return { content: [{ type: "text", text: res.error ?? "Error: message required for respond" }], details: {} };
       }
-
-      const id = sessionIdOf(ctx);
-      const parentBridge = resolveParentBridge(ctx, id);
-      const defaultSender = parentBridge ? sessionLabelOf(ctx, "subagent") : sessionLabelOf(ctx, "agent");
-      const sender = typeof params.label === "string" && params.label.trim() ? sanitize(params.label) : defaultSender;
-      const payload: AgentUpdateData = {
-        sender,
-        message,
-        ...(params.taskId !== undefined ? { taskId: params.taskId } : {}),
-        timestamp: Date.now(),
-      };
-
-      if (parentBridge) {
-        parentBridge.emitAgentUpdate(payload);
-      } else if (typeof pi.appendEntry === "function") {
-        pi.appendEntry(AGENT_UPDATE_ENTRY_TYPE, payload);
-      }
-
-      const tag = params.taskId !== undefined ? ` (#${params.taskId})` : "";
+      commands.emitUpdate(res.payload, res.targetBridge);
+      const tag = res.payload.taskId !== undefined ? ` (#${res.payload.taskId})` : "";
       return {
-        content: [{ type: "text", text: `Sent update as ${sender}${tag}.` }],
-        details: payload,
+        content: [{ type: "text", text: `Sent update as ${res.payload.sender}${tag}.` }],
+        details: res.payload,
       };
     },
 

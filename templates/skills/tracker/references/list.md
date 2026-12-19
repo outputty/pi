@@ -1,6 +1,6 @@
 # The feature list and the ticket list
 
-`tickets.mjs features` prints one line per feature with a buildable ticket now and a blank line, the most buildable first, in this shape.
+`tickets.ts features` prints one line per feature with a buildable ticket now and a blank line, the most buildable first, in this shape.
 
 ```text
 1. feature/<slug>                   3 buildable of 7 open · 2 blocked · 1 needs-planning
@@ -10,7 +10,7 @@
 
 It ends with the count of features with no buildable ticket.
 
-`tickets.mjs list --feature <branch>` prints one line per ticket and a blank line, in this shape.
+`tickets.ts list --feature <branch>` prints one line per ticket and a blank line, in this shape.
 
 ```text
 1. #<n> <title>                     buildable · priority:high
@@ -22,6 +22,6 @@ It ends with the count of features with no buildable ticket.
 4. #<n> <title>                     needs-planning
 ```
 
-The list leaves out parked tickets and ends with their count; `tickets.mjs list --parked` prints them in the same shape, each with the status `parked`.
+The list leaves out parked tickets and ends with their count; `tickets.ts list --parked` prints them in the same shape, each with the status `parked`.
 
 A ticket whose body shows a call or an output gets its before/after in its own fence under its line.

@@ -7,10 +7,9 @@
  * intact and come back collapsed when revealed. Existing visible behaviour remains the default.
  */
 import { ToolExecutionComponent, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { getAgentDir, isRecord, writeJsonAtomic } from "./lib/shared.ts";
 
 /** Keyboard shortcut that toggles tool activity visibility in interactive pi sessions. */
 export const TOOL_ACTIVITY_SHORTCUT = "ctrl+shift+o" as const;
@@ -55,16 +54,6 @@ const COMMAND_OPTIONS = [
   { value: "show", label: "show", description: "Show tool activity again (collapsed)" },
   { value: "status", label: "status", description: "Show whether tool activity is currently hidden" },
 ];
-
-/** Returns pi's agent folder, honouring `PI_CODING_AGENT_DIR` as pi does. */
-function getAgentDir(): string {
-  return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-}
-
-/** Returns whether `value` is a plain JSON object record. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Reads `hideToolActivity` (or `display.hideToolActivity`) from a settings object, defaulting to `false`.
@@ -119,10 +108,7 @@ export function writePersistedHideToolActivity(settingsPath: string, hidden: boo
   if (isRecord(settings.display) && "hideToolActivity" in settings.display) {
     settings.display.hideToolActivity = hidden;
   }
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  const tempPath = `${settingsPath}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(tempPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
-  renameSync(tempPath, settingsPath);
+  writeJsonAtomic(settingsPath, settings);
 }
 
 /**
@@ -238,70 +224,80 @@ function syncFooterStatus(ctx: ExtensionContext, hidden: boolean): void {
   ctx.ui.setStatus(FOOTER_STATUS_KEY, hidden ? ctx.ui.theme.fg("dim", "tools hidden") : undefined);
 }
 
-/**
- * Registers hidden tool activity mode (`Ctrl+Shift+O`, `/tool-activity`, and `hideToolActivity` in settings.json).
- *
- * @example
- * orchestrateToolActivity(pi)
- */
-export default function orchestrateToolActivity(pi: ExtensionAPI, options: ToolActivityOptions = {}): void {
-  const settingsPath = join(options.agentDir ?? getAgentDir(), "settings.json");
+/** CQRS tool-activity service split strictly into read-only `queries` and void-returning `commands`. */
+function createToolActivityService(settingsPath: string) {
   let hidden = readPersistedHideToolActivity(settingsPath);
   const controller = ensureToolActivityPatch(() => hidden);
 
-  function applyVisibility(nextHidden: boolean, ctx: ExtensionContext): void {
-    hidden = nextHidden;
-    let persistError: string | undefined;
-    try {
-      writePersistedHideToolActivity(settingsPath, nextHidden);
-    } catch (error) {
-      persistError = error instanceof Error ? error.message : String(error);
-    }
+  return {
+    queries: {
+      isHidden: () => hidden,
+      parseAction: parseToolActivityAction,
+      completions: getCommandCompletions,
+    },
+    commands: {
+      loadSettings(settings: unknown) {
+        hidden = readHideToolActivity(settings);
+      },
+      syncFooter(ctx: ExtensionContext) {
+        syncFooterStatus(ctx, hidden);
+      },
+      applyVisibility(nextHidden: boolean, ctx: ExtensionContext) {
+        hidden = nextHidden;
+        let persistError: string | undefined;
+        try {
+          writePersistedHideToolActivity(settingsPath, nextHidden);
+        } catch (error) {
+          persistError = error instanceof Error ? error.message : String(error);
+        }
 
-    if (!nextHidden && ctx.hasUI) {
-      // Reset pi's global expansion flag before notifying so revealed tools return collapsed and the status notice wins.
-      ctx.ui.setToolsExpanded(false);
-    }
-    refreshTrackedTools(controller, nextHidden);
-    syncFooterStatus(ctx, nextHidden);
+        if (!nextHidden && ctx.hasUI) ctx.ui.setToolsExpanded(false);
+        refreshTrackedTools(controller, nextHidden);
+        syncFooterStatus(ctx, nextHidden);
 
-    if (!ctx.hasUI) return;
-    if (persistError) {
-      ctx.ui.notify(`outputty: could not save hideToolActivity (${persistError})`, "warning");
-    }
-    ctx.ui.notify(
-      nextHidden ? "Tool activity: hidden (Ctrl+Shift+O or /tool-activity to show)" : "Tool activity: visible",
-      "info",
-    );
-  }
+        if (!ctx.hasUI) return;
+        if (persistError) ctx.ui.notify(`outputty: could not save hideToolActivity (${persistError})`, "warning");
+        ctx.ui.notify(
+          nextHidden ? "Tool activity: hidden (Ctrl+Shift+O or /tool-activity to show)" : "Tool activity: visible",
+          "info",
+        );
+      },
+    },
+  };
+}
+
+/**
+ * Registers hidden tool activity mode (`Ctrl+Shift+O`, `/tool-activity`, and `hideToolActivity` in settings.json).
+ */
+export default function orchestrateToolActivity(pi: ExtensionAPI, options: ToolActivityOptions = {}): void {
+  const settingsPath = join(options.agentDir ?? getAgentDir(), "settings.json");
+  const { queries, commands } = createToolActivityService(settingsPath);
 
   pi.on("session_start", async (_event, ctx) => {
-    hidden = readHideToolActivity(pi.getSettings());
-    syncFooterStatus(ctx, hidden);
+    commands.loadSettings(pi.getSettings());
+    commands.syncFooter(ctx);
   });
 
   pi.registerShortcut(TOOL_ACTIVITY_SHORTCUT, {
     description: "Show or hide tool activity",
-    handler: (ctx) => {
-      applyVisibility(!hidden, ctx);
-    },
+    handler: (ctx) => commands.applyVisibility(!queries.isHidden(), ctx),
   });
 
   pi.registerCommand(TOOL_ACTIVITY_COMMAND, {
     description: "Show, hide, or toggle tool activity (Ctrl+Shift+O)",
-    getArgumentCompletions: (argumentPrefix) => getCommandCompletions(argumentPrefix),
+    getArgumentCompletions: queries.completions,
     handler: async (args, ctx) => {
-      const action = parseToolActivityAction(args);
+      const action = queries.parseAction(args);
       if (action === "invalid") {
         if (ctx.hasUI) ctx.ui.notify("Usage: /tool-activity [show|hide|toggle|status]", "warning");
         return;
       }
       if (action === "status") {
-        if (ctx.hasUI) ctx.ui.notify(`Tool activity: ${hidden ? "hidden" : "visible"}`, "info");
+        if (ctx.hasUI) ctx.ui.notify(`Tool activity: ${queries.isHidden() ? "hidden" : "visible"}`, "info");
         return;
       }
-      const nextHidden = action === "toggle" ? !hidden : action === "hide";
-      applyVisibility(nextHidden, ctx);
+      const nextHidden = action === "toggle" ? !queries.isHidden() : action === "hide";
+      commands.applyVisibility(nextHidden, ctx);
     },
   });
 }

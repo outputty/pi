@@ -23,7 +23,7 @@ Extends `../../system/code.md` (and `<repo>/code.md`) with TypeScript-specific r
 
 **Run only the tests your edit reaches.**
 
-- **Tests.** Run targeted tests (`vitest run --sinceLastRun` or `vitest related <files> --run`) after edits; run the full suite only for overarching changes.
+- **Tests.** Run targeted tests (using the repo's configured targeted/related test runner in `.pi/setup.json` or `package.json`) after edits; run the full suite only for overarching changes.
 
 ## 4. Type traps
 

@@ -1,0 +1,1021 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, test } from "node:test";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BUILD = join(ROOT, "skills/build/scripts");
+const TRACKER = join(ROOT, "templates/skills/tracker/references");
+const HERDR = join(ROOT, "skills/herdr/scripts");
+const load = (path) => import(path);
+const node = (script, args, options = {}) =>
+  execFileSync("node", [script, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options });
+
+function tempRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "scripts-test-"));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  return { dir, git };
+}
+
+describe("the herdr session script starts each case by its rules without hardcoding models", () => {
+  const session = (args, cwd = ROOT) =>
+    JSON.parse(node(join(HERDR, "session.ts"), [...args, "--dry-run", "--repo", "shop"], { cwd }));
+
+  test("plan, build, orchestrator, research, and proto omit --model/--thinking by default and honor .pi/setup.json", async () => {
+    const startedPlan = session([
+      "plan",
+      "--ticket",
+      "1769",
+      "--why",
+      "a ruling is open",
+      "--what",
+      "decide it",
+      "--agents",
+      "x",
+    ]);
+    assert.equal(startedPlan.kind, "pi");
+    assert.equal(startedPlan.name, "plan-1769");
+    assert.equal(startedPlan.worktree, "plan-1769");
+    assert.deepEqual(startedPlan.args, ["--name", "plan-1769"]);
+    assert.equal(startedPlan.prompt, "/skill:plan 1769 Why: a ruling is open. What: decide it.");
+
+    const emptyDir = mkdtempSync(join(tmpdir(), "empty-ticket-"));
+    writeFileSync(join(emptyDir, "t.json"), JSON.stringify({ title: "T", body: "", comments: [] }));
+    assert.throws(
+      () => session(["plan", "--ticket", "1769", "--agents", "x", "--ticket-file", join(emptyDir, "t.json")]),
+      /needs --why and --what/,
+    );
+
+    const startedBuild = session([
+      "build",
+      "--ticket",
+      "5",
+      "--feature",
+      "feature/x",
+      "--go-ahead",
+      "--agents",
+      "shop-builder-1,shop-orchestrator",
+    ]);
+    assert.equal(startedBuild.name, "shop-builder-2");
+    assert.equal(startedBuild.placement, "agents");
+    assert.equal(startedBuild.worktree, "ticket-5");
+    assert.deepEqual(startedBuild.args, ["--name", "shop-builder-2"]);
+    assert.equal(startedBuild.prompt, "/skill:build 5 Feature branch: feature/x GO-AHEAD feature/x");
+
+    // Repo .pi/setup.json configures per-role models and thinking cleanly via planSession + setup.ts.
+    const lib = await load(join(HERDR, "lib/plan-session.ts"));
+    const setup = {
+      models: {
+        orchestrator: "openai/gpt-5-mini",
+        builder: "anthropic/claude-opus",
+        builderFast: "openai/gpt-5",
+        planner: "anthropic/claude-sonnet",
+        researcher: "openai/o3",
+        proto: "openai/gpt-5-mini",
+        thinking: { builder: "medium", researcher: "high" },
+      },
+    };
+    assert.deepEqual(
+      lib.piArgs(
+        lib.planSession(
+          { case: "build", ticket: "5", feature: "feature/x", complexity: "standard" },
+          "shop",
+          [],
+          setup,
+        ),
+      ),
+      ["--name", "shop-builder-1", "--model", "openai/gpt-5", "--thinking", "medium"],
+    );
+    assert.deepEqual(
+      lib.piArgs(
+        lib.planSession({ case: "build", ticket: "5", feature: "feature/x", complexity: "high" }, "shop", [], setup),
+      ),
+      ["--name", "shop-builder-1", "--model", "anthropic/claude-opus", "--thinking", "medium"],
+    );
+    assert.deepEqual(lib.piArgs(lib.planSession({ case: "orchestrator" }, "shop", [], setup)), [
+      "--name",
+      "shop-orchestrator",
+      "--model",
+      "openai/gpt-5-mini",
+    ]);
+    assert.deepEqual(lib.piArgs(lib.planSession({ case: "research", slug: "c", topic: "cache" }, "shop", [], setup)), [
+      "--name",
+      "research-c",
+      "--model",
+      "openai/o3",
+      "--thinking",
+      "high",
+    ]);
+    assert.deepEqual(lib.piArgs(lib.planSession({ case: "proto", slug: "p", idea: "x" }, "shop", [], setup)), [
+      "--name",
+      "proto-p",
+      "--model",
+      "openai/gpt-5-mini",
+    ]);
+    assert.throws(() => session(["build-loop", "--feature", "feature/x", "--agents", "x"]), /unknown case build-loop/);
+  });
+
+  test("a plan tab forked from a headless planner's run starts pi with --fork", () => {
+    const started = session(["plan", "--ticket", "2145", "--fork", "/runs/planner/session.jsonl", "--agents", "x"]);
+    assert.equal(started.name, "plan-2145");
+    assert.equal(started.placement, "tab");
+    assert.deepEqual(started.args, ["--name", "plan-2145", "--fork", "/runs/planner/session.jsonl"]);
+    assert.equal(started.prompt, "/skill:plan 2145 resume");
+  });
+
+  test("there is no question case: a builder asks in its own pane", () => {
+    assert.throws(() => session(["question", "--agents", "x"]), /unknown case question/);
+  });
+
+  test("a plan for a ticket takes its Why and What from the ticket, so its prompt is never bare", async () => {
+    const lib = await load(join(HERDR, "lib/plan-session.ts"));
+    const marked = {
+      title: "T",
+      body: "",
+      comments: [{ body: "hi" }, { body: "needs-planning:\n**Why:** a ruling is open\n**What:** decide it" }],
+    };
+    assert.deepEqual(lib.reasonFromTicket(marked), { why: "a ruling is open", what: "decide it" });
+    const plain = { title: "Cursor paths", body: "## Problem\n\nA nested path is refused.\n", comments: [] };
+    assert.deepEqual(lib.reasonFromTicket(plain), { why: "Cursor paths", what: "A nested path is refused." });
+    assert.equal(lib.reasonFromTicket({ title: "T", body: "", comments: [] }), null);
+    const dir = mkdtempSync(join(tmpdir(), "ticket-"));
+    writeFileSync(join(dir, "t.json"), JSON.stringify(marked));
+    const started = session(["plan", "--ticket", "9", "--ticket-file", join(dir, "t.json"), "--agents", "x"]);
+    assert.equal(started.prompt, "/skill:plan 9 Why: a ruling is open. What: decide it.");
+  });
+
+  test("a planning session never starts a build", async () => {
+    const lib = await load(join(HERDR, "lib/plan-session.ts"));
+    assert.throws(() => lib.forbidBuildFrom("build", "plan-1769"), /never starts a build/);
+    for (const own of ["shop-builder-1", "shop-orchestrator", "shop", undefined]) lib.forbidBuildFrom("build", own);
+    lib.forbidBuildFrom("plan", "plan-1769");
+  });
+
+  test("a session whose agent exists is not started again", () => {
+    assert.equal(session(["orchestrator", "--agents", "shop-orchestrator"]).status, "exists");
+  });
+
+  test("a plan session with --base records the target base branch and includes it in the prompt", () => {
+    const started = session([
+      "plan",
+      "--slug",
+      "dedup-audit",
+      "--base",
+      "feature/consistency-pass",
+      "--idea",
+      "audit dedup plugins",
+      "--agents",
+      "x",
+    ]);
+    assert.equal(started.base, "feature/consistency-pass");
+    assert.equal(started.worktree, "plan-dedup-audit");
+    assert.equal(started.prompt, "/skill:plan Base: feature/consistency-pass. audit dedup plugins");
+  });
+});
+
+describe("the build scripts read state and do only what is missing", () => {
+  test("a stack's chain, its base and its restack plan come from the PRs' own base branches", async () => {
+    const chain = await load(join(BUILD, "lib/chain.ts"));
+    const prs = [
+      { number: 3, headRefName: "l3", baseRefName: "l2" },
+      { number: 1, headRefName: "l1", baseRefName: "feature/x" },
+      { number: 2, headRefName: "l2", baseRefName: "l1" },
+    ];
+    assert.deepEqual(
+      chain.chainFrom(prs, "l3", "feature/x").map((pr) => pr.number),
+      [1, 2, 3],
+    );
+    assert.equal(chain.bottomBase(prs, "l3"), "feature/x");
+    // The feature branch has its own open PR into main (#2041), so a stack merge walked onto main and refused (#2259).
+    const withFeaturePr = [...prs, { number: 9, headRefName: "feature/x", baseRefName: "main" }];
+    assert.equal(chain.bottomBase(withFeaturePr, "l3"), "main");
+    assert.equal(chain.bottomBase(withFeaturePr, "l3", "feature/x"), "feature/x");
+    assert.deepEqual(chain.restackPlan(chain.chainFrom(prs, "l3", "feature/x"), "l1"), [
+      { branch: "l2", onto: "l1" },
+      { branch: "l3", onto: "l2" },
+    ]);
+    assert.throws(() => chain.chainFrom(prs, "l3", "main"), /no open PR for branch feature\/x/);
+    chain.requireLayerOnChain(chain.chainFrom(prs, "l3", "feature/x"), 3);
+    // Layer 2 opened on the feature branch, as #2093 was, is no stack.
+    const opened = [{ number: 5, headRefName: "l2", baseRefName: "feature/x" }];
+    assert.throws(
+      () => chain.requireLayerOnChain(chain.chainFrom(opened, "l2", "feature/x"), 2),
+      /layer 2 has 0 open layer PR\(s\) under it, not 1/,
+    );
+  });
+
+  test("a PR body in the template's shape passes, and one missing a part is refused by name before anything is pushed", async () => {
+    const layer = await load(join(BUILD, "layer.ts"));
+    assert.deepEqual(layer.missingParts(readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8")), []);
+    // #2336's body, as a builder wrote it.
+    const short = "Closes #2315\n\n## Solution\nEach engine subpath exports its settings type.";
+    assert.deepEqual(layer.missingParts(short), [
+      "## Problem",
+      "## Assumptions",
+      "How to verify:",
+      "## Attempted",
+      "## Next",
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), "pr-body-"));
+    writeFileSync(join(dir, "pr.md"), short);
+    assert.throws(
+      () =>
+        node(
+          join(BUILD, "layer.ts"),
+          ["publish", "--base", "main", "--title", "t", "--body-file", join(dir, "pr.md")],
+          { cwd: dir },
+        ),
+      /lacks ## Problem, ## Assumptions, How to verify:, ## Attempted, ## Next/,
+    );
+  });
+
+  test("layer.ts publish, merge, and closeTicket execute git/gh cleanly and reject unpushed or failing receipts", async () => {
+    const layer = await load(join(BUILD, "layer.ts"));
+    const verify = await load(join(BUILD, "lib/verify.ts"));
+    assert.equal(layer.ticketClosedBy("Fix.\n\nCloses #1575 <!-- top PR only -->"), 1575);
+    assert.equal(layer.ticketClosedBy("resolves #12"), 12);
+    assert.equal(layer.ticketClosedBy("Mentions #9 only"), null);
+
+    const { dir, git } = tempRepo();
+    const head = verify.headShaOf(dir);
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: "deadbeef" }),
+      /local HEAD differs from remote PR head/,
+    );
+    verify.updateReceipt(dir, { ok: true, tested: false });
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }),
+      /last verification on HEAD failed/,
+    );
+
+    // Full CLI publish + merge with fake `gh` verifying exact subcommands & ticket close.
+    const origin = mkdtempSync(join(tmpdir(), "layer-origin-"));
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    git("remote", "add", "origin", origin);
+    git("push", "-q", "origin", "main");
+    git("checkout", "-q", "-b", "feat/l1");
+    writeFileSync(join(dir, "a.txt"), "changed\n");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "feat");
+    git("push", "-q", "origin", "feat/l1");
+    const l1Head = verify.headShaOf(dir);
+    verify.updateReceipt(dir, { ok: true, typechecked: true, tested: true });
+
+    const bin = mkdtempSync(join(tmpdir(), "layer-gh-"));
+    const logFile = join(bin, "gh.log");
+    mkdirSync(join(dir, "tmp"), { recursive: true });
+    const bodyFile = join(dir, "tmp/pr.md");
+    writeFileSync(
+      bodyFile,
+      readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8").replace("Closes #", "Closes #42\n"),
+    );
+    const validPrBody = readFileSync(bodyFile, "utf8");
+    const prRecord = [
+      {
+        number: 88,
+        headRefName: "feat/l1",
+        baseRefName: "feature/x",
+        headRefOid: l1Head,
+        body: validPrBody,
+        url: "https://github.com/o/r/pull/88",
+      },
+    ];
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(logFile)}, args.join(" ") + "\\n");
+if (args[0] === "pr" && args[1] === "list") console.log(${JSON.stringify(JSON.stringify(prRecord))});
+else if (args[0] === "repo") console.log(JSON.stringify({ defaultBranchRef: { name: "main" } }));
+else if (args[0] === "issue" && args[1] === "view") console.log(JSON.stringify({ state: "OPEN" }));
+else console.log("{}");
+`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const merged = JSON.parse(node(join(BUILD, "layer.ts"), ["merge", "88"], { cwd: dir, env }));
+    assert.deepEqual(merged, { merged: 88, into: "feature/x", closed: [42] });
+    const calls = readFileSync(logFile, "utf8");
+    assert.match(calls, /pr merge 88 --merge/);
+    assert.match(calls, /issue close 42 --reason completed/);
+  });
+
+  test("the ledger keeps one line per ticket, in ticket order, and rewrites its section of a PR body", async () => {
+    const ledger = await load(join(BUILD, "ledger.ts"));
+    let text = ledger.upsertLine("", 9, "second");
+    text = ledger.upsertLine(text, 3, "first");
+    text = ledger.upsertLine(text, 9, "second, revised");
+    assert.equal(text, "- #3 first\n- #9 second, revised\n");
+    assert.equal(ledger.replaceSection("Body\n", "Built", text), "Body\n\n## Built\n\n" + text);
+    assert.equal(
+      ledger.replaceSection("Body\n\n## Built\n\nold\n\n## Next\n\nx\n", "Built", text),
+      "Body\n\n## Built\n\n" + text + "\n## Next\n\nx\n",
+    );
+  });
+
+  test("drift calls a ticket stale only for a path that existed at its draft and is gone, not for a branch, an API name or a bare file name", () => {
+    const origin = mkdtempSync(join(tmpdir(), "drift-origin-"));
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    const { dir, git } = tempRepo();
+    mkdirSync(join(dir, "src/plugins"), { recursive: true });
+    for (const path of ["src/a.ts", "src/b.ts", "src/plugins/codecs.ts"])
+      writeFileSync(join(dir, path), "export {};\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "draft");
+    const drafted = git("rev-parse", "HEAD").trim();
+    git("rm", "-q", "src/b.ts");
+    git("commit", "-q", "-m", "drop b");
+    git("remote", "add", "origin", origin);
+    git("push", "-q", "origin", "HEAD:feature/x");
+    const body = [
+      "Reads `src/a.ts` and `src/b.ts`; the spike `spike/x-gap` proved `layer.query` fills by VALUES in `codecs.ts`.",
+      "- Base: `feature/x`.",
+      "- Drafted against: `" + drafted + "`.",
+    ].join("\n");
+    writeFileSync(join(dir, "ticket.md"), body);
+    const report = JSON.parse(
+      node(join(BUILD, "drift.ts"), ["1", "--body-file", join(dir, "ticket.md")], { cwd: dir }),
+    );
+    assert.deepEqual(report.paths, [
+      { path: "src/a.ts", state: "unchanged" },
+      { path: "src/b.ts", state: "gone" },
+    ]);
+    assert.deepEqual(report.reasons, ["src/b.ts is gone"]);
+  });
+
+  test("drift reads the draft commit and the paths a ticket names, and classifies each", async () => {
+    const body = await load(join(BUILD, "lib/ticket-body.ts"));
+    const text =
+      "- Drafted against: `abc1234`\nSee `src/a.ts:12`, `src/a.ts`, `README.md`, `layer.query`, `@outputty/pi`, `origin/main`, `prototype/x` and `--flag`.";
+    assert.equal(body.draftedAgainst(text), "abc1234");
+    assert.deepEqual(body.pathsIn(text), ["src/a.ts", "README.md"]);
+    assert.deepEqual(body.pathsIn("- Base: `feature/kernel`\nSee `src/a.ts`."), ["src/a.ts"]);
+    assert.equal(body.classifyPath(false, ""), "gone");
+    assert.equal(body.classifyPath(true, " a | 2 +-"), "changed");
+    assert.equal(body.classifyPath(true, ""), "unchanged");
+    assert.equal(body.baseOf("- Base: `feature/kernel`\n"), "feature/kernel");
+    assert.equal(body.baseOf(text), "main");
+    assert.deepEqual(body.staleReasons(true, [{ path: "src/a.ts", state: "changed" }]), []);
+    assert.deepEqual(body.staleReasons(false, [{ path: "src/a.ts", state: "gone" }]), [
+      "drafted against a commit that is not on its Base",
+      "src/a.ts is gone",
+    ]);
+  });
+});
+
+describe("the tracker scripts order tickets, refuse a blank send-back and label each ticket with its feature", () => {
+  const ticket = (number, extra) => ({
+    number,
+    title: "t" + number,
+    createdAt: "2026-0" + number,
+    labels: ["ready"],
+    assignees: [],
+    openBlockers: [],
+    prs: [],
+    ...extra,
+  });
+
+  test("buildable tickets come first by priority", async () => {
+    const order = await load(join(TRACKER, "lib/order.ts"));
+    const tickets = [
+      ticket(1, { labels: ["ready", "priority:low"] }),
+      ticket(2, { labels: [] }),
+      ticket(3, { labels: ["ready", "priority:high"] }),
+      ticket(4, { openBlockers: [9] }),
+      ticket(5),
+    ];
+    assert.deepEqual(
+      order.orderTickets(tickets).map((entry) => entry.number),
+      [3, 5, 1, 4, 2],
+    );
+    assert.equal(order.statusOf(tickets[3]), "blocked by #9");
+    assert.equal(order.statusOf(tickets[2]), "buildable · priority:high");
+  });
+
+  test("a send-back needs both parts, and a plan prompt carries them", async () => {
+    const body = await load(join(TRACKER, "lib/ticket.ts"));
+    assert.throws(() => body.sendBackComment("a reason", "  "), /needs a Why and a What/);
+    assert.equal(body.sendBackComment("r.", "w."), "needs-planning:\n**Why:** r.\n**What:** w.");
+    assert.equal(body.planPrompt("7", "r.", "w"), "/skill:plan 7 Why: r. What: w.");
+    assert.equal(body.baseOf("- Base: `prototype/x`"), "prototype/x");
+    assert.equal(body.baseOf("no base"), "main");
+  });
+
+  test("a minimal ticket files ready on its Done when checks, and the build reads its Base, draft commit and files", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const build = await load(join(ROOT, "skills/build/scripts/lib/ticket-body.ts"));
+    const minimal =
+      "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `pnpm check` exits 0.\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Files: `src/kernel/at-run.ts`\n- Base: `feature/x`\n- Drafted against: `52021fa7b`\n";
+    assert.equal(ticket.labelFor(minimal), "ready");
+    assert.ok(ticket.hasDoneWhen(minimal));
+    assert.equal(ticket.baseOf(minimal), "feature/x");
+    assert.equal(build.baseOf(minimal), "feature/x");
+    assert.equal(build.draftedAgainst(minimal), "52021fa7b");
+    // drift.ts keeps only the paths that existed at the draft commit, so the branch name drops out there.
+    assert.ok(build.pathsIn(minimal).includes("src/kernel/at-run.ts"));
+    // A Done when list with no check is the template's own placeholder, not a bar.
+    assert.throws(() => ticket.labelFor(minimal.replace("- `pnpm check` exits 0.", "")), /needs its Done when checks/);
+  });
+
+  test("a ticket files ready when settled, needs-planning when it lists open questions, and a stub or the bare template is refused", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
+    assert.throws(() => ticket.labelFor(template), /needs its Done when checks/);
+    const settled =
+      "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `laygo rows` prints 2 rows.\n\n## Next\n\n- Base: `main`\n";
+    assert.equal(ticket.labelFor(settled), "ready");
+    assert.equal(ticket.labelFor(settled.replace("None", "None open.")), "ready");
+    const open = settled.replace("None", "- Which key does the child take?");
+    assert.equal(ticket.labelFor(open), "needs-planning");
+    assert.deepEqual(ticket.openQuestions(open), ["Which key does the child take?"]);
+    // A ticket in the old shape, with no Done when checks, is refused.
+    assert.throws(
+      () => ticket.labelFor(settled.replace("### Done when", "### How to validate")),
+      /needs its Done when checks/,
+    );
+  });
+
+  test("show me tickets lists the features with a buildable ticket now, the most buildable first", async () => {
+    const order = await load(join(TRACKER, "lib/order.ts"));
+    const tickets = [
+      ticket(1, { labels: ["ready", "feature:kernel"] }),
+      ticket(2, { labels: ["ready", "feature:kernel"], openBlockers: [1] }),
+      ticket(3, { labels: ["ready", "feature:cli"] }),
+      ticket(4, { labels: ["ready", "feature:cli"] }),
+      ticket(5, { labels: ["needs-planning", "feature:docs"] }),
+      ticket(6, { labels: ["ready"] }),
+    ];
+    const { features, waiting } = order.unblockedFeatures(tickets);
+    assert.deepEqual(order.renderFeatures(features).split("\n\n"), [
+      "1. feature/cli   2 buildable of 2 open",
+      "2. feature/kernel   1 buildable of 2 open · 1 blocked",
+      "3. no feature label   1 buildable of 1 open",
+    ]);
+    // feature/docs has nothing buildable now, so it is only counted.
+    assert.equal(waiting, 1);
+  });
+
+  test("a ticket is labelled with the feature it targets, and filing refuses one without it", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    assert.equal(ticket.featureLabel("feature/consistency-pass"), "feature:consistency-pass");
+    assert.throws(() => ticket.featureLabel("feature/"), /needs the feature it targets/);
+    // A ticket filed with no feature would show in no feature's list, so the script refuses it before any gh call.
+    assert.throws(
+      () => node(join(TRACKER, "tickets.ts"), ["file", "--title", "t", "--body-file", "issue.md"]),
+      /file --title <t> --body-file <f> --feature <branch>/,
+    );
+  });
+});
+
+describe("the build picks tickets by facts a script reads", () => {
+  test("each ticket is one builder; one sharing a path with a ticket started before it waits, and it says why it skips the rest", async () => {
+    const { orchestratePick } = await load(join(BUILD, "lib/pick.ts"));
+    const ticket = (number, over = {}) => ({
+      number,
+      closed: false,
+      onFeature: false,
+      openBlockers: [],
+      gone: [],
+      paths: ["src/" + number + ".ts"],
+      ...over,
+    });
+    // Parallel builders on tickets sharing src/kernel files spent their runs resolving each other's conflicts.
+    const picked = orchestratePick([
+      ticket(1),
+      ticket(2, { paths: ["src/1.ts"] }),
+      ticket(3, { closed: true }),
+      ticket(4, { openBlockers: [9] }),
+      ticket(5, { gone: ["src/save.ts"] }),
+      ticket(6, { onFeature: true }),
+      ticket(7, { paths: ["src/7.ts", "prd.md", "trd.md", "glossary.md", "code.md", "README.md", "docs/spec.md"] }),
+      ticket(8, { paths: ["src/8.ts", "prd.md", "trd.md", "glossary.md", "code.md", "README.md", "docs/spec.md"] }),
+    ]);
+    assert.deepEqual(picked.take, [1, 7, 8]);
+    assert.equal(picked.batches, undefined);
+    assert.deepEqual(
+      picked.skip.map((entry) => [entry.ticket, entry.reason, entry.why]),
+      [
+        [2, "overlap", "src/1.ts is also in #1, which starts first"],
+        [3, "done", "closed, or its PR merged into the feature branch"],
+        [4, "blocked", "open blockers #9"],
+        [5, "outdated", "src/save.ts gone from the feature branch"],
+        [6, "done", "closed, or its PR merged into the feature branch"],
+      ],
+    );
+  });
+});
+
+describe("every script a skill names exists", () => {
+  test("the build and tracker skills name only scripts that sit in a scripts or references folder", () => {
+    const folders = [BUILD, TRACKER, HERDR];
+    const docDirs = [join(ROOT, "skills/build"), join(ROOT, "templates/skills/tracker")];
+    const files = docDirs.flatMap((dir) =>
+      [
+        join(dir, "SKILL.md"),
+        ...(existsSync(join(dir, "references"))
+          ? readdirSync(join(dir, "references"))
+              .filter((entry) => entry.endsWith(".md"))
+              .map((entry) => join(dir, "references", entry))
+          : []),
+      ].filter((path) => existsSync(path)),
+    );
+    const known = new Set(folders.flatMap((folder) => readdirSync(folder)));
+    const named = new Set(
+      files.flatMap((path) => [...readFileSync(path, "utf8").matchAll(/\b([\w-]+\.ts)\b/g)].map((match) => match[1])),
+    );
+    assert.deepEqual(
+      [...named].filter((name) => !known.has(name)),
+      [],
+    );
+  });
+});
+
+describe("the build classifies a ticket", () => {
+  test("each classification is kept in the git directory, so a later build can count review verdicts by rating", async () => {
+    const { recordClassification } = await load(join(BUILD, "classify.ts"));
+    const dir = mkdtempSync(join(tmpdir(), "classify-log-"));
+    const result = {
+      stack: true,
+      lines: 1800,
+      layers: [
+        { title: "a", complexity: "high" },
+        { title: "b", complexity: "simple" },
+      ],
+      source: "classifier",
+    };
+    recordClassification(dir, "2192", result, "2026-12-12T10:00:00Z");
+    recordClassification(
+      dir,
+      "2156",
+      { ...result, stack: false, layers: [{ title: "c", complexity: "standard" }] },
+      "2026-12-12T11:00:00Z",
+    );
+    const lines = readFileSync(join(dir, "outputty-feed", "classify.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(lines[0], {
+      at: "2026-12-12T10:00:00Z",
+      ticket: 2192,
+      stack: true,
+      lines: 1800,
+      layers: ["high", "simple"],
+      source: "classifier",
+    });
+    assert.deepEqual(lines[1].layers, ["standard"]);
+  });
+
+  test("labels win over the classifier, and a ticket that is not stacked has one layer", async () => {
+    const classify = await load(join(BUILD, "classify.ts"));
+    const answer = {
+      stack: true,
+      lines: 2400,
+      layers: [
+        { title: "a", complexity: "simple" },
+        { title: "b", complexity: "standard" },
+      ],
+      reason: "r",
+    };
+    classify.assertClassification(answer);
+    assert.deepEqual(
+      classify.applyLabels(answer, [{ name: "high" }]).layers.map((layer) => layer.complexity),
+      ["high", "high"],
+    );
+    const single = classify.applyLabels(answer, [{ name: "no-stack" }]);
+    assert.deepEqual(
+      [single.stack, single.layers, single.source],
+      [false, [{ title: "whole ticket", complexity: "standard" }], "label no-stack"],
+    );
+    assert.throws(
+      () => classify.assertClassification({ stack: false, lines: 10, layers: [answer.layers[0], answer.layers[1]] }),
+      /one layer/,
+    );
+  });
+
+  test("a change of at most 1000 lines is one PR, and a larger one has at most one layer per 600 lines, unless labelled stack", async () => {
+    const classify = await load(join(BUILD, "classify.ts"));
+    const layers = ["a", "b", "c", "d", "e", "f"].map((title) => ({
+      title,
+      complexity: title === "e" ? "high" : "simple",
+    }));
+    const small = classify.applySize({ stack: true, lines: 300, layers, reason: "r" }, []);
+    assert.deepEqual([small.stack, small.layers], [false, [{ title: "whole ticket", complexity: "high" }]]);
+    const large = classify.applySize({ stack: true, lines: 1500, layers, reason: "r" }, []);
+    assert.deepEqual(large.layers, [
+      { title: "a; b", complexity: "simple" },
+      { title: "c; d", complexity: "simple" },
+      { title: "e; f", complexity: "high" },
+    ]);
+    assert.equal(
+      classify.applySize({ stack: true, lines: 300, layers, reason: "r" }, [{ name: "stack" }]).layers.length,
+      6,
+    );
+  });
+
+  test("model-call parses JSON through prose and builds stateless CLI args without hardcoding models", async () => {
+    const call = await load(join(BUILD, "lib/model-call.ts"));
+    assert.deepEqual(call.parseAnswer('Sure:\n```json\n{"verdict":"PASS","findings":[]}\n```'), {
+      verdict: "PASS",
+      findings: [],
+    });
+    assert.throws(() => call.parseAnswer("not json at all"), /no JSON object/);
+    assert.equal(call.buildModelArgs({ promptFile: "/tmp/p.md" }).includes("--model"), false);
+    const withModel = call.buildModelArgs({ model: "openai/gpt-5", promptFile: "/tmp/p.md" });
+    assert.ok(withModel.includes("--model") && withModel.includes("openai/gpt-5"));
+  });
+
+  test("classifyIssue caches by ticket digest, reads .pi/setup.json models.classifier, and skips on deterministic labels", async () => {
+    const { classifyIssue } = await load(join(BUILD, "classify.ts"));
+    const base = mkdtempSync(join(tmpdir(), "classify-cache-"));
+    const commonDir = join(base, ".git");
+    mkdirSync(join(base, ".pi"), { recursive: true });
+    writeFileSync(join(base, ".pi", "setup.json"), JSON.stringify({ models: { classifier: "openai/gpt-5-mini" } }));
+
+    let calls = 0;
+    let seenModel;
+    const fakeAsk = (_prompt, opts) => {
+      calls++;
+      seenModel = opts?.model;
+      return {
+        stack: true,
+        lines: 1500,
+        layers: [
+          { title: "L1", complexity: "standard" },
+          { title: "L2", complexity: "high" },
+        ],
+        reason: "two layers",
+      };
+    };
+    const issue = { title: "Refactor X", body: "Change A and B", labels: [{ name: "stack" }] };
+    const first = classifyIssue({ ticket: 99, issue, commonDir, ask: fakeAsk });
+    const second = classifyIssue({ ticket: 99, issue, commonDir, ask: fakeAsk });
+    assert.equal(calls, 1);
+    assert.equal(seenModel, "openai/gpt-5-mini");
+    assert.equal(first.stack, true);
+    assert.equal(second.source, "cache");
+    assert.deepEqual(second.layers, first.layers);
+
+    classifyIssue({ ticket: 99, issue: { ...issue, body: "Changed body" }, commonDir, ask: fakeAsk });
+    assert.equal(calls, 2);
+
+    const fast = classifyIssue({
+      ticket: 100,
+      issue: { title: "Small high", body: "...", labels: [{ name: "no-stack" }, { name: "high" }] },
+      commonDir,
+      ask: fakeAsk,
+    });
+    assert.equal(calls, 2);
+    assert.deepEqual([fast.stack, fast.layers[0].complexity], [false, "high"]);
+  });
+
+  test("unwrap stops on stale drift and otherwise classifies and creates the ticket worktree", () => {
+    const origin = mkdtempSync(join(tmpdir(), "unwrap-origin-"));
+    const dir = mkdtempSync(join(tmpdir(), "unwrap-work-"));
+    const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    git(origin, "init", "-q", "--bare");
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "config", "user.email", "t@example.com");
+    git(dir, "config", "user.name", "t");
+    git(dir, "remote", "add", "origin", origin);
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src/app.ts"), "export const v = 1;\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    const drafted = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "push", "-q", "origin", "main");
+
+    writeFileSync(
+      join(dir, "ticket.md"),
+      `- Base: \`main\`\n- Drafted against: \`${drafted}\`\n\n## Files\n\n- \`src/app.ts\`\n`,
+    );
+    writeFileSync(
+      join(dir, "class.json"),
+      JSON.stringify({
+        stack: false,
+        lines: 120,
+        layers: [{ title: "whole ticket", complexity: "standard" }],
+        reason: "small change",
+      }),
+    );
+
+    const unwrapped = JSON.parse(
+      node(
+        join(BUILD, "unwrap.ts"),
+        [
+          "42",
+          "--base",
+          "main",
+          "--no-claim",
+          "--body-file",
+          join(dir, "ticket.md"),
+          "--classification-file",
+          join(dir, "class.json"),
+        ],
+        { cwd: dir },
+      ),
+    );
+    assert.equal(unwrapped.stale, false);
+    assert.equal(unwrapped.classification.stack, false);
+    assert.ok(existsSync(unwrapped.worktree));
+    assert.match(unwrapped.worktree, /\.worktrees\/ticket-42$/);
+    assert.ok(existsSync(unwrapped.ticketFile));
+    assert.match(readFileSync(unwrapped.ticketFile, "utf8"), /# #42 Ticket 42/);
+
+    writeFileSync(join(dir, "stale.md"), "- Base: main\n\n## Files\n\n- `src/app.ts`\n");
+    const stale = JSON.parse(
+      node(join(BUILD, "unwrap.ts"), ["43", "--base", "main", "--no-claim", "--body-file", join(dir, "stale.md")], {
+        cwd: dir,
+      }),
+    );
+    assert.equal(stale.stale, true);
+    assert.equal(stale.worktree, undefined);
+  });
+
+  test("step-check.ts collects dirty files and affected tsconfig projects cleanly", async () => {
+    const stepCheck = await load(join(BUILD, "step-check.ts"));
+    const { dir, git } = tempRepo();
+    writeFileSync(join(dir, "tsconfig.json"), "{}");
+    writeFileSync(join(dir, "tsconfig.test.json"), "{}");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    mkdirSync(join(dir, "__tests__"), { recursive: true });
+    writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n");
+    writeFileSync(join(dir, "__tests__/a.test.ts"), "export const t = 1;\n");
+    const dirty = stepCheck.dirtyFiles(dir);
+    assert.deepEqual(dirty.sort(), ["__tests__/a.test.ts", "src/a.ts", "tsconfig.json", "tsconfig.test.json"]);
+    assert.deepEqual(stepCheck.affectedTsProjects(dir, dirty).sort(), ["tsconfig.json", "tsconfig.test.json"]);
+    const summary = stepCheck.runStepCheck({ cwd: dir });
+    assert.equal(summary.ok, true);
+    assert.equal(summary.typechecked, true);
+    git("status", "--short");
+
+    // Once committed, --base main still inspects committed changes and records a verification receipt on HEAD.
+    git("remote", "add", "origin", dir);
+    git("add", "-A");
+    git("commit", "-q", "-m", "initial");
+    git("branch", "-f", "origin/main", "HEAD");
+    git("checkout", "-q", "-b", "feat-step");
+    writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "update a");
+    const postCommit = stepCheck.runStepCheck({ cwd: dir, base: "main", typecheck: true, rgZero: ["legacyHelper"] });
+    assert.deepEqual(postCommit.files, ["src/a.ts"]);
+    assert.equal(postCommit.ok, true);
+    assert.equal(postCommit.rgZeroOk, true);
+    const verify = await load(join(BUILD, "lib/verify.ts"));
+    const receipt = verify.readReceipt(dir);
+    assert.equal(receipt.head, verify.headShaOf(dir));
+    assert.equal(receipt.typechecked, true);
+    assert.deepEqual(receipt.rgZeroPassed, ["legacyHelper"]);
+  });
+
+  test("env.ts resolves .nvmrc Node bins, coding bar, test layout, and excludes symlinked node_modules", async () => {
+    const envLib = await load(join(BUILD, "lib/env.ts"));
+    const fakeHome = mkdtempSync(join(tmpdir(), "env-home-"));
+    const { dir, git } = tempRepo();
+    writeFileSync(join(dir, ".nvmrc"), "26\n");
+    writeFileSync(join(dir, "principles.md"), "# Principles\n");
+    mkdirSync(join(dir, "__tests__/unit"), { recursive: true });
+    writeFileSync(
+      join(dir, "vitest.config.ts"),
+      'export default { projects: [{ name: "laygo" }, { name: "types" }] };',
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "configs");
+    const bin24 = join(fakeHome, ".nvm/versions/node/v24.24.0/bin");
+    const bin26 = join(fakeHome, ".nvm/versions/node/v26.15.0/bin");
+    mkdirSync(bin24, { recursive: true });
+    mkdirSync(bin26, { recursive: true });
+    writeFileSync(join(bin24, "node"), "");
+    writeFileSync(join(bin26, "node"), "");
+    assert.equal(envLib.resolveNodeBin(dir, fakeHome), bin26);
+    assert.match(
+      envLib.buildChildEnv(dir, { PATH: bin24 }, fakeHome).PATH,
+      new RegExp("^" + bin26.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    );
+    assert.deepEqual(envLib.detectCodingBar(dir), ["principles.md"]);
+    assert.deepEqual(envLib.discoverTestLayout(dir), { projects: ["laygo", "types"], dirs: ["__tests__/unit/"] });
+    writeFileSync(join(dir, "node_modules"), "x");
+    envLib.excludeWorktreePath(dir, "node_modules");
+    assert.equal(git("status", "--porcelain").trim(), "");
+  });
+
+  test("layer.ts verifyBeforeMerge blocks dirty worktrees and stale HEAD receipts", async () => {
+    const layer = await load(join(BUILD, "layer.ts"));
+    const verify = await load(join(BUILD, "lib/verify.ts"));
+    const { dir, git } = tempRepo();
+    const head = verify.headShaOf(dir);
+    assert.doesNotThrow(() => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }));
+    verify.updateReceipt(dir, { ok: true });
+    // Advance HEAD without re-running step-check -> stale receipt refused.
+    writeFileSync(join(dir, "a.txt"), "two\n");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "advance");
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: verify.headShaOf(dir) }),
+      /verification receipt is stale/,
+    );
+    // Dirty tracked file refused.
+    writeFileSync(join(dir, "a.txt"), "three\n");
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: verify.headShaOf(dir) }),
+      /worktree has uncommitted changes/,
+    );
+  });
+
+  test("review-prep.ts splits large >7KB diffs into chunks and preserves failed test receipt across preflight", async () => {
+    const reviewPrep = await load(join(BUILD, "review-prep.ts"));
+    assert.deepEqual(reviewPrep.parseNumstat("12\t3\tsrc/a.ts\n-\t-\tbin.png\n"), [
+      { file: "src/a.ts", lines: 15 },
+      { file: "bin.png", lines: 0 },
+    ]);
+
+    const chunkDir = mkdtempSync(join(tmpdir(), "rev-chunks-"));
+    const hugeDiff = `diff --git a/a.ts b/a.ts\n+${"a".repeat(3500)}\n+${"b".repeat(4500)}\ndiff --git a/b.ts b/b.ts\n+ok\n`;
+    const split = reviewPrep.splitDiffChunks(hugeDiff, chunkDir);
+    assert.ok(split.length >= 2);
+    for (const c of split) assert.ok(c.bytes <= 7_000, `chunk ${c.path} exceeded 7KB: ${c.bytes}`);
+
+    const origin = mkdtempSync(join(tmpdir(), "rev-origin-"));
+    const { dir, git } = tempRepo();
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    git("remote", "add", "origin", origin);
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src/a.ts"), "export const oldHelper = 1;\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("push", "-q", "origin", "main");
+    git("checkout", "-q", "-b", "feat-1");
+    writeFileSync(join(dir, "src/a.ts"), "export const newHelper = 1;\n");
+    mkdirSync(join(dir, "tmp"), { recursive: true });
+    writeFileSync(join(dir, "tmp/ticket-99.md"), "# #99 Migrate\n\n### Done when\n- oldHelper gone\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "migrate");
+
+    // Prior failed test receipt on HEAD stays failed even if review-prep preflight passes.
+    const verify = await load(join(BUILD, "lib/verify.ts"));
+    verify.updateReceipt(dir, { ok: false, tested: false });
+    const prepared = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, rgZero: ["oldHelper"] });
+    assert.equal(prepared.preflightOk, true);
+    assert.equal(verify.readReceipt(dir).ok, false);
+    assert.equal(prepared.totalLines, 2);
+    assert.match(readFileSync(prepared.briefFile, "utf8"), /0 matches \(PASS\)/);
+    assert.match(readFileSync(prepared.preflightFile, "utf8"), /Deterministic Preflight Results/);
+  });
+
+  test("non-JS/Python/Go repos run end to end via .pi/setup.json + .pi/setup.local.json without inheriting unconfigured checks", async () => {
+    const setupLib = await load(join(BUILD, "lib/setup.ts"));
+    const origin = mkdtempSync(join(tmpdir(), "py-origin-"));
+    const dir = mkdtempSync(join(tmpdir(), "py-repo-"));
+    const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    git(origin, "init", "-q", "--bare");
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "config", "user.email", "t@example.com");
+    git(dir, "config", "user.name", "t");
+    git(dir, "remote", "add", "origin", origin);
+
+    mkdirSync(join(dir, ".venv/bin"), { recursive: true });
+    mkdirSync(join(dir, "app"), { recursive: true });
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    mkdirSync(join(dir, ".pi/skills/python"), { recursive: true });
+    writeFileSync(join(dir, ".gitignore"), "tmp/\n");
+    writeFileSync(join(dir, "pyproject.toml"), '[project]\nname = "py-sample"\n');
+    writeFileSync(join(dir, "app/core.py"), "def old_api():\n    return 1\n");
+    writeFileSync(join(dir, "tests/test_core.py"), "def test_ok():\n    assert True\n");
+    writeFileSync(join(dir, ".pi/skills/python/SKILL.md"), "---\nname: python\ndescription: Python rules\n---\n");
+
+    const makeExe = (name, body) => {
+      const p = join(dir, ".venv/bin", name);
+      writeFileSync(p, `#!/usr/bin/env node\n${body}\n`);
+      chmodSync(p, 0o755);
+    };
+    makeExe("ruff", "if (!process.argv.some((a) => a.endsWith('core.py'))) process.exit(2); console.log('ruff ok');");
+    makeExe("pyright", "console.log('0 errors, 0 warnings');");
+    makeExe(
+      "pytest",
+      "if (!process.argv.some((a) => a.endsWith('test_core.py'))) process.exit(2); console.log('1 passed');",
+    );
+
+    const detectScript = join(ROOT, "skills/init/scripts/detect.ts");
+    const detected = JSON.parse(node(detectScript, ["--cwd", dir], { cwd: dir }));
+    assert.equal(detected.hasConfig, false);
+    assert.equal(detected.ecosystem, "python");
+    assert.deepEqual(detected.codingSkills, [".pi/skills/python/SKILL.md"]);
+    assert.deepEqual(detected.suggestedSetup.worktree.link, [".venv"]);
+
+    writeFileSync(
+      join(dir, ".pi/setup.json"),
+      JSON.stringify({
+        ...detected.suggestedSetup,
+        sourceRoots: ["app/"],
+      }),
+    );
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base python");
+    const drafted = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "push", "-q", "origin", "main");
+
+    // Explicit checks in .pi/setup.json must NOT inherit undetected/dropped detected checks.
+    const explicitOnly = mkdtempSync(join(tmpdir(), "explicit-checks-"));
+    mkdirSync(join(explicitOnly, ".pi"), { recursive: true });
+    writeFileSync(join(explicitOnly, "pyproject.toml"), "");
+    mkdirSync(join(explicitOnly, ".venv/bin"), { recursive: true });
+    writeFileSync(join(explicitOnly, ".venv/bin/ruff"), "#!/bin/sh\nexit 0\n");
+    writeFileSync(join(explicitOnly, ".pi/setup.json"), JSON.stringify({ checks: { lint: "custom-lint {files}" } }));
+    writeFileSync(join(explicitOnly, ".pi/setup.local.json"), JSON.stringify({ limits: { compactAtTokens: 123_000 } }));
+    const mergedSetup = setupLib.loadRepoSetup(explicitOnly);
+    assert.equal(mergedSetup.checks.format, undefined);
+    assert.equal(mergedSetup.checks.lint, "custom-lint {files}");
+    assert.equal(mergedSetup.limits.compactAtTokens, 123_000);
+
+    writeFileSync(
+      join(dir, "ticket.md"),
+      `- Base: \`main\`\n- Drafted against: \`${drafted}\`\n\n## Files\n\n- \`app/core.py\`\n`,
+    );
+    writeFileSync(
+      join(dir, "class.json"),
+      JSON.stringify({
+        stack: false,
+        lines: 10,
+        layers: [{ title: "py change", complexity: "simple" }],
+        reason: "small python change",
+      }),
+    );
+
+    const unwrapped = JSON.parse(
+      node(
+        join(BUILD, "unwrap.ts"),
+        [
+          "77",
+          "--base",
+          "main",
+          "--no-claim",
+          "--body-file",
+          join(dir, "ticket.md"),
+          "--classification-file",
+          join(dir, "class.json"),
+        ],
+        { cwd: dir },
+      ),
+    );
+    assert.equal(unwrapped.ecosystem, "python");
+    assert.equal(unwrapped.configSource, "config");
+    assert.deepEqual(unwrapped.codingSkills, [".pi/skills/python/SKILL.md"]);
+    assert.ok(existsSync(join(unwrapped.worktree, ".venv/bin/pytest")));
+
+    const stepCheck = await load(join(BUILD, "step-check.ts"));
+    git(unwrapped.worktree, "checkout", "-q", "-b", "feat-py");
+    writeFileSync(join(unwrapped.worktree, "app/core.py"), "def new_api():\n    return 2\n");
+    git(unwrapped.worktree, "add", "app/core.py");
+    git(unwrapped.worktree, "commit", "-q", "-m", "rename api");
+
+    const checked = stepCheck.runStepCheck({
+      cwd: unwrapped.worktree,
+      base: "main",
+      typecheck: true,
+      tests: ["tests/test_core.py"],
+      rgZero: ["old_api"],
+    });
+    assert.equal(checked.ok, true);
+    assert.equal(checked.linted, true);
+    assert.equal(checked.typechecked, true);
+    assert.equal(checked.tested, true);
+    assert.equal(checked.rgZeroOk, true);
+    assert.match(checked.testOutput ?? "", /1 passed/);
+
+    const reviewPrep = await load(join(BUILD, "review-prep.ts"));
+    const prepared = reviewPrep.prepareReview({
+      pr: 0,
+      ticket: 77,
+      base: "main",
+      cwd: unwrapped.worktree,
+      rgZero: ["old_api"],
+    });
+    assert.equal(prepared.preflightOk, true);
+    const briefText = readFileSync(prepared.briefFile, "utf8");
+    assert.match(briefText, /Ecosystem: python \(config\)/);
+    assert.match(briefText, /pyright/);
+    assert.match(briefText, /ruff check/);
+    assert.match(briefText, /rg -n 'old_api' app\/ -> 0 matches \(PASS\)/);
+  });
+
+  test("pick.ts and hunks.ts execute cleanly", async () => {
+    const hunksOut = execFileSync("node", [join(ROOT, "skills/init/references/hunks.ts")], {
+      input: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n+const x = 1;\n",
+      encoding: "utf8",
+    });
+    assert.match(hunksOut, /src\/a\.ts:1-3 \+1\/-0/);
+    const { orchestrateBuildPick } = await load(join(BUILD, "pick.ts"));
+    await assert.rejects(() => orchestrateBuildPick(["--feature", "feat"]), /usage: pick\.ts/);
+  });
+});

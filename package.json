@@ -1,6 +1,7 @@
 {
   "name": "@outputty/pi",
-  "version": "0.56.0",
+  "version": "0.57.0",
+  "type": "module",
   "description": "outputty for pi: the plan, build, init and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
   "keywords": [
     "pi-package"
@@ -26,7 +27,9 @@
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --test '__tests__/*.test.mjs'",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test '__tests__/*.test.ts'",
+    "test:live": "OUTPUTTY_LIVE_TESTS=1 node --test '__tests__/*.test.ts'",
     "release": "changeset publish"
   },
   "dependencies": {
