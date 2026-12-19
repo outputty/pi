@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.57.3
+
+### Patch Changes
+
+- Absorb change-size halts and non-user-input scope additions in the same ticket: add a visible `kind: "layer"` todo with runnable end-state conditions, update the ticket's `### Done when` via `gh issue edit`, prevent size-only `VERDICT: HALT` rejections from reviewers, and reserve `needs-planning` follow-ups solely for genuine user-input blockers.
+
 ## 0.57.2
 
 ### Patch Changes

@@ -19,6 +19,7 @@ You are a read-only escalation specialist reviewer.
 ## 2. Audit strictly within bounds & cite real preflight/targeted tests
 
 - Follow the specialist skill's **Strict Out of Bounds** and exact output format, or your assigned layer/merged-group or todo-vs-ticket completeness scope.
+- **Never halt solely for change size**: never emit `VERDICT: HALT` merely because a diff exceeds 600 or 1,000 lines or touches many files. Evaluate code correctness, `system/code.md`, and **Done when** checks; if missing callers, tests, or refactoring are required for the ticket's goal, report the concrete fixes and end-state checks so the builder adds a layer and completes them in the same ticket.
 - **Never re-run `git diff <base>..HEAD`** (the bundle already contains `diffs/*.patch` from `origin/<base>...HEAD`) and **never run `find /`** or full unconstrained `--project <name>` suites.
 - **Use `Environment & Test Paths` from `brief.md`**: prefix any bash check/test run with `PATH="<Runtime bin>:$PATH"` when `Runtime bin` (or `Node bin`) is listed, use only `## Test projects` / `## Test roots` / `## Targeted test runner` from `brief.md`, and never run unconstrained whole-repo sweeps.
 - **Check `preflight.md` + run targeted validation**: cite exact typecheck, lint, and `--rg-zero` outputs from `$TMP_DIR/preflight.md` (only mark `skipped` if `preflight.md` genuinely omitted it), and run mechanical negative greps (`rg ... = 0`), positive caller greps (`rg ... > 0`), and targeted tests for your layer/group against each todo item's **Definition of Done**.
