@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.54.0
+
+### Minor Changes
+
+- Unify `piqado` and `session-steering` into `extensions/outputty/` with a single 3-tab widget (`Questions · Todos · Steering`), orange attention flags, immediate TUI question surfacing, open-question execution blocking, 86400s MCP timeout, and clean UUID-free todo tree rendering.
+
 ## 0.53.1
 
 ### Patch Changes

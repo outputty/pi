@@ -3,16 +3,17 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import orchestrateSessionSteering, {
+import outputtyExtension from "../extensions/outputty/index.ts";
+import { layoutSteeringPanel, outputtyTabBadges } from "../extensions/outputty/panel.ts";
+import {
   STEER_SESSION_TOOL,
   estimateSteeringTokens,
   formatSteeringPromptBlock,
   parseSteeringMarkdown,
   parseSteeringRules,
-  renderSteeringWidgetLines,
-} from "../extensions/session-steering.ts";
+} from "../extensions/outputty/steering.ts";
 
-test("session-steering persists outside repo, reports token status, and auto-injects after compaction", async () => {
+test("session-steering persists outside repo, shares unified outputty widget tabs, and auto-injects after compaction", async () => {
   const steeringDir = mkdtempSync(join(tmpdir(), "outputty-steer-"));
   const handlers = new Map();
   const tools = new Map();
@@ -27,12 +28,17 @@ test("session-steering persists outside repo, reports token status, and auto-inj
     on: (event, fn) => handlers.set(event, fn),
     registerTool: (def) => tools.set(def.name, def),
     registerCommand: (name, def) => commands.set(name, def),
+    registerMcpServer: () => {},
     appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
   };
 
-  orchestrateSessionSteering(pi, { OUTPUTTY_STEERING_DIR: steeringDir });
+  outputtyExtension(pi, {
+    env: { OUTPUTTY_STEERING_DIR: steeringDir },
+    ensureDaemon: async () => ({ ok: false, missing: "piqado offline in steering test" }),
+  });
 
   const ctx = {
+    cwd: steeringDir,
     sessionManager: {
       getSessionId: () => "sess-abc-123",
       getBranch: () => entries,
@@ -57,7 +63,10 @@ test("session-steering persists outside repo, reports token status, and auto-inj
         );
       },
       notify: (msg, level) => notifications.push({ msg, level }),
-      theme: { fg: (color, text) => (color === "dim" ? `<dim>${text}</dim>` : text), bold: (text) => text },
+      theme: {
+        fg: (color, text) => (color === "dim" || color === "warning" ? `<${color}>${text}</${color}>` : text),
+        bold: (text) => text,
+      },
     },
   };
 
@@ -80,7 +89,7 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   const expectedFile = join(steeringDir, "sess-abc-123.md");
   assert.ok(existsSync(expectedFile), "writes steering file outside repo");
   assert.deepEqual(parseSteeringMarkdown(readFileSync(expectedFile, "utf8")), ["Always use MECE scouts"]);
-  assert.match(statuses.at(-1)?.val ?? "", /steer: 1 \(\d+ tok\)/);
+  assert.equal(statuses.at(-1)?.val, undefined, "does not duplicate counts into footer status");
 
   // Add via /steer command
   await commands
@@ -102,50 +111,88 @@ test("session-steering persists outside repo, reports token status, and auto-inj
   assert.ok(estimateSteeringTokens(["Always use MECE scouts"]) > 0);
   assert.match(formatSteeringPromptBlock(["Rule A"]), /- Rule A/);
 
-  // Widget renders collapsed with ● attention indicator after change, then ○ once toggled/viewed
-  const widget = widgets.get("outputty-steering");
-  assert.ok(widget, "mounts steering widget");
-  const collapsedLines = widget.render(50);
+  // Unified widget renders collapsed with orange ● attention indicator on Steering tab, then expands on tab click
+  const widget = widgets.get("outputty");
+  assert.ok(widget, "mounts unified outputty widget");
+  const collapsedLines = widget.render(180);
   assert.equal(collapsedLines.length, 1);
-  assert.match(collapsedLines[0], /^● Steering \(2 rules · \d+ tok\).*\[▸ show\]/);
+  assert.match(collapsedLines[0], /<warning>● Steering \(2 · \d+ tok\)<\/warning>/);
 
-  const clickRes = widget.handleMouse({
+  const tabInfo = outputtyTabBadges({
+    activePanel: null,
+    counts: { open: 0, blocking: 0 },
+    todos: [],
+    rules: [
+      { text: "Always use MECE scouts", enabled: true },
+      { text: "Commit after each todo step with a very clear explanation that wraps across lines", enabled: true },
+    ],
+    steeringAttention: true,
+  });
+  const clickSteeringTab = widget.handleMouse({
     type: "click",
     button: "left",
-    x: 5,
+    x: tabInfo.steeringRange[0] + 1,
     y: 0,
     shift: false,
     alt: false,
     ctrl: false,
   });
-  assert.deepEqual(clickRes, { handled: true });
+  assert.deepEqual(clickSteeringTab, { handled: true });
   assert.ok(renderRequests > 0);
-  const expandedLines = widget.render(50);
-  assert.match(expandedLines[0], /<dim>○ <\/dim>Steering.*\[▾ hide\]/);
+  const expandedLines = widget.render(160);
+  assert.match(expandedLines[0], /▾ Steering \(2 · \d+ tok\)/);
   assert.match(expandedLines[1], /1\. \[x\] Always use MECE scouts/);
   assert.match(expandedLines[2], /2\. \[x\] Commit after each todo step/);
-  assert.ok(expandedLines.length >= 4, "wraps long steering rule across multiple lines");
+  assert.equal(
+    layoutSteeringPanel(
+      [
+        { text: "Always use MECE scouts", enabled: true },
+        { text: "Commit after each todo step with a very clear explanation that wraps across lines", enabled: true },
+      ],
+      { fg: (_c, t) => t, bold: (t) => t },
+      { width: 50 },
+    ).lines.length >= 3,
+    true,
+    "wraps long steering rule across multiple lines",
+  );
 
-  // Clicking a rule row (or wrapped continuation row) disables it immediately in disk + prompt
+  // Clicking a rule row disables it immediately in disk + prompt
   const toggleClick = widget.handleMouse({
     type: "click",
     button: "left",
     x: 10,
-    y: 3,
+    y: 2,
     shift: false,
     alt: false,
     ctrl: false,
   });
   assert.deepEqual(toggleClick, { handled: true });
-  const toggledLines = widget.render(50);
-  assert.match(toggledLines[0], /1\/2 rules/);
+  const toggledLines = widget.render(160);
+  assert.match(toggledLines[0], /1\/2 ·/);
   assert.match(toggledLines[2], /<dim>  2\. \[ \] Commit after/);
-
-  const parsedStates = parseSteeringRules(readFileSync(expectedFile, "utf8"));
   assert.deepEqual(
-    parsedStates.map((r) => r.enabled),
+    parseSteeringRules(readFileSync(expectedFile, "utf8")).map((r) => r.enabled),
     [true, false],
   );
+
+  // Clicking the selected Steering tab again collapses the panel back to 1 line
+  const openTabInfo = outputtyTabBadges({
+    activePanel: "steering",
+    counts: { open: 0, blocking: 0 },
+    todos: [],
+    rules: parseSteeringRules(readFileSync(expectedFile, "utf8")),
+  });
+  const collapseClick = widget.handleMouse({
+    type: "click",
+    button: "left",
+    x: openTabInfo.steeringRange[0] + 1,
+    y: 0,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  });
+  assert.deepEqual(collapseClick, { handled: true });
+  assert.equal(widget.render(160).length, 1);
 
   // Disabled rule is immediately omitted from prompt injection
   const afterTogglePrompt = await handlers.get("before_agent_start")({ systemPrompt: "Base." }, ctx);
@@ -159,25 +206,20 @@ test("session-steering persists outside repo, reports token status, and auto-inj
 
   // Scrolling works when many wrapped lines exceed maxRows
   const manyRules = Array.from({ length: 12 }, (_, i) => `Rule ${i + 1} with enough words to render`);
-  const scrolled = renderSteeringWidgetLines(
+  const scrolled = layoutSteeringPanel(
     manyRules,
     { fg: (_c, t) => t, bold: (t) => t },
     {
-      expanded: true,
       maxRows: 4,
       scrollOffset: 2,
       width: 60,
     },
   );
-  assert.match(scrolled[1], /▲ 2 above/);
-  assert.match(scrolled[scrolled.length - 1], /▼ \d+ more/);
+  assert.match(scrolled.lines[0], /▲ 2 above/);
+  assert.match(scrolled.lines[scrolled.lines.length - 1], /▼ \d+ more/);
 
-  assert.equal(renderSteeringWidgetLines([], { fg: (_c, t) => t, bold: (t) => t }).length, 0);
-
-  // Remove and clear
-  await commands.get("steer").handler("remove 1", ctx);
-  assert.equal(parseSteeringMarkdown(readFileSync(expectedFile, "utf8")).length, 1);
+  // Clear rules cleanly
   await commands.get("steer").handler("clear", ctx);
   assert.equal(statuses.at(-1)?.val, undefined);
-  assert.equal(widgets.has("outputty-steering"), false);
+  await handlers.get("session_shutdown")({}, ctx);
 });

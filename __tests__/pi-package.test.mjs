@@ -34,8 +34,7 @@ describe("outputty loads as a pi package", () => {
       "./extensions/bash-output.ts",
       "./extensions/tool-activity.ts",
       "./extensions/respond.ts",
-      "./extensions/session-steering.ts",
-      "./extensions/piqado/index.ts",
+      "./extensions/outputty/index.ts",
     ]);
     assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
     assert.ok(!("@juicesharp/rpiv-ask-user-question" in pkg.dependencies), "in-repo extensions/piqado replaces it");
