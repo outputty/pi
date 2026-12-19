@@ -221,6 +221,11 @@ export default function outputtyExtension(pi: ExtensionAPI, options: OutputtyExt
       refresh();
     }
     const blocks: string[] = [];
+    if (client) {
+      blocks.push(
+        '## Piqado MCP & Codemode\nUse `mcp__piqado__*` tools directly, or `await tools.read_mcp_resource({ server: "piqado", uri })` inside `codemode` (never host `read_resource`). In `codemode`, `ALL_TOOLS` contains `{ name, description }` objects (`t.name.includes(...)`) and `searchTools()` / `api()` / `describeTool()` are async (`await searchTools(...)`).',
+      );
+    }
     const steeringBlock = steering.queries.promptBlock();
     if (steeringBlock) blocks.push(steeringBlock);
     const open = questions.queries.counts().open;

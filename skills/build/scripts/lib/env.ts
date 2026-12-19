@@ -70,7 +70,16 @@ export function resolveNodeBin(repoRoot: string, homeDir = homedir()): string | 
   return majorMatch ? majorMatch.bin : null;
 }
 
-/** Returns a child-process `env` object with `<repoRoot>/node_modules/.bin` and `.nvmrc` Node `bin` prepended onto `PATH`. */
+function resolvePnpmDir(homeDir: string): string | null {
+  const candidates = [
+    join(homeDir, ".local", "share", "pnpm"),
+    "/usr/lib/node_modules/corepack/shims",
+    "/usr/local/lib/node_modules/corepack/shims",
+  ];
+  return candidates.find((dir) => existsSync(join(dir, "pnpm"))) ?? null;
+}
+
+/** Returns a child-process `env` object with `<repoRoot>/node_modules/.bin`, `.nvmrc` Node `bin`, and `pnpm` shims prepended onto `PATH`. */
 export function buildChildEnv(
   repoRoot: string,
   baseEnv: Record<string, string | undefined> = process.env,
@@ -82,10 +91,11 @@ export function buildChildEnv(
     .map((dir) => resolve(root, dir))
     .filter((dir) => existsSync(dir));
   const nodeBin = config?.env?.node === false ? null : resolveNodeBin(root, homeDir);
+  const pnpmDir = nodeBin && existsSync(join(nodeBin, "pnpm")) ? null : resolvePnpmDir(homeDir);
   const existing = String(baseEnv.PATH || "")
     .split(":")
     .filter(Boolean);
-  const prefix = [...pathPrepend, ...(nodeBin ? [nodeBin] : [])];
+  const prefix = [...pathPrepend, ...(nodeBin ? [nodeBin] : []), ...(pnpmDir ? [pnpmDir] : [])];
   const merged = [...prefix, ...existing.filter((dir) => !prefix.includes(dir))];
   return { ...baseEnv, PATH: merged.join(":") };
 }

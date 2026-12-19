@@ -4,7 +4,7 @@
  *
  * Usage: node review-prep.ts --pr <n> --ticket <n> --base <branch> [--cwd <dir>] [--todos-file <file>] [--rg-zero <pattern> ...]
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { parseArgs } from "node:util";
@@ -181,12 +181,49 @@ export function prepareReview({
     ? readFileSync(ticketFile, "utf8")
     : execCmd(
         "gh",
-        ["issue", "view", String(ticket), "--json", "title,body", "--jq", '"# " + .title + "\\n\\n" + .body'],
+        [
+          "issue",
+          "view",
+          String(ticket),
+          "--json",
+          "title,body,comments",
+          "--jq",
+          '"# " + .title + "\\n\\n" + .body + (if (.comments | length) > 0 then "\\n\\n## Ticket Comments\\n\\n" + ([.comments[].body] | join("\\n\\n---\\n\\n")) else "" end)',
+        ],
         root,
         env,
       );
   const headSha = execCmd("git", ["rev-parse", "--short", "HEAD"], root, env).trim();
   const branch = execCmd("git", ["branch", "--show-current"], root, env).trim();
+
+  let knownBaseFailures: string[] = [];
+  try {
+    const commonDir = execCmd("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], root, env).trim();
+    const feedDir = join(commonDir, "outputty-feed");
+    if (existsSync(feedDir)) {
+      const baseSha = base
+        ? execCmd("git", ["rev-parse", `origin/${base}`], root, env)
+            .trim()
+            .slice(0, 12)
+        : "";
+      const candidates = readdirSync(feedDir)
+        .filter((name) => name.startsWith("base-failures-") && name.endsWith(".json"))
+        .filter((name) => !baseSha || name.includes(baseSha));
+      for (const name of candidates.slice(-2)) {
+        const parsed = JSON.parse(readFileSync(join(feedDir, name), "utf8")) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === "string" && item.trim()) knownBaseFailures.push(item.trim());
+            else if (item && typeof item === "object" && "summary" in item) {
+              knownBaseFailures.push(String((item as { summary?: unknown }).summary ?? JSON.stringify(item)));
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Missing git-common-dir or base-failures cache is optional.
+  }
 
   const outTodos = join(dir, "todos.md");
   const todosContent =
@@ -211,6 +248,13 @@ export function prepareReview({
       "# Deterministic Preflight Results",
       "",
       ...(preflight.lines.length ? preflight.lines : ["- (no local checks ran)"]),
+      ...(knownBaseFailures.length
+        ? [
+            "",
+            "## Known Base Failures (verified pre-existing on base — do not blame PR)",
+            ...knownBaseFailures.map((f) => `- ${f}`),
+          ]
+        : []),
     ].join("\n") + "\n",
   );
 
@@ -230,10 +274,24 @@ export function prepareReview({
       : {}),
   });
 
+  const briefFile = join(dir, "brief.md");
+  const bundleReadPaths = [
+    briefFile,
+    preflightFile,
+    outTodos,
+    ...(existsSync(hunksFile) ? [hunksFile] : []),
+    ...chunks.map((c) => c.path),
+  ];
+  const codemodeSnippet = `return await Promise.all(${JSON.stringify(bundleReadPaths)}.map((path) => tools.read({ path })));`;
   const brief = [
     `# Review PR #${pr}, ticket #${ticket}`,
     `Worktree: ${root}`,
     `Branch: ${branch} -> origin/${base} | HEAD: ${headSha} | Changed: ${files.length} files, ${totalLines} lines`,
+    "",
+    "## One-Turn Bundle Load (paste into 1 codemode call)",
+    "```js",
+    codemodeSnippet,
+    "```",
     "",
     "## Coding Bar & Specs (read only these existing paths)",
     ...(codingBar.length ? codingBar.map((file) => `- ${join(root, file)}`) : ["- (none present in repo root)"]),
@@ -261,11 +319,17 @@ export function prepareReview({
         ]
       : []),
     ...(preflight.lines.length ? ["", "## Deterministic Preflight", ...preflight.lines] : []),
+    ...(knownBaseFailures.length
+      ? [
+          "",
+          "## Known Base Failures (pre-existing on base — do not blame PR)",
+          ...knownBaseFailures.map((f) => `- ${f}`),
+        ]
+      : []),
     "",
     "## Ticket",
     ticketBody,
   ].join("\n");
-  const briefFile = join(dir, "brief.md");
   writeFileSync(briefFile, brief);
 
   return {

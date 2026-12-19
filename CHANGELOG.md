@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.57.4
+
+### Patch Changes
+
+- Fix top build-session bottlenecks and Piqado MCP/codemode friction: auto-inject repo runtime/Node/pnpm PATH into `bash`, block hanging root `find` scans and redundant reviewer `git diff` / whole-repo test sweeps, strip `#` from todo IDs, accept `### How to verify:` and enforce `HEAD` verification receipts in `layer.ts`, bundle ticket comments + cached base failures + 1-turn `codemode` snippets in `review-prep.ts` / `unwrap.ts`, tighten reviewer outputs to `<= 30` lines with explicit `VERDICT:`, and clarify `codemode` (`ALL_TOOLS`, `await searchTools()`, `read_mcp_resource`) in `system/rules.md` and `extensions/outputty/`.
+
 ## 0.57.3
 
 ### Patch Changes

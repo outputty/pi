@@ -29,7 +29,11 @@ export interface PrInfo {
 
 /** The template parts a PR body lacks, in template order; empty when it has them all. */
 export function missingParts(body: string): string[] {
-  return PR_BODY_PARTS.filter((part) => !body.split("\n").some((line) => line.trim().startsWith(part)));
+  const lines = body.split("\n").map((line) => line.trim());
+  return PR_BODY_PARTS.filter((part) => {
+    if (part === "How to verify:") return !lines.some((line) => /^(?:#{1,3}\s*)?How to verify:/i.test(line));
+    return !lines.some((line) => line.startsWith(part));
+  });
 }
 
 /** Refuses a PR body that lacks a part of the template, naming each part it lacks. */
@@ -76,7 +80,12 @@ export function verifyBeforeMerge(
   ) {
     throw new Error("local HEAD differs from remote PR head; push and verify on HEAD before merging");
   }
-  if (!receipt || !head) return;
+  if (!head) return;
+  if (!receipt) {
+    throw new Error(
+      `no verification receipt for HEAD (${head.slice(0, 7)}); run step-check.ts --typecheck --test ... before merging`,
+    );
+  }
   if (receipt.head !== head) {
     throw new Error(
       `verification receipt is stale (${receipt.head.slice(0, 7)} != HEAD ${head.slice(0, 7)}); re-run step-check.ts --typecheck --test ... on HEAD before merging`,

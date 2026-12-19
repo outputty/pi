@@ -10,10 +10,13 @@
  *    shared `agents.rules` into `before_agent_start`.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildChildEnv } from "../skills/build/scripts/lib/env.ts";
 import { loadRepoSetup, resolveAgentConfig } from "../skills/build/scripts/lib/setup.ts";
-import { parseUnwrapCommand } from "./lib/shared.ts";
+import { parseUnwrapCommand, worktreeRootOf } from "./lib/shared.ts";
+import { cdTargetOf } from "./symbol-searches.ts";
 
 const DEFAULT_MAX_ORACLE_RULINGS = 1;
 
@@ -193,11 +196,80 @@ function applyAgentSetup(input: Record<string, unknown>, cwd: string): void {
   }
 }
 
+export const FIND_ROOT_REFUSED =
+  "Refused: do not run `find` across `/`, `~`, `/home`, `/usr`, or `/opt` (can hang 20+ minutes on remote mounts). " +
+  "Use repo-local paths, `node_modules/.bin`, `runtimeBin` from `unwrap.ts`, or configured paths in `.pi/setup.json`.";
+
+export const REVIEWER_GIT_DIFF_REFUSED =
+  "Refused inside reviewer: `$TMP_DIR/diffs/*.patch` and `$TMP_DIR/diff.patch` already hold the PR diff; read them via `codemode` instead of re-running `git diff`.";
+
+export const REVIEWER_WHOLE_SUITE_REFUSED =
+  "Refused inside reviewer: do not run unconstrained whole-repo test suites; cite `$TMP_DIR/preflight.md` or pass targeted test file/root paths from `$TMP_DIR/brief.md`.";
+
+export const isRootFindCommand = (toolName: string, input: Record<string, unknown>): boolean =>
+  toolName === "bash" &&
+  typeof input.command === "string" &&
+  /(?:^|[;&|\n(]\s*)find\s+(?:\/(?:\s|$|;|&&|\|)|~(?=\s|$|\/)|\/(?:home|usr|opt)\b)/.test(input.command);
+
+export const isReviewerBranchDiff = (toolName: string, input: Record<string, unknown>): boolean =>
+  toolName === "bash" &&
+  typeof input.command === "string" &&
+  /\bgit\s+(?:-C\s+\S+\s+)?diff\b/.test(input.command) &&
+  !/--(?:name-only|name-status|numstat|stat)\b/.test(input.command);
+
+export const isReviewerWholeSuite = (toolName: string, input: Record<string, unknown>): boolean => {
+  if (toolName !== "bash" || typeof input.command !== "string") return false;
+  const cmd = input.command.trim();
+  if (!/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?tests?\b|\bvitest\s+run\b/i.test(cmd)) return false;
+  if (/--(?:project|filter)\b|\.(?:test|spec)\.[cm]?[jt]sx?|\/(?:__tests__|tests?)\b/i.test(cmd)) return false;
+  return true;
+};
+
+/** Prepends configured runtime/Node/pnpm `PATH` entries to repo `bash` calls unless `PATH=` is already set. */
+export function injectRepoPathIntoCommand(input: Record<string, unknown>, cwd?: string): void {
+  if (!cwd || typeof input.command !== "string" || !input.command.trim()) return;
+  if (/^\s*(?:export\s+)?PATH=/.test(input.command)) return;
+  const targetDir = cdTargetOf(input.command, cwd) ?? cwd;
+  const repoRoot = worktreeRootOf(targetDir) ?? targetDir;
+  const hasRuntime =
+    existsSync(join(repoRoot, ".nvmrc")) ||
+    existsSync(join(repoRoot, ".pi", "setup.json")) ||
+    existsSync(join(repoRoot, "node_modules", ".bin"));
+  if (!hasRuntime) return;
+  const injected = buildChildEnv(repoRoot, { PATH: "" }).PATH;
+  if (!injected) return;
+  const quoted = injected.replace(/"/g, '\\"');
+  input.command = `export PATH="${quoted}:$PATH"\n${input.command}`;
+}
+
+/** Strips accidental leading `#` from piqado/bridge todo IDs so lookup matches cleanly. */
+export function normalizeTodoInput(toolName: string, input: Record<string, unknown>): void {
+  if (toolName !== "todo" && toolName !== "mcp__piqado__todo_manage") return;
+  const cleanId = (val: unknown) => (typeof val === "string" ? val.replace(/^#(?=[A-Za-z0-9_-]+)/, "").trim() : val);
+  if (typeof input.id === "string") input.id = cleanId(input.id);
+  if (typeof input.parentId === "string") input.parentId = cleanId(input.parentId);
+  if (typeof input.parent_id === "string") input.parent_id = cleanId(input.parent_id);
+  for (const listKey of ["blockedBy", "blocked_by", "addBlockedBy", "removeBlockedBy"] as const) {
+    if (Array.isArray(input[listKey])) input[listKey] = (input[listKey] as unknown[]).map(cleanId);
+  }
+  if (Array.isArray(input.updates)) {
+    for (const item of input.updates) {
+      if (item && typeof item === "object" && "id" in item) {
+        (item as Record<string, unknown>).id = cleanId((item as Record<string, unknown>).id);
+      }
+    }
+  }
+}
+
 const TOOL_GUARDS: Array<{
   buildOnly?: boolean;
+  reviewerOnly?: boolean;
   match: (toolName: string, input: Record<string, unknown>, cwd?: string) => boolean;
   reason: string | ((input: Record<string, unknown>, cwd?: string) => string);
 }> = [
+  { match: isRootFindCommand, reason: FIND_ROOT_REFUSED },
+  { reviewerOnly: true, match: isReviewerBranchDiff, reason: REVIEWER_GIT_DIFF_REFUSED },
+  { reviewerOnly: true, match: isReviewerWholeSuite, reason: REVIEWER_WHOLE_SUITE_REFUSED },
   { match: isBackgroundTestOrCheckCall, reason: BG_TESTS_REFUSED },
   { match: isMaskedCheckCommand, reason: MASKED_CHECK_REFUSED },
   {
@@ -216,6 +288,7 @@ const TOOL_GUARDS: Array<{
 /** CQRS builder-runs service split strictly into read-only `queries` and void-returning `commands`. */
 function createBuilderRunsService(env: Record<string, string | undefined>) {
   let inBuildSession = false;
+  let inReviewerSession = false;
   let oracleRulingsInTicket = 0;
   let activeTicket: string | null = null;
   const pendingOracleCallIds = new Set<string>();
@@ -227,6 +300,7 @@ function createBuilderRunsService(env: Record<string, string | undefined>) {
   ): { block: true; reason: string } | undefined => {
     for (const guard of TOOL_GUARDS) {
       if (guard.buildOnly && !inBuildSession) continue;
+      if (guard.reviewerOnly && !inReviewerSession) continue;
       if (guard.match(toolName, input, cwd)) {
         return { block: true, reason: typeof guard.reason === "function" ? guard.reason(input, cwd) : guard.reason };
       }
@@ -266,13 +340,25 @@ function createBuilderRunsService(env: Record<string, string | undefined>) {
     },
     commands: {
       resetSession(ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined) {
-        inBuildSession = isBuildSessionName(ctx?.sessionManager?.getSessionName?.());
+        const name = ctx?.sessionManager?.getSessionName?.();
+        inBuildSession = isBuildSessionName(name);
+        inReviewerSession = typeof name === "string" && /^review-/i.test(name.trim());
         oracleRulingsInTicket = 0;
         activeTicket = null;
         pendingOracleCallIds.clear();
       },
-      syncBuildFlag(ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined) {
-        if (isBuildSessionName(ctx?.sessionManager?.getSessionName?.())) inBuildSession = true;
+      syncContextFlags(
+        ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined,
+        systemPrompt?: unknown,
+      ) {
+        const name = ctx?.sessionManager?.getSessionName?.();
+        if (isBuildSessionName(name)) inBuildSession = true;
+        if (
+          (typeof name === "string" && /^review-/i.test(name.trim())) ||
+          (typeof systemPrompt === "string" && /You are a read-only .*specialist reviewer/i.test(systemPrompt))
+        ) {
+          inReviewerSession = true;
+        }
       },
       enterBuildSession() {
         inBuildSession = true;
@@ -319,7 +405,7 @@ export default function orchestrateBuilderRuns(
 ): void {
   const { queries, commands } = createBuilderRunsService(env);
   pi.on("before_agent_start", (event, ctx) => {
-    commands.syncBuildFlag(ctx);
+    commands.syncContextFlags(ctx, event.systemPrompt);
     commands.rewriteSystemOptions(event.systemPromptOptions as any);
     const systemPrompt = queries.systemPromptRulesBlock(event.systemPrompt, ctx?.cwd);
     if (systemPrompt) return { systemPrompt };
@@ -327,13 +413,15 @@ export default function orchestrateBuilderRuns(
   pi.on("session_start", (_event, ctx) => commands.resetSession(ctx));
   pi.on("session_compact", (_event, ctx) => commands.onCompact(ctx));
   pi.on("tool_call", async (event, ctx) => {
-    commands.syncBuildFlag(ctx);
+    commands.syncContextFlags(ctx);
     const input = (event.input ?? {}) as Record<string, unknown>;
     const cwd = ctx?.cwd;
+    normalizeTodoInput(event.toolName, input);
 
     const blocked = queries.guardDecision(event.toolName, input, cwd);
     if (blocked) return blocked;
 
+    if (event.toolName === "bash") injectRepoPathIntoCommand(input, cwd);
     if (event.toolName === "Agent") commands.applyAgentMetadata(input, cwd);
     if (queries.shouldEnterBuildFromRead(event.toolName, input, cwd)) {
       commands.enterBuildSession();

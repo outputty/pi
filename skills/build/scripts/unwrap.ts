@@ -80,9 +80,15 @@ if (isMain(import.meta.url)) {
 
   const commonDir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const repoRoot = dirname(commonDir);
-  const issue: IssueInput = values["body-file"]
+  const issue: IssueInput & { comments?: Array<{ body?: string }> } = values["body-file"]
     ? { title: `Ticket ${ticket}`, body: readFileSync(values["body-file"], "utf8"), labels: [] }
-    : ghJson<IssueInput>(["issue", "view", ticket, "--json", "title,body,labels"]);
+    : ghJson<IssueInput & { comments?: Array<{ body?: string }> }>([
+        "issue",
+        "view",
+        ticket,
+        "--json",
+        "title,body,labels,comments",
+      ]);
 
   const drift = checkDrift({ ticket, body: issue.body ?? "", base: values.base });
   if (drift.stale) {
@@ -130,7 +136,12 @@ if (isMain(import.meta.url)) {
   if (worktree) {
     mkdirSync(join(worktree, "tmp"), { recursive: true });
     ticketFile = join(worktree, "tmp", `ticket-${ticket}.md`);
-    writeFileSync(ticketFile, `# #${ticket} ${issue.title}\n\n${issue.body ?? ""}\n`);
+    const commentLines = (issue.comments ?? [])
+      .map((c) => (c?.body ?? "").trim())
+      .filter(Boolean)
+      .map((body, idx) => `### Comment ${idx + 1}\n\n${body}`);
+    const commentsSection = commentLines.length > 0 ? `\n\n## Ticket Comments\n\n${commentLines.join("\n\n")}\n` : "";
+    writeFileSync(ticketFile, `# #${ticket} ${issue.title}\n\n${issue.body ?? ""}${commentsSection}\n`);
   }
 
   const missingLinks = config.worktree.link.filter((entry) => !existsSync(join(envRoot, entry)));

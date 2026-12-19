@@ -11,7 +11,9 @@ import orchestrateBuilderRuns, {
   BG_TESTS_REFUSED,
   BLOCKING_SUBAGENT_WAIT_REFUSED,
   COORDINATOR_SUBAGENT_REFUSED,
+  FIND_ROOT_REFUSED,
   getMaxOracleRulings,
+  injectRepoPathIntoCommand,
   isBackgroundTestOrCheckCall,
   isBlockingSubagentWait,
   isBuildSessionName,
@@ -20,10 +22,13 @@ import orchestrateBuilderRuns, {
   isMismatchedSubagentOverride,
   isOracleRulingCall,
   MASKED_CHECK_REFUSED,
+  normalizeTodoInput,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
   readsBuildSkill,
   readsPlanSkill,
+  REVIEWER_GIT_DIFF_REFUSED,
+  REVIEWER_WHOLE_SUITE_REFUSED,
   rewriteBgRunToolGuidelines,
   suppressAdvisorGuidelinesForBuild,
 } from "../extensions/builder-runs.ts";
@@ -262,4 +267,51 @@ test("masked checks stay blocked and .pi/setup.json configures agent models, thi
   const { call } = loaded();
   assert.equal(await call({ path: "skills/build/SKILL.md" }, "read", "tc-own", { cwd: REPO_ROOT }), undefined);
   assert.equal(await call({ path: "skills/plan/SKILL.md" }, "read", "tc-own-p", { cwd: REPO_ROOT }), undefined);
+});
+
+test("blocks root find scans, injects repo PATH, normalizes #todo IDs, and enforces reviewer hygiene", async () => {
+  const { handlers, call } = loaded();
+
+  const rootFind = await call({ command: "find / -maxdepth 4 -name pnpm" }, "bash", "tc-f1");
+  assert.equal(rootFind?.block, true);
+  assert.equal(rootFind.reason, FIND_ROOT_REFUSED);
+  assert.equal(await call({ command: "find src -name '*.ts'" }, "bash", "tc-f2"), undefined);
+
+  const todoInput = {
+    action: "update",
+    id: "#todo-abc123",
+    parentId: "#todo-root",
+    blockedBy: ["#todo-p1", "todo-p2"],
+    updates: [{ id: "#todo-u1", status: "completed" }],
+  };
+  normalizeTodoInput("todo", todoInput);
+  assert.equal(todoInput.id, "todo-abc123");
+  assert.equal(todoInput.parentId, "todo-root");
+  assert.deepEqual(todoInput.blockedBy, ["todo-p1", "todo-p2"]);
+  assert.equal(todoInput.updates[0].id, "todo-u1");
+
+  const repo = mkdtempSync(join(tmpdir(), "path-inject-"));
+  try {
+    mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+    const bashIn = { command: "pnpm test" };
+    injectRepoPathIntoCommand(bashIn, repo);
+    assert.match(bashIn.command, /^export PATH=".*node_modules\/\.bin.*:\$PATH"\npnpm test$/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+
+  const revCtx = { sessionManager: { getSessionName: () => "review-hygiene" } };
+  handlers.before_agent_start({ systemPrompt: "You are a read-only specialist reviewer." }, revCtx);
+  const diffBlocked = await call({ command: "git diff origin/main...HEAD" }, "bash", "tc-rev-diff", revCtx);
+  assert.equal(diffBlocked?.block, true);
+  assert.equal(diffBlocked.reason, REVIEWER_GIT_DIFF_REFUSED);
+  assert.equal(
+    await call({ command: "git diff --numstat origin/main...HEAD" }, "bash", "tc-rev-stat", revCtx),
+    undefined,
+  );
+
+  const suiteBlocked = await call({ command: "pnpm test" }, "bash", "tc-rev-suite", revCtx);
+  assert.equal(suiteBlocked?.block, true);
+  assert.equal(suiteBlocked.reason, REVIEWER_WHOLE_SUITE_REFUSED);
+  assert.equal(await call({ command: "vitest run __tests__/foo.test.ts" }, "bash", "tc-rev-target", revCtx), undefined);
 });

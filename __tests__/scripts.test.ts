@@ -212,7 +212,9 @@ describe("the build scripts read state and do only what is missing", () => {
 
   test("a PR body in the template's shape passes, and one missing a part is refused by name before anything is pushed", async () => {
     const layer = await load(join(BUILD, "layer.ts"));
-    assert.deepEqual(layer.missingParts(readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8")), []);
+    const templateBody = readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8");
+    assert.deepEqual(layer.missingParts(templateBody), []);
+    assert.deepEqual(layer.missingParts(templateBody.replace("How to verify:", "### How to verify:")), []);
     // #2336's body, as a builder wrote it.
     const short = "Closes #2315\n\n## Solution\nEach engine subpath exports its settings type.";
     assert.deepEqual(layer.missingParts(short), [
@@ -807,13 +809,17 @@ describe("the build classifies a ticket", () => {
     assert.equal(git("status", "--porcelain").trim(), "");
   });
 
-  test("layer.ts verifyBeforeMerge blocks dirty worktrees and stale HEAD receipts", async () => {
+  test("layer.ts verifyBeforeMerge blocks dirty worktrees, missing receipts, and stale HEAD receipts", async () => {
     const layer = await load(join(BUILD, "layer.ts"));
     const verify = await load(join(BUILD, "lib/verify.ts"));
     const { dir, git } = tempRepo();
     const head = verify.headShaOf(dir);
-    assert.doesNotThrow(() => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }));
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }),
+      /no verification receipt for HEAD/,
+    );
     verify.updateReceipt(dir, { ok: true });
+    assert.doesNotThrow(() => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }));
     // Advance HEAD without re-running step-check -> stale receipt refused.
     writeFileSync(join(dir, "a.txt"), "two\n");
     git("add", "a.txt");
@@ -859,6 +865,14 @@ describe("the build classifies a ticket", () => {
     git("add", "src/a.ts");
     git("commit", "-q", "-m", "migrate");
 
+    const baseSha = git("rev-parse", "origin/main").trim();
+    const feedDir = join(dir, ".git", "outputty-feed");
+    mkdirSync(feedDir, { recursive: true });
+    writeFileSync(
+      join(feedDir, `base-failures-${baseSha.slice(0, 12)}.json`),
+      JSON.stringify([{ summary: "published-types.test.ts: pre-existing TS2503 Temporal" }]),
+    );
+
     // Prior failed test receipt on HEAD stays failed even if review-prep preflight passes.
     const verify = await load(join(BUILD, "lib/verify.ts"));
     verify.updateReceipt(dir, { ok: false, tested: false });
@@ -866,8 +880,14 @@ describe("the build classifies a ticket", () => {
     assert.equal(prepared.preflightOk, true);
     assert.equal(verify.readReceipt(dir).ok, false);
     assert.equal(prepared.totalLines, 2);
-    assert.match(readFileSync(prepared.briefFile, "utf8"), /0 matches \(PASS\)/);
-    assert.match(readFileSync(prepared.preflightFile, "utf8"), /Deterministic Preflight Results/);
+    const briefText = readFileSync(prepared.briefFile, "utf8");
+    const preflightText = readFileSync(prepared.preflightFile, "utf8");
+    assert.match(briefText, /0 matches \(PASS\)/);
+    assert.match(briefText, /## One-Turn Bundle Load \(paste into 1 codemode call\)/);
+    assert.match(briefText, /## Known Base Failures/);
+    assert.match(briefText, /pre-existing TS2503 Temporal/);
+    assert.match(preflightText, /Deterministic Preflight Results/);
+    assert.match(preflightText, /pre-existing TS2503 Temporal/);
   });
 
   test("non-JS/Python/Go repos run end to end via .pi/setup.json + .pi/setup.local.json without inheriting unconfigured checks", async () => {

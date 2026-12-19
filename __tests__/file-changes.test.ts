@@ -81,7 +81,7 @@ test("edit supports 1-based startLine/endLine ranges (handling CRLF/BOM) and giv
         undefined,
         { cwd },
       ),
-      /Tip: use startLine\/endLine from numbered read output/,
+      /Tip: .*startLine, endLine.*from numbered read output/,
     );
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -140,6 +140,14 @@ test("edit and write pass the exact target file to oxlint and .pi/setup.json lin
     const combined = editRes.content.map((p) => p.text).join("\n");
     assert.match(combined, /Lint errors in .*app\.py:/);
     assert.match(combined, /F401 unused import/);
+    assert.throws(
+      () =>
+        expandEdits("line1\nline2\nline3\n", [
+          { startLine: 1, endLine: 2, newText: "a" },
+          { startLine: 2, endLine: 3, newText: "b" },
+        ]),
+      /Overlapping startLine ranges/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(worktree, { recursive: true, force: true });

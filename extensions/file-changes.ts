@@ -45,6 +45,19 @@ export interface ExactEdit {
  * // [{ oldText: "a.b a.b", newText: "c c" }]
  */
 export function expandEdits(content: string, edits: FileEdit[]): ExactEdit[] {
+  const seenRanges: Array<{ start: number; end: number }> = [];
+  for (const edit of edits) {
+    if (edit.startLine === undefined) continue;
+    const start = edit.startLine;
+    const end = edit.endLine ?? start;
+    const conflict = seenRanges.find((r) => start <= r.end && end >= r.start);
+    if (conflict) {
+      throw new Error(
+        `Overlapping startLine ranges (${conflict.start}..${conflict.end} and ${start}..${end}) in edits[]; merge them into one hunk.`,
+      );
+    }
+    seenRanges.push({ start, end });
+  }
   return edits.map((edit) => expandEdit(content, edit));
 }
 
@@ -261,9 +274,9 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
         return lintNote ? { ...result, content: [...result.content, { type: "text", text: lintNote }] } : result;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (/Could not find|Found \d+ occurrences/.test(message)) {
+        if (/Could not find|Found \d+ occurrences|overlap/i.test(message)) {
           throw new Error(
-            `${message} Tip: use startLine/endLine from numbered read output (e.g. { startLine: 42, endLine: 45, newText: "..." }) instead of quoting oldText.`,
+            `${message} Tip: re-read the lines once and use { startLine, endLine, newText } from numbered read output (merging overlapping edits into one hunk) instead of quoting oldText.`,
           );
         }
         throw error;
