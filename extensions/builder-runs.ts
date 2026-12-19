@@ -47,7 +47,7 @@ export const ORACLE_RULING_LIMIT_REFUSED =
   "Refused: oracle ruling budget already used for this ticket. " +
   "Oracle is a rare last resort (target 0 calls on most tickets, at most 1 batched ruling call per ticket). " +
   "Fix clear local bugs and prd.md / trd.md / glossary.md violations directly, settle routine questions via blocked.md section 1 " +
-  "(ticket Decisions, prd.md / trd.md / glossary.md, sibling code, or simpler shape), or call ask directly if the choice changes what the user sees or ships.";
+  "(ticket Decisions, prd.md / trd.md / glossary.md, sibling code, or simpler shape), or automatically file a plain-English `needs-planning` follow-up per blocked.md section 2 and finish this ticket as-is.";
 
 export function getMaxOracleRulings(env: Record<string, string | undefined> = process.env, cwd?: string): number {
   const configured = cwd ? loadRepoSetup(cwd)?.agents?.oracleMaxRulings : undefined;
@@ -108,7 +108,7 @@ export const ADVISOR_IN_BUILD_REFUSED =
   "Refused: do not call `ask_advisor` inside a build session. " +
   "The ticket's Solution, Decisions, Done when, and Next files are already the plan - pick the first subsystem, " +
   "read only the 1-3 files it directly touches, edit, and run its targeted test immediately. " +
-  "Settle routine questions via blocked.md section 1, call `ask` for user-facing choices, or use `oracle` only on HALT/REACHES.";
+  "Settle routine questions via blocked.md section 1, file a plain-English needs-planning follow-up and finish as-is on blockers (blocked.md section 2), or use `oracle` only on cross-cutting HALT/REACHES.";
 
 export const COORDINATOR_SUBAGENT_REFUSED =
   "Refused: do not spawn a monolithic `review` or `builder` subagent inside a build session. " +

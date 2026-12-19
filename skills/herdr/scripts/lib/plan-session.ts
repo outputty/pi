@@ -123,7 +123,8 @@ const CASES: Record<
     };
   },
   orchestrator(request, repo, _names, setup) {
-    const fallback = "List the open tickets per the tracker skill and start what is buildable.";
+    const fallback =
+      "List the open tickets per the tracker skill and start what is buildable. Whenever a builder reports a filed needs-planning ticket, relay its #<n> and plain-English blocker summary directly instead of leaving an unexplained blocker.";
     return {
       name: repo + "-orchestrator",
       label: "",

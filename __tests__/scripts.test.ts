@@ -101,12 +101,9 @@ describe("the herdr session script starts each case by its rules without hardcod
       ),
       ["--name", "shop-builder-1", "--model", "anthropic/claude-opus", "--thinking", "medium"],
     );
-    assert.deepEqual(lib.piArgs(lib.planSession({ case: "orchestrator" }, "shop", [], setup)), [
-      "--name",
-      "shop-orchestrator",
-      "--model",
-      "openai/gpt-5-mini",
-    ]);
+    const orch = lib.planSession({ case: "orchestrator" }, "shop", [], setup);
+    assert.deepEqual(lib.piArgs(orch), ["--name", "shop-orchestrator", "--model", "openai/gpt-5-mini"]);
+    assert.match(orch.prompt, /needs-planning.*plain-English blocker summary/);
     assert.deepEqual(lib.piArgs(lib.planSession({ case: "research", slug: "c", topic: "cache" }, "shop", [], setup)), [
       "--name",
       "research-c",

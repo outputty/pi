@@ -169,7 +169,7 @@ flowchart LR
 1. **Plan (`/skill:plan` / `/skill:herdr plan`)**: interviews on undecided product choices, proves every **Done when** check on Base, and files a ticket into the repo's tracker (`.agents/skills/tracker/`).
 2. **Unwrap (`skills/build/scripts/unwrap.ts`)**: picks buildable tickets in path-disjoint order (`pick.ts`), checks `drift.ts` against the draft commit, classifies complexity/layers (`classify.ts`), claims the ticket, and creates its worktree under `.worktrees/`.
 3. **Build & Check (`/skill:build`)**: compacts before each new ticket (never between stack layers), implements incrementally against `system/code.md` + repo specs, runs configured typecheck/tests once before review, and opens a PR.
-4. **Parallel Review & Merge**: reads `.pi/skills/review/SKILL.md`, bundles context with `review-prep.ts`, spawns parallel read-only `reviewer` (or `reviewer-neon`) subagents (`allowed_subagents: none`), validates and fixes surviving findings with one commit per `fix` todo, verifies `HEAD` receipts (`verify.ts`), merges via `layer.ts merge`, and updates `ledger.ts`.
+4. **Parallel Review & Merge**: reads `.pi/skills/review/SKILL.md`, bundles context with `review-prep.ts`, spawns parallel read-only `reviewer` (or `reviewer-neon`) subagents (`allowed_subagents: none`), validates and fixes surviving findings with one commit per `fix` todo, verifies `HEAD` receipts (`verify.ts`), automatically files a plain-English `needs-planning` follow-up `#<m>` if any unresolvable blocker/conflict remains (keeping `#<n>` green and finishing `#<n>` as-is, never stalling `<repo>-orchestrator` with an opaque `HALT`), merges via `layer.ts merge`, and updates `ledger.ts`.
 
 ## Configuration
 

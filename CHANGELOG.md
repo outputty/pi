@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.57.1
+
+### Patch Changes
+
+- Never halt builds over unresolved blockers: automatically file a plain-English `needs-planning` follow-up ticket, keep the active PR green, finish the current ticket as-is, and relay the filed ticket number and blocker explanation to `<repo>-orchestrator`.
+
 ## 0.57.0
 
 ### Minor Changes

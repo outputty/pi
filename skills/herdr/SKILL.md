@@ -29,7 +29,7 @@ Starts isolated interactive pi sessions (`plan`, `proto`, `research`, `build`, `
 
 **Keep workspace-global names prefixed and contexts strictly separated.**
 
-- Message sibling sessions with `herdr agent prompt <target> "<message>"` (`--wait` to wait for idle) for `READY #<n>`, `GO-AHEAD <branch>`, and `STOP <branch>`. Build sessions ask the user directly via `ask`.
+- Message sibling sessions with `herdr agent prompt <target> "<message>"` (`--wait` to wait for idle) for `READY #<n>`, `FINISHED #<n>`, `GO-AHEAD <branch>`, and `STOP <branch>`. When a build defers a blocker into a filed `needs-planning` ticket `#<m>`, the builder's prompt to `<repo>-orchestrator` includes `| Filed #<m> (needs-planning): <plain-English summary>`, and orchestrators always relay `#<m>` and that plain-English explanation rather than reporting an opaque blocker. Build sessions settle locally or auto-file `needs-planning` follow-ups and finish `#<n>` as-is.
 - Prefix build and orchestrator agent names with `<repo>-` (Herdr names are workspace-global).
 - Never start `build` from a `plan`, `proto`, or `research` session (`session.ts` enforces this).
 - Layout: `(agents)` tab puts `<repo>-orchestrator` on the left and stacks `<repo>-builder-<k>` panes on the right (`--direction right` first, `--direction down` after); `plan`, `proto`, and `research` open in their own tabs.
