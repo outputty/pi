@@ -730,9 +730,82 @@ describe("the build classifies a ticket", () => {
     assert.equal(summary.ok, true);
     assert.equal(summary.typechecked, true);
     git("status", "--short");
+
+    // Once committed, --base main still inspects committed changes and records a verification receipt on HEAD.
+    git("remote", "add", "origin", dir);
+    git("add", "-A");
+    git("commit", "-q", "-m", "initial");
+    git("branch", "-f", "origin/main", "HEAD");
+    git("checkout", "-q", "-b", "feat-step");
+    writeFileSync(join(dir, "src/a.ts"), "export const a = 2;\n");
+    git("add", "src/a.ts");
+    git("commit", "-q", "-m", "update a");
+    const postCommit = stepCheck.runStepCheck({ cwd: dir, base: "main", typecheck: true, rgZero: ["legacyHelper"] });
+    assert.deepEqual(postCommit.files, ["src/a.ts"]);
+    assert.equal(postCommit.ok, true);
+    assert.equal(postCommit.rgZeroOk, true);
+    const verify = await load(join(BUILD, "lib/verify.mjs"));
+    const receipt = verify.readReceipt(dir);
+    assert.equal(receipt.head, verify.headShaOf(dir));
+    assert.equal(receipt.typechecked, true);
+    assert.deepEqual(receipt.rgZeroPassed, ["legacyHelper"]);
   });
 
-  test("review-prep.mjs parses numstat and bundles diff chunks, brief, and rg-zero preflight", async () => {
+  test("env.mjs resolves .nvmrc Node bins, coding bar, test layout, and excludes symlinked node_modules", async () => {
+    const envLib = await load(join(BUILD, "lib/env.mjs"));
+    const fakeHome = mkdtempSync(join(tmpdir(), "env-home-"));
+    const { dir, git } = tempRepo();
+    writeFileSync(join(dir, ".nvmrc"), "26\n");
+    writeFileSync(join(dir, "principles.md"), "# Principles\n");
+    mkdirSync(join(dir, "__tests__/unit"), { recursive: true });
+    writeFileSync(
+      join(dir, "vitest.config.ts"),
+      'export default { projects: [{ name: "laygo" }, { name: "types" }] };',
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "configs");
+    const bin24 = join(fakeHome, ".nvm/versions/node/v24.24.0/bin");
+    const bin26 = join(fakeHome, ".nvm/versions/node/v26.15.0/bin");
+    mkdirSync(bin24, { recursive: true });
+    mkdirSync(bin26, { recursive: true });
+    writeFileSync(join(bin24, "node"), "");
+    writeFileSync(join(bin26, "node"), "");
+    assert.equal(envLib.resolveNodeBin(dir, fakeHome), bin26);
+    assert.match(
+      envLib.buildChildEnv(dir, { PATH: bin24 }, fakeHome).PATH,
+      new RegExp("^" + bin26.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    );
+    assert.deepEqual(envLib.detectCodingBar(dir), ["principles.md"]);
+    assert.deepEqual(envLib.discoverTestLayout(dir), { projects: ["laygo", "types"], dirs: ["__tests__/unit/"] });
+    writeFileSync(join(dir, "node_modules"), "x");
+    envLib.excludeWorktreePath(dir, "node_modules");
+    assert.equal(git("status", "--porcelain").trim(), "");
+  });
+
+  test("layer.mjs verifyBeforeMerge blocks dirty worktrees and stale HEAD receipts", async () => {
+    const layer = await load(join(BUILD, "layer.mjs"));
+    const verify = await load(join(BUILD, "lib/verify.mjs"));
+    const { dir, git } = tempRepo();
+    const head = verify.headShaOf(dir);
+    assert.doesNotThrow(() => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }));
+    verify.updateReceipt(dir, { ok: true });
+    // Advance HEAD without re-running step-check -> stale receipt refused.
+    writeFileSync(join(dir, "a.txt"), "two\n");
+    git("add", "a.txt");
+    git("commit", "-q", "-m", "advance");
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: verify.headShaOf(dir) }),
+      /verification receipt is stale/,
+    );
+    // Dirty tracked file refused.
+    writeFileSync(join(dir, "a.txt"), "three\n");
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: verify.headShaOf(dir) }),
+      /worktree has uncommitted changes/,
+    );
+  });
+
+  test("review-prep.mjs parses numstat and bundles diff chunks, brief, todos.md, and preflight", async () => {
     const reviewPrep = await load(join(BUILD, "review-prep.mjs"));
     assert.deepEqual(reviewPrep.parseNumstat("12\t3\tsrc/a.ts\n-\t-\tbin.png\n"), [
       { file: "src/a.ts", lines: 15 },
@@ -760,6 +833,9 @@ describe("the build classifies a ticket", () => {
     assert.match(readFileSync(prepared.chunks[0].path, "utf8"), /newHelper/);
     assert.match(readFileSync(prepared.briefFile, "utf8"), /0 matches \(PASS\)/);
     assert.match(readFileSync(prepared.briefFile, "utf8"), /Diff Chunks/);
+    assert.match(readFileSync(prepared.briefFile, "utf8"), /Coding Bar & Specs/);
+    assert.match(readFileSync(prepared.preflightFile, "utf8"), /Deterministic Preflight Results/);
+    assert.ok(existsSync(prepared.todosFile));
     assert.match(readFileSync(prepared.diffFile, "utf8"), /newHelper/);
   });
 });

@@ -155,8 +155,8 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
 
   test("each agent names its file, runs in the background with flat depth, and declares only built-in tools", () => {
     const BUILTIN_TOOLS = new Set(["read", "grep", "find", "ls", "bash", "edit", "write"]);
-    assert.deepEqual(readdirSync(AGENTS).sort(), ["oracle.md", "reviewer.md", "scout.md"]);
-    for (const name of ["oracle", "reviewer", "scout"]) {
+    assert.deepEqual(readdirSync(AGENTS).sort(), ["oracle.md", "reviewer-neon.md", "reviewer.md", "scout.md"]);
+    for (const name of ["oracle", "reviewer", "reviewer-neon", "scout"]) {
       assert.equal(field(name, "name"), name);
       assert.equal(field(name, "run_in_background"), "true", name);
       assert.equal(field(name, "prompt_mode"), "append", name);
@@ -186,6 +186,12 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
     const reviewerBody = readFileSync(join(AGENTS, "reviewer.md"), "utf8");
     assert.match(reviewerBody, /Do not create `todo` items/);
     assert.match(reviewerBody, /Edit nothing in the worktree/);
+
+    assert.equal(field("reviewer-neon", "model"), "antigravity/gemini-4-neon");
+    assert.equal(field("reviewer-neon", "thinking"), "high");
+    assert.equal(field("reviewer-neon", "tools"), "read, grep, find, ls, bash");
+    const neonDenied = field("reviewer-neon", "disallowed_tools").split(", ");
+    assert.ok(neonDenied.includes("edit") && neonDenied.includes("write") && neonDenied.includes("todo"));
 
     assert.equal(field("oracle", "model"), "antigravity/gemini-4-neon");
     assert.equal(field("oracle", "thinking"), "high");
@@ -295,6 +301,7 @@ describe("the reviewer, oracle, and scout agents ship as @tintinweb/pi-subagents
         /\*\*Oracle \(rare last-resort rulings & auto re-planning\)\*\*: `Agent\(\{ subagent_type: "oracle", \.\.\. \}\)` on `antigravity\/gemini-4-neon:high`/,
       );
       assert.match(readFileSync(join(ROOT, "agents/reviewer.md"), "utf8"), /^model: antigravity\/gemini-4-hydrogen$/m);
+      assert.match(readFileSync(join(ROOT, "agents/reviewer-neon.md"), "utf8"), /^model: antigravity\/gemini-4-neon$/m);
       assert.match(readFileSync(join(ROOT, "agents/scout.md"), "utf8"), /^model: antigravity\/gemini-4-hydrogen$/m);
       assert.match(readFileSync(join(ROOT, "agents/oracle.md"), "utf8"), /^model: antigravity\/gemini-4-neon$/m);
 

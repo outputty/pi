@@ -13,6 +13,7 @@ import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { piArgs, forbidBuildFrom, lastBuilderNumber, planSession, reasonFromTicket } from "./lib/plan-session.mjs";
 import { findPaneId, shell } from "./lib/herdr.mjs";
+import { buildChildEnv } from "../../build/scripts/lib/env.mjs";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -88,10 +89,13 @@ function ensureWorktree(mainCheckout, worktreeName, baseBranch = "main") {
 }
 
 /** Starts pi in the pane, waiting up to 30 seconds for a new tab's shell to accept it. */
-function startAgent(pane) {
+function startAgent(pane, cwd) {
+  const childEnv = buildChildEnv(cwd);
   for (let attempt = 1; ; attempt++) {
     try {
-      shell("herdr", ["agent", "start", session.name, "--kind", "pi", "--pane", pane, "--", ...args]);
+      shell("herdr", ["agent", "start", session.name, "--kind", "pi", "--pane", pane, "--", ...args], {
+        env: childEnv,
+      });
       return;
     } catch (error) {
       // A tab just created has no shell prompt yet; herdr says so as agent_pane_busy.
@@ -154,9 +158,9 @@ if (!process.env.HERDR_ENV && !values["dry-run"]) {
   const mainCheckout = dirname(git("rev-parse", "--path-format=absolute", "--git-common-dir"));
   const cwd = ensureWorktree(mainCheckout, session.worktree, session.base);
   const pane = placeIn(process.env.HERDR_WORKSPACE_ID, cwd);
-  startAgent(pane);
+  startAgent(pane, cwd);
   // A start that never reaches the agent list left an empty pane; one more try, then say so.
-  if (!isListed()) startAgent(pane);
+  if (!isListed()) startAgent(pane, cwd);
   const started = isListed();
   if (started) shell("herdr", ["agent", "prompt", session.name, session.prompt]);
   console.log(JSON.stringify({ status: started ? "started" : "failed", name: session.name, pane, cwd }, null, 2));

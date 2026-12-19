@@ -13,9 +13,11 @@ import {
   createWriteToolDefinition,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { Type } from "typebox";
+import { buildChildEnv } from "../skills/build/scripts/lib/env.mjs";
 
 /** One change as a caller writes it: an exact replacement, every occurrence of one, a block between two marks, or a line range. */
 export interface FileEdit {
@@ -124,30 +126,25 @@ const editSchema = Type.Object({
   path: Type.String({ description: "Path to the file to edit (relative or absolute)" }),
   edits: Type.Array(
     Type.Object({
-      oldText: Type.Optional(
-        Type.String({ description: "Exact text to replace, unique in the file unless replaceAll is true." }),
-      ),
-      newText: Type.String({ description: "Replacement text." }),
-      replaceAll: Type.Optional(
-        Type.Boolean({ description: "Replace every occurrence of oldText, for the same change in many places." }),
-      ),
-      from: Type.Optional(
-        Type.String({
-          description:
-            "In place of oldText: the start of a block to replace, unique in the file, so the block is not quoted.",
-        }),
-      ),
-      to: Type.Optional(
-        Type.String({ description: "The end of that block: the first match after from; the block runs through it." }),
-      ),
       startLine: Type.Optional(
         Type.Integer({
-          description: "1-based start line to replace instead of quoting oldText (optionally with endLine).",
+          description: "Preferred: 1-based start line from numbered read output (with endLine and newText).",
         }),
       ),
       endLine: Type.Optional(
         Type.Integer({ description: "1-based inclusive end line for startLine (defaults to startLine)." }),
       ),
+      newText: Type.String({ description: "Replacement text." }),
+      from: Type.Optional(
+        Type.String({
+          description: "Start mark of a block to replace through `to` (avoids quoting multi-line oldText).",
+        }),
+      ),
+      to: Type.Optional(Type.String({ description: "End mark of that block (first match after `from`)." })),
+      oldText: Type.Optional(
+        Type.String({ description: "Fallback exact text to replace when line numbers are unavailable." }),
+      ),
+      replaceAll: Type.Optional(Type.Boolean({ description: "Replace every occurrence of oldText in the file." })),
     }),
     {
       description:
@@ -177,6 +174,29 @@ export function numberReadLines(text: string, startLine = 1): string {
     .map((line, index) => `${startLine + index}: ${line}`)
     .join("\n");
   return numbered + footer;
+}
+
+const LINTED_FILE = /\.[cm]?[jt]sx?$/;
+
+/** Runs single-file `oxlint` if installed in `cwd` and returns a concise error/warning note, or `""` when clean/absent. */
+export function lintEditedFile(cwd: string, filePath: string): string {
+  if (!LINTED_FILE.test(filePath)) return "";
+  const bin = join(cwd, "node_modules", ".bin", "oxlint");
+  const abs = isAbsolute(filePath) ? filePath : join(cwd, filePath);
+  if (!existsSync(bin) || !existsSync(abs)) return "";
+  const res = spawnSync(bin, ["--report-unused-disable-directives-severity=error", abs], {
+    cwd,
+    env: buildChildEnv(cwd),
+    encoding: "utf8",
+    timeout: 3_000,
+  });
+  const out = ((res.stdout || "") + (res.stderr || "")).trim();
+  if (res.status === 0) {
+    const warnings = out.split("\n").filter((line) => /\bwarning\b/.test(line));
+    return warnings.length > 0 ? `\nOxlint (${filePath}): 0 errors, ${warnings.length} warning(s).` : "";
+  }
+  if (!out) return "";
+  return `\nOxlint errors in ${filePath}:\n${out.split("\n").slice(0, 12).join("\n")}`;
 }
 
 /**
@@ -210,14 +230,19 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
   pi.registerTool({
     ...builtInWrite,
     promptGuidelines: [],
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const result = await createWriteToolDefinition(ctx.cwd).execute(toolCallId, params, signal, onUpdate, ctx);
+      const lintNote = lintEditedFile(ctx.cwd, String(params.path ?? ""));
+      return lintNote ? { ...result, content: [...result.content, { type: "text", text: lintNote }] } : result;
+    },
   });
   const builtInEdit = createEditToolDefinition(process.cwd());
   pi.registerTool({
     ...builtInEdit,
     description:
-      "Edit a single file. Each edit replaces exact oldText (unique in the file), every occurrence of oldText with replaceAll, a block from from through to, or a 1-based line range with startLine/endLine.",
+      "Edit a single file. Prefer { startLine, endLine, newText } from numbered read output (or from/to blocks, replaceAll, or oldText as fallback).",
     parameters: editSchema as unknown as typeof builtInEdit.parameters,
-    promptSnippet: "Change files with exact replacements, replaceAll, from/to blocks, or startLine/endLine ranges",
+    promptSnippet: "Change files with startLine/endLine ranges, from/to blocks, replaceAll, or oldText",
     promptGuidelines: [],
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const incoming = params.edits as FileEdit[];
@@ -227,13 +252,15 @@ export default function orchestrateFileChanges(pi: ExtensionAPI): void {
       const content = needsText ? matchableText(ctx.cwd, params.path) : "";
       const edits = expandEdits(content, incoming);
       try {
-        return await createEditToolDefinition(ctx.cwd).execute(
+        const result = await createEditToolDefinition(ctx.cwd).execute(
           toolCallId,
           { path: params.path, edits },
           signal,
           onUpdate,
           ctx,
         );
+        const lintNote = lintEditedFile(ctx.cwd, String(params.path ?? ""));
+        return lintNote ? { ...result, content: [...result.content, { type: "text", text: lintNote }] } : result;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (/Could not find|Found \d+ occurrences/.test(message)) {

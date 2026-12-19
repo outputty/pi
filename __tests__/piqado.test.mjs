@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { PiqadoClient, parseSseChunk } from "../extensions/outputty/bridge.ts";
-import outputtyExtension, { normalizeTodoStatus } from "../extensions/outputty/index.ts";
+import outputtyExtension, { normalizeTodoId, normalizeTodoStatus } from "../extensions/outputty/index.ts";
 import {
   footerStatus,
   layoutQuestionsPanel,
@@ -915,5 +915,11 @@ describe("piqado extension v2 commands", () => {
     } finally {
       await handlers.get("session_shutdown")({}, ctx);
     }
+  });
+
+  test("normalizes #todo- IDs on get/update/delete/dependencies", () => {
+    assert.equal(normalizeTodoId("#todo-abc123"), "todo-abc123");
+    assert.equal(normalizeTodoId("  #42  "), "42");
+    assert.equal(normalizeTodoId(null), "");
   });
 });

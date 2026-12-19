@@ -7,7 +7,8 @@
  *   node layer.mjs restack --base <base> --top <branch> --changed <branch>
  *   node layer.mjs merge <pr> [--stack --into <feature branch>]   merges, then closes each ticket its PRs close
  *
- * publish and merge refuse a PR body without every part of .github/PULL_REQUEST_TEMPLATE.md.
+ * publish and merge refuse a PR body without every part of .github/PULL_REQUEST_TEMPLATE.md, uncommitted work,
+ * unpushed commits, or stale step-check verification receipts on an earlier HEAD commit.
  *
  * Why it exists: a 29-layer stack was one hand-typed branch, push, PR and link per layer, and one stack was never linked.
  * Every command reads the state first and does only what is missing, so running it again is safe.
@@ -17,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.mjs";
 import { print, run } from "./lib/shell.mjs";
+import { headShaOf, readReceipt } from "./lib/verify.mjs";
 
 const gh = (...args) => run("gh", args).trim();
 const git = (...args) => run("git", args).trim();
@@ -45,9 +47,64 @@ export function ticketClosedBy(body) {
   return match ? Number(match[1]) : null;
 }
 
+/**
+ * Verifies clean working tree, pushed HEAD matching `topPr.headRefOid`, and a fresh passing verification receipt
+ * when `<git-dir>/outputty-verify.json` is recorded.
+ *
+ * @example
+ * verifyBeforeMerge("/repo", { headRefName: "feat-1", headRefOid: "abc123" })
+ */
+export function verifyBeforeMerge(
+  cwd,
+  topPr,
+  gitFn = (...args) => run("git", args, { cwd }).trim(),
+  receipt = readReceipt(cwd),
+) {
+  const dirty = gitFn("status", "--porcelain")
+    .split("\n")
+    .filter((line) => {
+      const path = line.slice(3).trim();
+      return Boolean(line) && !path.startsWith("tmp/") && path !== "node_modules";
+    });
+  if (dirty.length > 0) {
+    throw new Error(
+      "worktree has uncommitted changes (" + dirty[0].slice(3).trim() + "); commit, push, and verify before merging",
+    );
+  }
+  const head = headShaOf(cwd);
+  const currentBranch = gitFn("branch", "--show-current");
+  if (
+    head &&
+    topPr?.headRefName &&
+    currentBranch === topPr.headRefName &&
+    topPr.headRefOid &&
+    head !== topPr.headRefOid
+  ) {
+    throw new Error("local HEAD differs from remote PR head; push and verify on HEAD before merging");
+  }
+  if (!receipt || !head) return;
+  if (receipt.head !== head) {
+    throw new Error(
+      `verification receipt is stale (${receipt.head.slice(0, 7)} != HEAD ${head.slice(0, 7)}); re-run step-check.mjs --typecheck --test ... on HEAD before merging`,
+    );
+  }
+  if (receipt.ok === false || receipt.rgZeroOk === false) {
+    throw new Error("last verification on HEAD failed; fix failures and re-run step-check.mjs before merging");
+  }
+}
+
 function openPrs() {
   return JSON.parse(
-    gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName,baseRefName,body,url"),
+    gh(
+      "pr",
+      "list",
+      "--state",
+      "open",
+      "--limit",
+      "200",
+      "--json",
+      "number,headRefName,baseRefName,headRefOid,body,url",
+    ),
   );
 }
 
@@ -133,7 +190,8 @@ function merge(number, flags) {
   if (target === main) throw new Error("refusing to merge into " + main + ": merge into a feature branch");
   const merging = flags.stack ? chainFrom(prs, top.headRefName, target) : [top];
   for (const pr of merging) requireTemplate(pr.body, "PR " + pr.number);
-  // The builder typechecked and tested its branch, and the review passed it, so the merge only merges.
+  verifyBeforeMerge(process.cwd(), top);
+  // The builder verified its branch on HEAD and the review passed it, so the merge only merges.
   // Layers opened with a bare `gh pr create` were never linked, and #2277's stack merge refused them.
   if (flags.stack) linkStack(chainFrom(prs, top.headRefName, target), target);
   if (flags.stack) gh("stack", "merge", String(prNumber), "--yes");
@@ -150,12 +208,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     options: {
       base: { type: "string" },
       below: { type: "string" },
-      top: { type: "string" },
-      changed: { type: "string" },
-      title: { type: "string" },
-      "body-file": { type: "string" },
       stack: { type: "boolean" },
       layer: { type: "string" },
+      title: { type: "string" },
+      "body-file": { type: "string" },
+      top: { type: "string" },
+      changed: { type: "string" },
       into: { type: "string" },
     },
   });
