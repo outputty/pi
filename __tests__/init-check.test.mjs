@@ -34,7 +34,8 @@ describe("init's check script reports pi's config and adds only what is missing"
       defaultJoinMode: "smart",
       workflowsEnabled: false,
       schedulingEnabled: false,
-      maxSubagentDepth: 1,
+      maxSubagentDepth: 2,
+      maxConcurrentNested: 0,
       toolDescriptionMode: "compact",
       fallbackSubagent: "none",
       widgetMode: "off",
@@ -59,7 +60,7 @@ describe("init's check script reports pi's config and adds only what is missing"
       join(agentDir, "settings.json"),
       JSON.stringify({ hideThinkingBlock: true, hideToolActivity: false }),
     );
-    const customSubagents = { maxSubagentDepth: 2, defaultJoinMode: "async" };
+    const customSubagents = { maxSubagentDepth: 3, defaultJoinMode: "async" };
     writeFileSync(join(agentDir, "subagents.json"), JSON.stringify(customSubagents));
     const after = check(agentDir, "--write");
     assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
@@ -77,7 +78,8 @@ describe("init's check script reports pi's config and adds only what is missing"
     assert.equal(writtenSettings.hideThinkingBlock, true);
     assert.equal(writtenSettings.hideToolActivity, false);
     const writtenSubagents = JSON.parse(readFileSync(join(agentDir, "subagents.json"), "utf8"));
-    assert.equal(writtenSubagents.maxSubagentDepth, 2);
+    assert.equal(writtenSubagents.maxSubagentDepth, 3);
+    assert.equal(writtenSubagents.maxConcurrentNested, 0);
     assert.equal(writtenSubagents.defaultJoinMode, "async");
     assert.equal(writtenSubagents.backgroundByDefault, true);
     assert.equal(writtenSubagents.workflowsEnabled, false);
