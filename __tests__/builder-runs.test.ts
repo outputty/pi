@@ -215,7 +215,8 @@ test("build sessions suppress advisor prompts and block coordinator subagents an
   assert.equal(refusedAdv.reason, ADVISOR_IN_BUILD_REFUSED);
   const refusedCoord = await build.call({ subagent_type: "review", prompt: "p" }, "Agent", "tc-r1", builderCtx);
   assert.equal(refusedCoord.reason, COORDINATOR_SUBAGENT_REFUSED);
-  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "builder" }), true);
+  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "general-purpose" }), false);
+  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "builder" }), false);
   const refusedWait = await build.call({ agent_id: "r1", wait: true }, "get_subagent_result", "tc-w1", builderCtx);
   assert.equal(refusedWait.reason, BLOCKING_SUBAGENT_WAIT_REFUSED);
   assert.equal(isBlockingSubagentWait("get_subagent_result", { agent_id: "r1" }), false);
@@ -423,7 +424,13 @@ test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and 
   assert.equal(tooCoarse?.block, true);
   assert.equal(tooCoarse.reason, STEP_TOO_COARSE_REFUSED);
 
-  // Creating a layer without steps blocks edit/write on code files, but allows tmp/ writes.
+  // Even before creating a layer (zero todos), editing code is blocked while tmp/ writes remain allowed.
+  const zeroTodoEdit = await call({ path: "src/app.ts" }, "edit", "tc-edit-zero", buildCtx);
+  assert.equal(zeroTodoEdit?.block, true);
+  assert.equal(zeroTodoEdit.reason, LAYER_NEEDS_STEPS_REFUSED);
+  assert.equal(await call({ path: "tmp/scratch.md" }, "write", "tc-tmp-zero", buildCtx), undefined);
+
+  // Creating a layer without steps still blocks edit/write on code files, while allowing tmp/ writes.
   assert.equal(
     await call(
       { action: "create", kind: "layer", subject: "L1: Guard layer" },

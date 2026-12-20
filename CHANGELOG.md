@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.58.2
+
+### Patch Changes
+
+- Share the main repository Piqado project across git worktrees (`mainRepoRootOf`), enforce atomic step todo creation before any code edit in build sessions, enable live subagent widget visibility (`widgetMode: "all"`), allow worker subagent delegation in build sessions' Ralph loop, restore `steer_session` `promptSnippet`, and enforce orchestrator active-todo updates on ticket completion.
+
 ## 0.58.1
 
 ### Patch Changes

@@ -9,7 +9,7 @@ import { isMain, print, run } from "../../build/scripts/lib/shell.ts";
 
 type Runner = (command: string, args: readonly string[]) => string | null;
 const CONFIG_ENTRIES: Record<string, Record<string, unknown>> = JSON.parse(
-  '{"auth.json":{"claude-bridge.type":"api_key","claude-bridge.key":"not-used","claude-bridge.env.CLAUDE_CODE_SAFE_MODE":"1"},"settings.json":{"hideThinkingBlock":false,"hideToolActivity":true},"subagents.json":{"backgroundByDefault":true,"defaultJoinMode":"smart","workflowsEnabled":false,"schedulingEnabled":false,"maxSubagentDepth":2,"maxConcurrentNested":0,"toolDescriptionMode":"compact","fallbackSubagent":"none","widgetMode":"off"}}',
+  '{"auth.json":{"claude-bridge.type":"api_key","claude-bridge.key":"not-used","claude-bridge.env.CLAUDE_CODE_SAFE_MODE":"1"},"settings.json":{"hideThinkingBlock":false,"hideToolActivity":true},"subagents.json":{"backgroundByDefault":true,"defaultJoinMode":"smart","workflowsEnabled":false,"schedulingEnabled":false,"maxSubagentDepth":2,"maxConcurrentNested":0,"toolDescriptionMode":"compact","fallbackSubagent":"none","widgetMode":"all"}}',
 );
 const readCommand: Runner = (cmd, args) => {
   try {

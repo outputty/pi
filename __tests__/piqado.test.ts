@@ -1,12 +1,14 @@
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, test } from "node:test";
 import { createDefaultOutputtyDeps } from "../extensions/index.ts";
 import { OUTPUTTY_EVENTS, type OutputtyDeps, type PiqadoEvent } from "../extensions/lib/deps.ts";
+import { mainRepoRootOf } from "../extensions/lib/shared.ts";
 import {
   INSTALL_INSTRUCTIONS,
   canonicalWorkspace,
@@ -734,6 +736,51 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
     } finally {
       await h.emitLifecycle("session_shutdown", {}, ctx);
       await srv.close();
+    }
+  });
+
+  test("resolves git worktrees to the shared main repo root for Piqado project_id, session.attach, and MCP header", async () => {
+    const base = mkdtempSync(join(tmpdir(), "piqado-wt-"));
+    const mainRepo = join(base, "my-app");
+    const wtDir = join(mainRepo, ".worktrees", "ticket-42");
+    execFileSync("git", ["init", "-q", mainRepo]);
+    execFileSync("git", ["-C", mainRepo, "config", "user.email", "test@example.com"]);
+    execFileSync("git", ["-C", mainRepo, "config", "user.name", "Test"]);
+    writeFileSync(join(mainRepo, "README.md"), "hello\n");
+    execFileSync("git", ["-C", mainRepo, "add", "README.md"]);
+    execFileSync("git", ["-C", mainRepo, "commit", "-qm", "init"]);
+    execFileSync("git", ["-C", mainRepo, "worktree", "add", "-q", "-b", "ticket-42", wtDir]);
+
+    const expectedRoot = realpathSync(mainRepo);
+    assert.equal(mainRepoRootOf(wtDir), expectedRoot);
+    assert.equal(mainRepoRootOf(mainRepo), expectedRoot);
+
+    const srv = await startMockPiqadoServer({
+      v2Todos: [{ id: "t1", status: "in_progress" }],
+    });
+    const h = createStatusHarness({
+      piqado: createPiqadoPort({ baseUrl: srv.baseUrl, readToken: () => "tok-wt" }),
+    });
+    const ctx = h.makeCtx({ cwd: wtDir });
+    try {
+      await h.emitLifecycle("session_start", {}, ctx);
+      await srv.waitV2Connected();
+
+      const expectedPid = basename(expectedRoot);
+      assert.equal(
+        h.mcpServers[0]?.config.headers &&
+          (h.mcpServers[0].config.headers as Record<string, string>)["X-Piqado-Workspace"],
+        expectedRoot,
+      );
+      const upsert = srv.state.v2RpcLog.find((c) => c.method === "project.upsert");
+      assert.deepEqual(upsert?.params, { id: expectedPid, name: expectedPid, repo_root: expectedRoot });
+      const attach = srv.state.v2RpcLog.find((c) => c.method === "session.attach");
+      assert.equal(attach?.params.project_id, expectedPid);
+      assert.ok(srv.state.sseRequests.some((r) => r.url === `/v2/events?project=${expectedPid}`));
+    } finally {
+      await h.emitLifecycle("session_shutdown", {}, ctx);
+      await srv.close();
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

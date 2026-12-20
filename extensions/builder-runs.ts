@@ -28,21 +28,23 @@ export const BG_RUN_GUIDELINE = "Use bash (not bg_run) for tests/checks; reserve
 export const BG_TESTS_REFUSED = "Refused: run tests/checks in bash, not bg_run (servers/watchers only).";
 export const ADVISOR_BUILD_GUIDELINE = "Do not call ask_advisor in a build session; follow the planned ticket.";
 export const ADVISOR_IN_BUILD_REFUSED = "Refused: no ask_advisor in build; follow ticket plan or blocked.md §1-2.";
-export const COORDINATOR_SUBAGENT_REFUSED = "Refused: no review/builder coordinator; fan out parallel reviewer Agents.";
+export const COORDINATOR_SUBAGENT_REFUSED = "Refused: no meta-review coordinator; fan out parallel reviewer Agents.";
 export const BLOCKING_SUBAGENT_WAIT_REFUSED = "Refused: no wait:true on get_subagent_result; end turn instead.";
 export const MASKED_CHECK_REFUSED = "Refused: do not mask check failures (|| true, ; true, | grep -v).";
 export const FIND_ROOT_REFUSED = "Refused: do not run find across /, ~, /home, /usr, or /opt.";
 export const REVIEWER_GIT_DIFF_REFUSED = "Refused in reviewer: read $TMP_DIR/diffs/*.patch instead of git diff.";
 export const REVIEWER_WHOLE_SUITE_REFUSED = "Refused in reviewer: run targeted tests from $TMP_DIR/brief.md only.";
-export const LAYER_NEEDS_STEPS_REFUSED = "Refused: split active layer into atomic step todos before editing code.";
+export const LAYER_NEEDS_STEPS_REFUSED =
+  "Refused: create atomic step todos via mcp__piqado__todo_manage (with DoD) before editing code.";
 export const STEP_MISSING_DOD_REFUSED = "Refused: every step/fix todo requires a concrete Definition of Done.";
 export const STEP_TOO_COARSE_REFUSED = "Refused: step subject bundles comma-separated concerns; split it.";
 export const MERGE_NEEDS_VALIDATOR_REFUSED = "Refused: run independent validator (reviewer) before layer.ts merge.";
 export const PLAN_NEEDS_REVIEWER_REFUSED =
   "Refused: run an adversarial reviewer (reviewer-neon / reviewer) on the drafted ticket(s) before filing.";
 const BUILD_AUTOMATION = `<build_automation>
-- Treat the ticket as a Goal in a Ralph loop: break every \`kind: "layer"\` into atomic \`kind: "step"\` todos (one feature/wiring/export/fix per step, with tests, \`step-check.ts\`, inline docs, and commit). Review runs as part of validation: have an independent validator (\`reviewer\` / \`reviewer-neon\`) return explicit itemized feedback, add EVERY surviving feedback item to \`mcp__piqado__todo_manage\` as an atomic \`kind: "fix"\` todo under the same task, fix it, and re-validate until \`VERDICT: PASS\`.
+- Treat the ticket as a Goal in a subagent Ralph loop: create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\` (one feature/wiring/export/fix per step, with tests, \`step-check.ts\`, inline docs, and commit), delegate non-trivial implementation and fix steps to worker subagents via \`Agent({ subagent_type: "general-purpose", ... })\` (parallel across disjoint files), then run independent validator subagents (\`reviewer\` / \`reviewer-neon\`) that return explicit itemized feedback. Add EVERY surviving feedback item to \`mcp__piqado__todo_manage\` as an atomic \`kind: "fix"\` todo under the same task, hand fixes back to a worker subagent, and re-validate until \`VERDICT: PASS\`.
 - For any update, refactor, or deletion, proving the new thing works is only half the bar: explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`) — if the old thing still exists, treat it as an automatic failure and delete it before validating.
+- Never pause mid-build for summaries; report via \`respond\` and continue until \`VERDICT: MERGED\`, \`VERDICT: PASS\`, or \`VERDICT: CLOSED\`.
 - Persist any recurring bug, lint/typecheck trap, dependency, or review rule immediately via \`steer_session({ action: 'add', rule: '...' })\`.
 </build_automation>`;
 const trim = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -113,7 +115,7 @@ export function suppressAdvisorGuidelinesForBuild(o: PromptOpts | undefined): vo
   if (Array.isArray(o?.toolGuidelines?.ask_advisor)) o.toolGuidelines.ask_advisor = [ADVISOR_BUILD_GUIDELINE];
 }
 export const isDisallowedCoordinatorSubagent = (t: string, i: Rec): boolean =>
-  t === "Agent" && /^(review|builder)$/i.test(trim(i.subagent_type));
+  t === "Agent" && /^review$/i.test(trim(i.subagent_type));
 export const isBlockingSubagentWait = (t: string, i: Rec): boolean => t === "get_subagent_result" && i.wait === true;
 export const isMaskedCheckCommand = (t: string, i: Rec): boolean =>
   bashSome(t, i, (s, k, all) => {
@@ -270,7 +272,7 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       /\btickets\.(ts|mjs)\s+(file|batch)\b/.test(String(i.command ?? ""));
     const bad = cfg && mismatch(i, cfg) ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}` : "";
     const refusal =
-      (s.build && t.l > 0 && t.s === 0 && codeEdit && LAYER_NEEDS_STEPS_REFUSED) ||
+      (s.build && t.s === 0 && codeEdit && LAYER_NEEDS_STEPS_REFUSED) ||
       (mrg && MERGE_NEEDS_VALIDATOR_REFUSED) ||
       (planFile && PLAN_NEEDS_REVIEWER_REFUSED) ||
       (isRootFindCommand(tool, i) && FIND_ROOT_REFUSED) ||

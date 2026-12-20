@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { truncateToWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { basename } from "node:path";
 import * as D from "../lib/deps.ts";
-import { extractText, isRecord, isSubagentChild } from "../lib/shared.ts";
+import { extractText, isRecord, isSubagentChild, mainRepoRootOf } from "../lib/shared.ts";
 import { panelMouseIntent, renderOutputtyWidget, type PanelStyle, type PanelTab, type WidgetLayout } from "./panel.ts";
 
 type R = Record<string, unknown>;
@@ -351,12 +351,13 @@ export function attachOutputtyStatus(pi: ExtensionAPI, deps: D.OutputtyDeps): vo
       go({ type: "daemon", status: m ? { missing: m } : { error: err } });
       return note(m || `piqado daemon error: ${err}`, m ? "warning" : "error");
     }
-    const [c, pid] = [(s.conn = res.connection), (s.pid = basename(res.connection.workspace) || "default")];
+    const repoRoot = mainRepoRootOf(res.connection.workspace);
+    const [c, pid] = [(s.conn = res.connection), (s.pid = basename(repoRoot) || "default")];
     const [sid, url] = [(s.sid = `pi-${process.pid}-${pid}`), `${c.baseUrl}/mcp`];
     go({ type: "daemon", status: "connected" }, { baseUrl: c.baseUrl });
-    const headers = opt({ "X-Piqado-Workspace": c.workspace, Authorization: c.token && `Bearer ${c.token}` });
+    const headers = opt({ "X-Piqado-Workspace": repoRoot, Authorization: c.token && `Bearer ${c.token}` });
     pi.registerMcpServer?.("piqado", { url, headers, protocol: "2026-07-28", exposure: "direct", timeout: 86400 });
-    await v2("project.upsert", { id: pid, name: pid, repo_root: c.workspace })
+    await v2("project.upsert", { id: pid, name: pid, repo_root: repoRoot })
       .then(() => v2("session.attach", { project_id: pid, session_id: sid, name: `pi (${pid})` }))
       .then(() =>
         syncV2().then(() =>

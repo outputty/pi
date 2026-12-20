@@ -44,6 +44,7 @@ describe("init's check script reports machine and pi config cleanly without hard
       const subagents = JSON.parse(readFileSync(join(agentDir, "subagents.json"), "utf8"));
       assert.equal(subagents.workflowsEnabled, false);
       assert.equal(subagents.backgroundByDefault, true);
+      assert.equal(subagents.widgetMode, "all");
 
       // With no models in .pi/setup.json, no fixed Gemini model check is forced.
       const vanilla = orchestrateInitCheck([], { agentDir, cwd: ROOT, runner });
