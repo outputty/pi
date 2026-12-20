@@ -5,7 +5,14 @@ import { basename, join, resolve } from "node:path";
 import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
 import { loadRepoSetup, matchesExtensions } from "./lib/setup.ts";
 import { cli, commonDir, findScript, git, isMain, print, run } from "./lib/shell.ts";
-import { rgPatch, runChecks, runRgZeroChecks, updateReceipt } from "./lib/verify.ts";
+import {
+  computeDiffDocStats,
+  rgPatch,
+  runChecks,
+  runRgZeroChecks,
+  runVerifyScript,
+  updateReceipt,
+} from "./lib/verify.ts";
 const MAX_BYTES = 7_000;
 type S = string;
 type Env = Record<S, S | undefined>;
@@ -84,8 +91,18 @@ type PrepOpts = {
   todosFile?: S;
   rgZero?: readonly S[];
   since?: S;
+  verifyScript?: S;
 };
-export function prepareReview({ pr, ticket, base, cwd = process.cwd(), todosFile, rgZero = [], since = "" }: PrepOpts) {
+export function prepareReview({
+  pr,
+  ticket,
+  base,
+  cwd = process.cwd(),
+  todosFile,
+  rgZero = [],
+  since = "",
+  verifyScript,
+}: PrepOpts) {
   const [root, cfg] = [resolve(cwd), loadRepoSetup(cwd)];
   const env = buildChildEnv(root, process.env, undefined, cfg);
   const opts = { cwd: root, env };
@@ -133,16 +150,30 @@ export function prepareReview({ pr, ticket, base, cwd = process.cwd(), todosFile
   const warns = (out: S) => out.split("\n").filter((l) => /\bwarning\b/.test(l)).length;
   const lintLine = (r: any) =>
     `- ${r.command} (${lFiles.length} changed files) -> ${fmt(r.ok, `PASS (${warns(r.output)} warning(s))`, r.output)}`;
+  const ds = computeDiffDocStats(diff);
+  const docStripNote = ds.docStrippedFiles.length
+    ? [
+        `- WARNING: docstring blocks stripped on surviving file(s): ${ds.docStrippedFiles.map((x) => `${x.file} (${x.net})`).join(", ")}`,
+      ]
+    : [];
+  const vs = runVerifyScript(root, verifyScript, env);
+  const vsLine = vs.ran ? [`- Review verify script (${vs.path}) -> ${fmt(vs.ok, "PASS", vs.output)}`] : [];
   const pfLines = [
+    `- Diff stats: +${ds.added} / -${ds.removed} (net ${ds.net >= 0 ? "+" : ""}${ds.net} LOC); docstrings +${ds.docsAdded} / -${ds.docsRemoved} (net ${ds.docsNet >= 0 ? "+" : ""}${ds.docsNet})`,
+    ...docStripNote,
+    ...vsLine,
     ...rg.passed.map((p) => `- rg -n '${p}' ${scope} -> 0 matches (PASS)`),
     ...rg.failed.map((f) => `- rg -n '${f.pattern}' ${scope} -> MATCHES FOUND:\n${f.output}`),
     ...tc.results.map((r) => `- ${r.command} -> ${fmt(r.ok, "PASS (0 errors)", r.output)}`),
     ...lint.results.map(lintLine),
   ];
-  const pfOk = rg.ok && tc.ok && lint.ok;
+  const pfOk = rg.ok && tc.ok && lint.ok && vs.ok;
   const pfBody = (pfLines.length ? pfLines : ["- (no local checks ran)"]).join("\n");
+  const vsBlock = vs.ran
+    ? `\n\n## Review Verify Script (${vs.ok ? "PASS" : "FAIL"}: ${vs.path})\n\`\`\`js\n${vs.source}\n\`\`\`\n\`\`\`\n${vs.output || "(no output)"}\n\`\`\``
+    : "";
   const bfHead = "Known Base Failures (verified pre-existing on base — do not blame PR)";
-  writeFileSync(preflightFile, `# Deterministic Preflight Results\n\n${pfBody}${sec(bfHead, baseFails)}\n`);
+  writeFileSync(preflightFile, `# Deterministic Preflight Results\n\n${pfBody}${vsBlock}${sec(bfHead, baseFails)}\n`);
   updateReceipt(root, { ok: pfOk, typechecked: tc.ok, linted: lint.ok, ...rgPatch(rgZero.length > 0, rg) }, true);
   const h = existsSync(hunksFile) ? [hunksFile] : [];
   const bundle = [briefFile, preflightFile, outTodos, ...h, ...chunks.map((c) => c.path)];
@@ -169,13 +200,14 @@ export function prepareReview({ pr, ticket, base, cwd = process.cwd(), todosFile
     bLen(diff) <= 12_000
       ? `\n\n## Inline Diff (${bLen(diff)} B)\n\`\`\`diff\n${diff}\n\`\`\``
       : `\n\n## Diff Chunks (${bLen(diff)} B total - load via 1 codemode Promise.all)\n${chunkLines.join("\n")}`;
-  writeFileSync(inlineBundleFile, `${brief}\n\n${todosText}${diffSection}\n`);
+  writeFileSync(inlineBundleFile, `${brief}${vsBlock}\n\n${todosText}${diffSection}\n`);
   const res = {
     tmpDir: dir,
     pr: Number(pr),
     ticket: Number(ticket),
     headSha,
     ...(since && { since }),
+    ...(vs.ran && { reviewVerifyOk: vs.ok, reviewVerifyScript: vs.path }),
     totalLines,
     files,
     chunks,
@@ -186,7 +218,7 @@ export function prepareReview({ pr, ticket, base, cwd = process.cwd(), todosFile
   return Object.assign(res, tail, runtimeBin && { runtimeBin }, nodeBin && { nodeBin });
 }
 if (isMain(import.meta.url)) {
-  const { values: v } = cli("pr ticket base cwd todos-file since", "", "rg-zero");
+  const { values: v } = cli("pr ticket base cwd todos-file since verify-script", "", "rg-zero");
   if (!v.ticket || !v.base) throw new Error("usage: review-prep.ts --pr <n> --ticket <n> --base <branch>");
   const pr = v.pr && Number(v.pr) > 0 ? v.pr : "";
   const o = {
@@ -196,6 +228,7 @@ if (isMain(import.meta.url)) {
     cwd: v.cwd || process.cwd(),
     todosFile: v["todos-file"],
     since: v.since || "",
+    verifyScript: v["verify-script"],
   };
   print(prepareReview({ ...o, rgZero: v["rg-zero"] || [] }));
 }

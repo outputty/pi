@@ -4,7 +4,14 @@ import { join, resolve } from "node:path";
 import { buildChildEnv } from "./lib/env.ts";
 import { loadRepoSetup, matchesExtensions } from "./lib/setup.ts";
 import { cli, git, isMain, porcelainPath, print } from "./lib/shell.ts";
-import { rgPatch, runChecks, runRgZeroChecks, updateReceipt } from "./lib/verify.ts";
+import {
+  computeDiffDocStats,
+  rgPatch,
+  runChecks,
+  runRgZeroChecks,
+  runVerifyScript,
+  updateReceipt,
+} from "./lib/verify.ts";
 const uniqExisting = (cwd: string, xs: string[]) => [...new Set(xs.filter((f) => f && existsSync(join(cwd, f))))];
 export const dirtyFiles = (cwd: string): string[] =>
   uniqExisting(cwd, git(["status", "--porcelain", "-uall"], { cwd }).split("\n").filter(Boolean).map(porcelainPath));
@@ -23,8 +30,22 @@ export function affectedTsProjects(cwd: string, files: readonly string[]): strin
       out.add(f.startsWith("__tests__/") || /\.test\.[cm]?[jt]sx?$/.test(f) ? "tsconfig.test.json" : "tsconfig.json");
   return [...out].filter((p) => existsSync(join(cwd, p)));
 }
-type StepOpts = { cwd?: string; base?: string; typecheck?: boolean; tests?: string[]; rgZero?: string[] };
-export function runStepCheck({ cwd = process.cwd(), base, typecheck = false, tests = [], rgZero = [] }: StepOpts = {}) {
+type StepOpts = {
+  cwd?: string;
+  base?: string;
+  typecheck?: boolean;
+  tests?: string[];
+  rgZero?: string[];
+  verifyScript?: string;
+};
+export function runStepCheck({
+  cwd = process.cwd(),
+  base,
+  typecheck = false,
+  tests = [],
+  rgZero = [],
+  verifyScript,
+}: StepOpts = {}) {
   const [root, cfg] = [resolve(cwd), loadRepoSetup(cwd)];
   const env = buildChildEnv(root, process.env, undefined, cfg);
   const chk = (tpl: any, v: Record<string, unknown>) => runChecks(tpl, { ...v, base }, root, env);
@@ -59,13 +80,35 @@ export function runStepCheck({ cwd = process.cwd(), base, typecheck = false, tes
   const rg = rgZero.length ? runRgZeroChecks(root, rgZero, cfg.sourceRoots) : null;
   if (rg)
     Object.assign(s, { rgZeroPassed: rg.passed }, !rg.ok && { rgZeroOk: false, ok: false, rgZeroFailed: rg.failed });
+  const vs = runVerifyScript(root, verifyScript, env);
+  if (vs.ran) {
+    Object.assign(
+      s,
+      { reviewVerifyOk: vs.ok, reviewVerifyScript: vs.path },
+      vs.output && { reviewVerifyOutput: vs.output },
+    );
+    if (!vs.ok) s.ok = false;
+  }
+  if (base) {
+    try {
+      const diff = git(["diff", `origin/${base}...HEAD`], { cwd: root });
+      const ds = computeDiffDocStats(diff);
+      s.diffStats = ds;
+    } catch {}
+  }
   const r1 = { ok: s.ok, linted: s.linted, ...(typecheck && { typechecked: s.typechecked }) };
   updateReceipt(root, Object.assign(r1, tests.length && { tested: s.tested, tests }, rg && rgPatch(true, rg)));
   return s;
 }
 if (isMain(import.meta.url)) {
-  const { values: v } = cli("cwd base", "typecheck", "test rg-zero");
-  const o = { cwd: v.cwd || process.cwd(), base: v.base, typecheck: v.typecheck === true, tests: v.test || [] };
+  const { values: v } = cli("cwd base verify-script", "typecheck", "test rg-zero");
+  const o = {
+    cwd: v.cwd || process.cwd(),
+    base: v.base,
+    typecheck: v.typecheck === true,
+    tests: v.test || [],
+    verifyScript: v["verify-script"],
+  };
   const res = runStepCheck({ ...o, rgZero: v["rg-zero"] || [] });
   print(res);
   if (!res.ok) process.exit(1);

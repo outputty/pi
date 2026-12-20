@@ -25,6 +25,10 @@ export const BUILD_AUTO_CONTINUE_PROMPT = "No VERDICT: use respond, steer_sessio
 export const PLAN_INLINE_REFUSED = `Refused: plan in Herdr: node ${HERDR} plan --slug <slug> --base <branch>.`;
 export const ORACLE_RULING_LIMIT_REFUSED = "Refused: oracle budget used; fix in-ticket (§1) or file follow-up (§2).";
 export const BG_RUN_GUIDELINE = "Use bash (not bg_run) for tests/checks; reserve bg_run for servers/watchers.";
+export const CODEMODE_GUIDELINES = [
+  "QuickJS VM only (no node:fs/require/import/process/fetch): use tools.* only; every tools.<name>() returns a plain string (not { output }); ALL_TOOLS is Array<{ name, description }>.",
+  "Always use Promise.allSettled (never Promise.all) so one ENOENT/offset error does not abort the batch; filter/slice inside JS and return compact JSON instead of raw file dumps.",
+] as const;
 export const BG_TESTS_REFUSED = "Refused: run tests/checks in bash, not bg_run (servers/watchers only).";
 export const ADVISOR_BUILD_GUIDELINE = "Do not call ask_advisor in a build session; follow the planned ticket.";
 export const ADVISOR_IN_BUILD_REFUSED = "Refused: no ask_advisor in build; follow ticket plan or blocked.md §1-2.";
@@ -45,12 +49,14 @@ export const TODO_SYNC_BEFORE_REVIEW_REFUSED =
   "Refused: sync mcp__piqado__todo_manage (mark completed steps done and review step in_progress) before publish/review.";
 export const DEFAULT_REVIEWER_MAX_TURNS = 16;
 export const DEFAULT_REVIEWER_NEON_MAX_TURNS = 20;
+export const DEFAULT_WORKER_MAX_TURNS = 24;
 export const PLAN_NEEDS_REVIEWER_REFUSED =
   "Refused: run an adversarial reviewer (reviewer-neon / reviewer) on the drafted ticket(s) before filing.";
 const BUILD_AUTOMATION = `<build_automation>
-- Treat the ticket as a Goal in a subagent Ralph loop: create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\` (one feature/wiring/export/fix per step, with tests, \`step-check.ts\`, inline docs, and commit), delegate non-trivial implementation and fix steps to worker subagents via \`Agent({ subagent_type: "general-purpose", ... })\` (parallel across disjoint files), then validate with independent \`reviewer\` subagents (\`<= 3\` grouped axes on round 1; reserve \`reviewer-neon\` for \`complexity: high\`, stacked PRs, or escalations). Add EVERY surviving feedback item to \`mcp__piqado__todo_manage\` as an atomic \`kind: "fix"\` todo under the same task, hand fixes back to a worker subagent, run \`review-prep.ts --since <prev-headSha>\`, and re-validate with **1-2 scoped \`reviewer\`s** on only the cited fixes + incremental diff until \`VERDICT: PASS\`.
-- Batch truncated \`get_subagent_result\` fetches in one \`codemode\` \`Promise.all\` turn; never call \`get_subagent_result\` when \`<task-notification>\` is untruncated.
-- For any update, refactor, or deletion, proving the new thing works is only half the bar: explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`) — if the old thing still exists, treat it as an automatic failure and delete it before validating.
+- Treat the ticket as a Goal in a subagent Ralph loop: read \`tmp/build-brief-<n>.md\` from \`unwrap.ts\` first (already scopes \`Drafted against\` drift to ticket files), create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\`, delegate disjoint implementation/fix steps to worker subagents via \`Agent({ subagent_type: "general-purpose", ... })\`, then validate with independent \`reviewer\` subagents (\`<= 3\` grouped axes on round 1; reserve \`reviewer-neon\` for \`complexity: high\`, stacked PRs, or escalations). Add EVERY surviving feedback item as an atomic \`kind: "fix"\` todo, run \`review-prep.ts --since <prev-headSha>\`, and re-validate with **1-2 scoped \`reviewer\`s** on only the cited fixes + incremental diff until \`VERDICT: PASS\`.
+- Trust live LSP/Oxlint diagnostics attached to \`edit\`/\`write\` during micro-edits; run targeted step tests per step and full \`step-check.ts --typecheck\` once per layer before publish/review.
+- Never game LOC caps by stripping TSDocs/docstrings or cosmetically renaming helpers instead of inlining/deleting them. For any update, refactor, or deletion, explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`).
+- Batch truncated \`get_subagent_result\` fetches in one \`codemode\` \`Promise.allSettled\` turn; skip \`get_subagent_result\` when \`<task-notification>\` is untruncated.
 - Never pause mid-build for summaries; report via \`respond\` and continue until \`VERDICT: MERGED\`, \`VERDICT: PASS\`, or \`VERDICT: CLOSED\`.
 - Persist any recurring bug, lint/typecheck trap, dependency, or review rule immediately via \`steer_session({ action: 'add', rule: '...' })\`.
 </build_automation>`;
@@ -102,6 +108,8 @@ export const isOracleRulingCall = (t: string, i: Rec): boolean =>
 export const getReviewerMaxTurns = (role: string, setup?: RepoSetup): number =>
   setup?.limits?.reviewerMaxTurns ??
   (role === "reviewer-neon" ? DEFAULT_REVIEWER_NEON_MAX_TURNS : DEFAULT_REVIEWER_MAX_TURNS);
+export const getWorkerMaxTurns = (setup?: RepoSetup): number =>
+  setup?.limits?.workerMaxTurns ?? DEFAULT_WORKER_MAX_TURNS;
 export function getMaxOracleRulings(env: Env = process.env, cwd?: string, setup?: RepoSetup): number {
   const c = (setup ?? (cwd ? loadRepoSetup(cwd) : undefined))?.agents?.oracleMaxRulings;
   if (typeof c === "number" && Number.isSafeInteger(c) && c >= 0) return c;
@@ -119,6 +127,11 @@ export function rewriteBgRunToolGuidelines(g: Record<string, string[]> | undefin
   const sub = (l: string) => l.replace("scripts, tests, dev", "scripts, dev");
   g.bg_run = g.bg_run.map((l) => (/use bg_run instead of bash/i.test(l) ? ((hit = true), BG_RUN_GUIDELINE) : sub(l)));
   if (!hit && !g.bg_run.includes(BG_RUN_GUIDELINE)) g.bg_run.unshift(BG_RUN_GUIDELINE);
+}
+export function rewriteCodemodeToolGuidelines(g: Record<string, string[]> | undefined): void {
+  if (!g) return;
+  const cur = Array.isArray(g.codemode) ? g.codemode : (g.codemode = []);
+  for (const line of CODEMODE_GUIDELINES) if (!cur.includes(line)) cur.push(line);
 }
 export function suppressAdvisorGuidelinesForBuild(o: PromptOpts | undefined): void {
   if (o?.sections) delete o.sections.advisor_invocation_settings;
@@ -249,7 +262,9 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
   pi.on("before_agent_start", (ev, ctx) => {
     sync(ctx, ev.systemPrompt, (ev as { prompt?: unknown }).prompt);
     const opts = ev.systemPromptOptions as PromptOpts | undefined;
-    (rewriteBgRunToolGuidelines(opts?.toolGuidelines), s.build && suppressAdvisorGuidelinesForBuild(opts));
+    (rewriteBgRunToolGuidelines(opts?.toolGuidelines),
+      rewriteCodemodeToolGuidelines(opts?.toolGuidelines),
+      s.build && suppressAdvisorGuidelinesForBuild(opts));
     if (typeof ev.systemPrompt !== "string") return;
     const r = ctx?.cwd ? (deps.config.load(ctx.cwd)?.agents?.rules ?? []) : [];
     const p1 = r.length && !ev.systemPrompt.includes("<repo_agent_rules>") ? `\n\n${fmtRules(r)}` : "";
@@ -281,6 +296,7 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const draftEdit = /^(edit|write)$/.test(tool) && /(^|[\\/])(tmp|plans)[\\/].*\.md$/i.test(editPath);
     const role = tool === "Agent" ? trim(i.subagent_type) : "";
     const isReviewerAgent = /^reviewer(-neon)?$/.test(role);
+    const isWorkerAgent = /^(general-purpose|builder)$/i.test(role);
     const cfg = role && setup ? resolveAgentConfig(setup, role) : undefined;
     const oracle = isOracleRulingCall(tool, i);
     const gitCommit =
@@ -321,8 +337,8 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (s.build && codeEdit) t.td = true;
     t.d = s.build && codeEdit ? true : isReviewerAgent ? false : t.d;
     if (s.plan) s.pr = isReviewerAgent ? true : draftEdit ? false : s.pr;
-    if (isReviewerAgent) {
-      const maxT = getReviewerMaxTurns(role, setup);
+    if (isReviewerAgent || isWorkerAgent) {
+      const maxT = isReviewerAgent ? getReviewerMaxTurns(role, setup) : getWorkerMaxTurns(setup);
       if (typeof i.max_turns !== "number" || !Number.isFinite(i.max_turns) || i.max_turns <= 0 || i.max_turns > maxT)
         i.max_turns = maxT;
     }

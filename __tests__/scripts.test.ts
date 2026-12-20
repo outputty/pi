@@ -1082,6 +1082,59 @@ describe("the build classifies a ticket", () => {
     assert.equal(wtSetup.limits.reviewerMaxTurns, 14);
     assert.equal(setupLib.resolveAgentConfig(wtSetup, "reviewer").model, "fast/m");
     assert.equal(envLib.buildChildEnv(wt, { PATH: "/usr/bin" }).CI, "true");
+
+    // computeDiffDocStats detects docstring stripping on surviving files and unwrap buildKickoffBrief bundles target files + scoped drift.
+    const verifyMod = await load(join(BUILD, "lib/verify.ts"));
+    const strippedDiff = [
+      "diff --git a/src/types.ts b/src/types.ts",
+      "--- a/src/types.ts",
+      "+++ b/src/types.ts",
+      "-/** doc 1 */",
+      "-/** doc 2 */",
+      "-/** doc 3 */",
+      "+export type X = number;",
+    ].join("\n");
+    const ds = verifyMod.computeDiffDocStats(strippedDiff);
+    assert.equal(ds.docsRemoved, 3);
+    assert.deepEqual(ds.docStrippedFiles, [{ file: "src/types.ts", net: -3 }]);
+
+    const unwrapMod = await load(join(BUILD, "unwrap.ts"));
+    const kickoff = unwrapMod.buildKickoffBrief({
+      ticket: 99,
+      title: "Migrate",
+      body: `### Done when\n- oldHelper gone\n\n## Next\n- Files: \`src/a.ts\`\n- Drafted against: \`${baseSha.slice(0, 7)}\`\n`,
+      worktree: dir,
+      base: "main",
+      ticketFile: join(dir, "tmp/ticket-99.md"),
+      codingBar: [],
+      cfg: wtSetup,
+    });
+    assert.match(kickoff, /# Build Kickoff: #99 Migrate/);
+    assert.match(kickoff, /- src\/a\.ts \(\d+ lines\)/);
+    assert.match(kickoff, /## Scoped Drift Since Drafted/);
+    assert.match(kickoff, /oldHelper gone/);
+
+    // tmp/review-verify.mjs is auto-discovered and executed by both step-check.ts and review-prep.ts, failing preflight/receipt on non-zero exit and embedding verbatim source in preflight.md.
+    const stepCheckMod = await load(join(BUILD, "step-check.ts"));
+    writeFileSync(join(dir, "tmp/review-verify.mjs"), 'console.log("CHECK 1: FAIL"); process.exit(1);\n');
+    const scFail = stepCheckMod.runStepCheck({ cwd: dir, base: "main" });
+    assert.equal(scFail.reviewVerifyOk, false);
+    assert.equal(scFail.ok, false);
+    const rpFail = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
+    assert.equal(rpFail.reviewVerifyOk, false);
+    assert.equal(rpFail.preflightOk, false);
+    assert.match(readFileSync(rpFail.preflightFile, "utf8"), /## Review Verify Script \(FAIL:/);
+    assert.match(readFileSync(rpFail.preflightFile, "utf8"), /CHECK 1: FAIL/);
+
+    writeFileSync(join(dir, "tmp/review-verify.mjs"), 'console.log("CHECK 1: PASS");\n');
+    const scPass = stepCheckMod.runStepCheck({ cwd: dir, base: "main" });
+    assert.equal(scPass.reviewVerifyOk, true);
+    assert.equal(scPass.ok, true);
+    const rpPass = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
+    assert.equal(rpPass.reviewVerifyOk, true);
+    assert.equal(rpPass.preflightOk, true);
+    assert.match(readFileSync(rpPass.inlineBundleFile, "utf8"), /## Review Verify Script \(PASS:/);
+    assert.match(readFileSync(rpPass.inlineBundleFile, "utf8"), /CHECK 1: PASS/);
   });
 
   test("non-JS/Python/Go repos run end to end via .pi/setup.json + .pi/setup.local.json without inheriting unconfigured checks", async () => {

@@ -1,5 +1,16 @@
 # @outputty/pi
 
+## 0.58.5
+
+### Patch Changes
+
+- Accelerate builds, fix `codemode` friction, and add tamper-visible `tmp/review-verify.mjs` validation loops:
+  - Raise `codemode` inline output cap to `24 KB` (`CODEMODE_MAX_BYTES`) while keeping `bash`/`read` at `8.5 KB`, and inject the exact QuickJS VM contract (`tools.*` plain strings, `ALL_TOOLS` object array, `Promise.allSettled`) into `toolGuidelines.codemode`.
+  - Upgrade `unwrap.ts` to generate a 1-turn kickoff bundle (`tmp/build-brief-<n>.md`) with scoped `Drafted against` drift on ticket target files, file line counts, `Done when` lines, and repo checks.
+  - Report net LOC delta and flag stripped docstrings (`docStrippedFiles`) locally in `step-check.ts --base` and `review-prep.ts` preflight.
+  - Auto-cap worker `Agent` (`general-purpose`/`builder`) `max_turns` at `24` (configurable via `limits.workerMaxTurns`), and tighten build check cadence around live LSP/Oxlint edit diagnostics.
+  - Auto-discover and run `<worktree>/tmp/review-verify.mjs` (or `--verify-script`) in both `step-check.ts` and `review-prep.ts`, failing receipts/preflight on non-zero exit and embedding the script source + output verbatim into `preflight.md` and `inline-bundle.md` for scoped Round 2+ review.
+
 ## 0.58.4
 
 ### Patch Changes

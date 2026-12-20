@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { OutputtyDeps } from "./lib/deps.ts";
 import { extractText, headBytes, readOffsetOf, utf8Bytes } from "./lib/shared.ts";
 export const MAX_BYTES = 8_500;
+export const CODEMODE_MAX_BYTES = 24_000;
 export const READ_BUDGET_WARN_BYTES = 350_000;
 const READ_FOOTER_RE = /\n\n\[(?:Truncated|Showing lines|Line \d+ is|\d+ more lines)[^\]]*\]$/;
 const FAIL = /^\s*(FAIL\b|❯|×|✘|ERROR\b|AssertionError\b|(?:Type|Reference|Syntax)?Error:|.*error TS\d+:)/;
@@ -55,8 +56,10 @@ export function attachOutputCap(pi: ExtensionAPI, deps: OutputtyDeps): void {
   pi.on("session_compact", reset);
   pi.on("tool_result", (ev, ctx) => {
     const cfg = deps.config.load(ctx?.cwd)?.limits?.toolOutputMaxBytes;
-    const max = typeof cfg === "number" && cfg >= 512 ? cfg : MAX_BYTES;
-    const isShell = ev.toolName === "bash" || ev.toolName === "codemode";
+    const baseMax = typeof cfg === "number" && cfg >= 512 ? cfg : MAX_BYTES;
+    const isCode = ev.toolName === "codemode";
+    const max = isCode ? Math.max(baseMax, CODEMODE_MAX_BYTES) : baseMax;
+    const isShell = ev.toolName === "bash" || isCode;
     if (!isShell && (ev.toolName !== "read" || ev.isError)) return undefined;
     let [changed, off] = [false, isShell ? 1 : readOffsetOf(ev.input)];
     const content = ev.content.map((p) => {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  CODEMODE_MAX_BYTES,
   MAX_BYTES,
   READ_BUDGET_WARN_BYTES,
   appendReadBudgetNote,
@@ -61,13 +62,16 @@ test("bash and codemode outputs over MAX_BYTES cap via truncateHead/truncateTail
     savedPaths.push(savedMatch[1]);
     assert.equal(readFileSync(savedMatch[1], "utf8"), middle);
 
-    const codemodeRes = loaded()("codemode", middle);
+    // codemode keeps medium batches (<= 24 KB) inline and caps larger batches at CODEMODE_MAX_BYTES.
+    assert.equal(loaded()("codemode", middle), undefined);
+    const largeCodemode = `${middle}\n${middle}`;
+    const codemodeRes = loaded()("codemode", largeCodemode);
     const cmText = codemodeRes.content[0].text;
-    assert.ok(Buffer.byteLength(cmText, "utf8") <= MAX_BYTES);
+    assert.ok(Buffer.byteLength(cmText, "utf8") <= CODEMODE_MAX_BYTES);
     const cmMatch = cmText.match(/full output saved to ([^\s]+)/);
     assert.ok(cmMatch, "expected saved output path in codemode cut note");
     savedPaths.push(cmMatch[1]);
-    assert.equal(readFileSync(cmMatch[1], "utf8"), middle);
+    assert.equal(readFileSync(cmMatch[1], "utf8"), largeCodemode);
   } finally {
     for (const p of savedPaths) rmSync(p, { force: true });
   }
@@ -161,4 +165,13 @@ test("cumulative read bytes preserve paging footers before budget notes, repeat 
   call.emit("session_start");
   assert.equal(call("read", withPiFooter, { path: "fresh-start.txt" }), undefined);
   assert.equal(call("edit", numbered(500)), undefined);
+
+  // codemode allows up to CODEMODE_MAX_BYTES (24 KB) inline while bash stays capped at 8.5 KB.
+  const midBatch = "x".repeat(MAX_BYTES + 4_000);
+  assert.equal(call("codemode", midBatch), undefined);
+  const bigBatch = "x".repeat(CODEMODE_MAX_BYTES + 4_000);
+  const cappedCode = call("codemode", bigBatch);
+  assert.ok(cappedCode && Buffer.byteLength(cappedCode.content[0].text, "utf8") <= CODEMODE_MAX_BYTES);
+  const m = cappedCode.content[0].text.match(/full output saved to ([^\s]+)/);
+  if (m) rmSync(m[1], { force: true });
 });

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import writeFileAtomic from "write-file-atomic";
@@ -63,4 +63,39 @@ export function runRgZeroChecks(root: S, patterns?: readonly S[], searchDir: Dir
     else failed.push({ pattern, output: out });
   }
   return { ok: !failed.length, passed, failed };
+}
+export function computeDiffDocStats(diff: S) {
+  let [added, removed, docsAdded, docsRemoved] = [0, 0, 0, 0];
+  const docStrippedFiles: Array<{ file: S; net: number }> = [];
+  for (const sec of diff.split(/(?=^diff --git )/m).filter(Boolean)) {
+    const m = /^diff --git (?:"a\/.+" "b\/(.+)"|a\/.+ b\/(.+))$/m.exec(sec);
+    const file = m?.[1] ?? m?.[2] ?? "";
+    const deleted = /\ndeleted file mode\b|\n\+\+\+ \/dev\/null\b/.test(sec);
+    let [fa, fr] = [0, 0];
+    for (const l of sec.split("\n")) {
+      if (l.startsWith("+++") || l.startsWith("---")) continue;
+      if (l.startsWith("+")) ((added += 1), /^\+\s*(\/\*\*|""")/.test(l) && (fa += 1));
+      else if (l.startsWith("-")) ((removed += 1), /^-\s*(\/\*\*|""")/.test(l) && (fr += 1));
+    }
+    ((docsAdded += fa), (docsRemoved += fr));
+    if (!deleted && file && fr - fa >= 3) docStrippedFiles.push({ file, net: fa - fr });
+  }
+  return {
+    added,
+    removed,
+    net: added - removed,
+    docsAdded,
+    docsRemoved,
+    docsNet: docsAdded - docsRemoved,
+    docStrippedFiles,
+  };
+}
+export function runVerifyScript(root: S, scriptPath?: S, env: Env = process.env) {
+  const rel = scriptPath?.trim() || "tmp/review-verify.mjs";
+  const abs = resolve(root, rel);
+  if (!existsSync(abs)) return { ran: false, path: "", ok: true, output: "", source: "" };
+  const res = spawnSync(process.execPath, [abs], { cwd: resolve(root), env, encoding: "utf8", timeout: 60_000 });
+  const output = `${res.stdout ?? ""}${res.stderr ?? ""}${res.error ? `\n${res.error.message}` : ""}`.trim();
+  const source = readFileSync(abs, "utf8").slice(0, 8_000);
+  return { ran: true, path: abs, ok: !res.error && res.status === 0, output, source };
 }

@@ -4,10 +4,71 @@ import { dirname, join, resolve } from "node:path";
 import { classifyIssue, finalizeClassification, type IssueInput } from "./classify.ts";
 import { checkDrift } from "./drift.ts";
 import { detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
-import { loadRepoSetup } from "./lib/setup.ts";
-import { cli, commonDir as getCommonDir, ensureWorktree, findScript, ghJson, isMain, print, run } from "./lib/shell.ts";
+import { loadRepoSetup, type RepoSetup } from "./lib/setup.ts";
+import {
+  cli,
+  commonDir as getCommonDir,
+  ensureWorktree,
+  findScript,
+  ghJson,
+  git,
+  isMain,
+  print,
+  run,
+} from "./lib/shell.ts";
+import { draftedAgainst, pathsIn } from "./lib/ticket-body.ts";
 export const worktreePathFor = (repoRoot: string, ticket: number | string, isStack: boolean, layer = 1): string =>
   join(repoRoot, ".worktrees", `ticket-${ticket}${isStack ? `-L${layer}` : ""}`);
+export function buildKickoffBrief(opts: {
+  ticket: number | string;
+  title: string;
+  body: string;
+  worktree: string;
+  base: string;
+  ticketFile: string;
+  codingBar: readonly string[];
+  runtimeBin?: string | null;
+  cfg: RepoSetup;
+}): string {
+  const { ticket, title, body, worktree, base, ticketFile, codingBar, runtimeBin, cfg } = opts;
+  const targets = pathsIn(body).slice(0, 25);
+  const fileLines = targets.map((p) => {
+    const abs = join(worktree, p);
+    if (!existsSync(abs)) return `- ${p} (new/missing)`;
+    try {
+      const n = readFileSync(abs, "utf8").split("\n").length;
+      return `- ${p} (${n} lines)`;
+    } catch {
+      return `- ${p} (dir)`;
+    }
+  });
+  const drafted = draftedAgainst(body);
+  let driftSummary = "(no Drafted against commit or no target paths)";
+  if (drafted && targets.length) {
+    try {
+      const stat = git(["diff", "--stat", `${drafted}..origin/${base}`, "--", ...targets], { cwd: worktree }).trim();
+      driftSummary = stat || "0 changes on ticket target files since drafted commit.";
+    } catch {
+      driftSummary = "(could not diff drafted commit against base)";
+    }
+  }
+  const dwMatch = /###\s+Done when\s*\n([\s\S]*?)(?=\n##|\n###|$)/i.exec(body);
+  const doneWhen = dwMatch?.[1]?.trim() || "(see ticketFile)";
+  const bar = codingBar.map((f) => `- ${join(worktree, f)}`).join("\n") || "- (none)";
+  const chks = Object.entries(cfg.checks)
+    .filter(([, v]) => v && (!Array.isArray(v) || v.length))
+    .map(([k, v]) => `- ${k}: ${Array.isArray(v) ? v.join(" && ") : v}`)
+    .join("\n");
+  return (
+    `# Build Kickoff: #${ticket} ${title}\n` +
+    `Worktree: ${worktree}\nBase: origin/${base} | Ticket: ${ticketFile} | Runtime bin: ${runtimeBin ?? "system PATH"}\n\n` +
+    `## Coding Bar (read once)\n${bar}\n\n` +
+    `## Target Files (${targets.length})\n${fileLines.join("\n") || "- (none listed)"}\n\n` +
+    `## Scoped Drift Since Drafted (${drafted || "n/a"}..origin/${base})\n\`\`\`\n${driftSummary}\n\`\`\`\n\n` +
+    `## Done When\n${doneWhen}\n\n` +
+    `## Repo Checks\n${chks || "- (none configured)"}\n`
+  );
+}
 if (isMain(import.meta.url)) {
   const sOpts = "base start layer body-file classification-file labels";
   const { positionals, values: v } = cli(sOpts, "no-claim no-worktree");
@@ -43,12 +104,36 @@ if (isMain(import.meta.url)) {
     writeFileSync(ticketFile, `# #${ticket} ${issue.title}\n\n${issue.body ?? ""}${sec}\n`);
   }
   const { nodeBin, runtimeBin } = resolveRuntimeBins(envRoot, cfg);
+  const codingBar = detectCodingBar(envRoot, cfg);
+  let briefFile = "";
+  if (worktree) {
+    briefFile = join(worktree, "tmp", `build-brief-${ticket}.md`);
+    const brief = buildKickoffBrief({
+      ticket,
+      title: issue.title ?? "",
+      body: issue.body ?? "",
+      worktree,
+      base: drift.base,
+      ticketFile,
+      codingBar,
+      runtimeBin,
+      cfg,
+    });
+    writeFileSync(briefFile, brief);
+  }
   const missing = cfg.worktree.link.filter((e) => !existsSync(join(envRoot, e)));
   const hint = missing.length && cfg.checks.bootstrapHint;
   const bootstrapHint = hint ? `${nodeBin ? `PATH="${nodeBin}:$PATH" ` : ""}${cfg.checks.bootstrapHint}` : undefined;
   const a = { ticket: Number(ticket), title: issue.title, base: drift.base, stale: false, classification };
-  const b = { claimed, worktree, ticketFile, ecosystem: cfg.ecosystem, configSource: cfg.source };
-  const c = { codingBar: detectCodingBar(envRoot, cfg), codingSkills: cfg.skills.coding };
+  const b = {
+    claimed,
+    worktree,
+    ticketFile,
+    ...(briefFile && { briefFile }),
+    ecosystem: cfg.ecosystem,
+    configSource: cfg.source,
+  };
+  const c = { codingBar, codingSkills: cfg.skills.coding };
   const d = { testLayout: discoverTestLayout(envRoot, cfg), checks: cfg.checks, repoRoot };
   const e = { ...(runtimeBin && { runtimeBin }), ...(nodeBin && { nodeBin }), ...(bootstrapHint && { bootstrapHint }) };
   print(Object.assign(a, b, c, d, e));

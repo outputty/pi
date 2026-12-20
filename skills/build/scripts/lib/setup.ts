@@ -16,6 +16,7 @@ type Limits = {
   compactPromptMaxBytes?: number;
   toolOutputMaxBytes?: number;
   reviewerMaxTurns?: number;
+  workerMaxTurns?: number;
 };
 export type AgentRoleConfig = { model?: S; thinking?: S; rules?: S[] };
 export type LspConfig = { enabled: boolean; command?: S[]; extensions: S[]; languageIds: Record<S, S> };
@@ -90,7 +91,13 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   if (raw.sourceRoots !== undefined) d.sourceRoots = strs(raw.sourceRoots, ["."]);
   for (const k of ["docsRoots", "codingBar", "lintExtensions", "typecheckExtensions"] as const) d[k] = ps(raw[k], d[k]);
   for (const k of ["roots", "projects", "extraArgs"] as const) d.test[k] = ps(test[k], d.test[k]);
-  for (const k of ["compactAtTokens", "compactPromptMaxBytes", "toolOutputMaxBytes", "reviewerMaxTurns"] as const) {
+  for (const k of [
+    "compactAtTokens",
+    "compactPromptMaxBytes",
+    "toolOutputMaxBytes",
+    "reviewerMaxTurns",
+    "workerMaxTurns",
+  ] as const) {
     const v = posNum(rawLim[k]);
     if (v !== undefined) d.limits[k] = v;
   }

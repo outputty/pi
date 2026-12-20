@@ -13,6 +13,7 @@ import {
   BG_TESTS_REFUSED,
   BLOCKING_SUBAGENT_WAIT_REFUSED,
   BUILD_AUTO_CONTINUE_PROMPT,
+  CODEMODE_GUIDELINES,
   COORDINATOR_SUBAGENT_REFUSED,
   FIND_ROOT_REFUSED,
   getMaxOracleRulings,
@@ -37,6 +38,7 @@ import {
   REVIEWER_GIT_DIFF_REFUSED,
   REVIEWER_WHOLE_SUITE_REFUSED,
   rewriteBgRunToolGuidelines,
+  rewriteCodemodeToolGuidelines,
   STEP_MISSING_DOD_REFUSED,
   STEP_TOO_COARSE_REFUSED,
   TODO_SYNC_BEFORE_COMMIT_REFUSED,
@@ -738,12 +740,29 @@ test("reviewer Agent calls auto-cap max_turns to default or .pi/setup.json limit
     assert.equal(await call(r3, "Agent", "tc-rev-3", ctx), undefined);
     assert.equal(r3.max_turns, 10);
 
-    // Custom .pi/setup.json limits.reviewerMaxTurns overrides default cap.
+    // Custom .pi/setup.json limits.reviewerMaxTurns and workerMaxTurns override default caps.
+    const w1: Record<string, unknown> = { subagent_type: "general-purpose", prompt: "implement step 1" };
+    assert.equal(await call(w1, "Agent", "tc-wrk-1", ctx), undefined);
+    assert.equal(w1.max_turns, 24);
+
     mkdirSync(join(repo, ".pi"), { recursive: true });
-    writeFileSync(join(repo, ".pi/setup.json"), JSON.stringify({ limits: { reviewerMaxTurns: 12 } }));
+    writeFileSync(
+      join(repo, ".pi/setup.json"),
+      JSON.stringify({ limits: { reviewerMaxTurns: 12, workerMaxTurns: 18 } }),
+    );
     const r4: Record<string, unknown> = { subagent_type: "reviewer-neon", prompt: "audit", max_turns: 50 };
     assert.equal(await call(r4, "Agent", "tc-rev-4", ctx), undefined);
     assert.equal(r4.max_turns, 12);
+    const w2: Record<string, unknown> = { subagent_type: "general-purpose", prompt: "implement step 2", max_turns: 60 };
+    assert.equal(await call(w2, "Agent", "tc-wrk-2", ctx), undefined);
+    assert.equal(w2.max_turns, 18);
+
+    // before_agent_start injects exact QuickJS codemode contract into toolGuidelines.
+    const opts: { toolGuidelines: Record<string, string[]> } = { toolGuidelines: { bg_run: [], codemode: [] } };
+    handlers.before_agent_start({ systemPrompt: "sys", systemPromptOptions: opts }, ctx);
+    for (const line of CODEMODE_GUIDELINES) assert.ok(opts.toolGuidelines.codemode.includes(line));
+    rewriteCodemodeToolGuidelines(opts.toolGuidelines);
+    assert.equal(opts.toolGuidelines.codemode.length, CODEMODE_GUIDELINES.length);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
