@@ -8,7 +8,6 @@ import { basename, join } from "node:path";
 import { describe, test } from "node:test";
 import { createDefaultOutputtyDeps } from "../extensions/index.ts";
 import { OUTPUTTY_EVENTS, type OutputtyDeps, type PiqadoEvent } from "../extensions/lib/deps.ts";
-import { mainRepoRootOf } from "../extensions/lib/shared.ts";
 import {
   INSTALL_INSTRUCTIONS,
   canonicalWorkspace,
@@ -739,7 +738,7 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
     }
   });
 
-  test("resolves git worktrees to the shared main repo root for Piqado project_id, session.attach, and MCP header", async () => {
+  test("isolates each git worktree into its own Piqado project_id, session.attach, and MCP workspace header", async () => {
     const base = mkdtempSync(join(tmpdir(), "piqado-wt-"));
     const mainRepo = join(base, "my-app");
     const wtDir = join(mainRepo, ".worktrees", "ticket-42");
@@ -751,10 +750,7 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
     execFileSync("git", ["-C", mainRepo, "commit", "-qm", "init"]);
     execFileSync("git", ["-C", mainRepo, "worktree", "add", "-q", "-b", "ticket-42", wtDir]);
 
-    const expectedRoot = realpathSync(mainRepo);
-    assert.equal(mainRepoRootOf(wtDir), expectedRoot);
-    assert.equal(mainRepoRootOf(mainRepo), expectedRoot);
-
+    const expectedWt = realpathSync(wtDir);
     const srv = await startMockPiqadoServer({
       v2Todos: [{ id: "t1", status: "in_progress" }],
     });
@@ -766,14 +762,15 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       await h.emitLifecycle("session_start", {}, ctx);
       await srv.waitV2Connected();
 
-      const expectedPid = basename(expectedRoot);
+      const expectedPid = basename(expectedWt);
+      assert.equal(expectedPid, "ticket-42");
       assert.equal(
         h.mcpServers[0]?.config.headers &&
           (h.mcpServers[0].config.headers as Record<string, string>)["X-Piqado-Workspace"],
-        expectedRoot,
+        expectedWt,
       );
       const upsert = srv.state.v2RpcLog.find((c) => c.method === "project.upsert");
-      assert.deepEqual(upsert?.params, { id: expectedPid, name: expectedPid, repo_root: expectedRoot });
+      assert.deepEqual(upsert?.params, { id: expectedPid, name: expectedPid, repo_root: expectedWt });
       const attach = srv.state.v2RpcLog.find((c) => c.method === "session.attach");
       assert.equal(attach?.params.project_id, expectedPid);
       assert.ok(srv.state.sseRequests.some((r) => r.url === `/v2/events?project=${expectedPid}`));

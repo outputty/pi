@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -80,22 +81,6 @@ export function worktreeRootOf(targetPath: string): string | undefined {
     dir = parent;
   }
   return dir;
-}
-export function mainRepoRootOf(targetPath: string): string {
-  const root = worktreeRootOf(targetPath);
-  if (!root) return targetPath;
-  try {
-    const dotGit = join(root, ".git");
-    if (statSync(dotGit).isDirectory()) return root;
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
-    if (!m) return root;
-    const gitDir = resolve(root, m[1].trim());
-    const commonFile = join(gitDir, "commondir");
-    const common = existsSync(commonFile) ? resolve(gitDir, readFileSync(commonFile, "utf8").trim()) : gitDir;
-    return dirname(common);
-  } catch {
-    return root;
-  }
 }
 
 export function parseUnwrapCommand(source: unknown): { ticket: string; isLayer: boolean } | null {

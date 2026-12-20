@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.58.3
+
+### Patch Changes
+
+- Restore per-worktree Piqado project isolation in `extensions/outputty/status.ts` so every build and plan worktree gets its own isolated Piqado project and todos while steering rules remain shared across the repository.
+
 ## 0.58.2
 
 ### Patch Changes
