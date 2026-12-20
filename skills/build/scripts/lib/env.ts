@@ -65,7 +65,11 @@ export function buildChildEnv(dir: string, base: Env = process.env, home = homed
   const pnpm = nodeBin && existsSync(join(nodeBin, "pnpm")) ? null : pDirs.find((d) => existsSync(join(d, "pnpm")));
   const prefix = [...pre, ...(nodeBin ? [nodeBin] : []), ...(pnpm ? [pnpm] : [])];
   const rest = String(base.PATH || "").split(":");
-  return { ...base, PATH: [...prefix, ...rest.filter((d) => d && !prefix.includes(d))].join(":") };
+  return {
+    ...base,
+    CI: base.CI ?? "true",
+    PATH: [...prefix, ...rest.filter((d) => d && !prefix.includes(d))].join(":"),
+  };
 }
 export function excludeWorktreePath(wtRoot: string, entry: string): void {
   const o = { cwd: wtRoot, encoding: "utf8" as const };

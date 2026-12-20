@@ -39,6 +39,8 @@ import {
   rewriteBgRunToolGuidelines,
   STEP_MISSING_DOD_REFUSED,
   STEP_TOO_COARSE_REFUSED,
+  TODO_SYNC_BEFORE_COMMIT_REFUSED,
+  TODO_SYNC_BEFORE_REVIEW_REFUSED,
   suppressAdvisorGuidelinesForBuild,
   validateBuildTodoGranularity,
 } from "../extensions/builder-runs.ts";
@@ -469,6 +471,37 @@ test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and 
   assert.equal(await call({ path: "src/app.ts" }, "edit", "tc-edit-2", buildCtx), undefined);
   assert.equal(await call({ path: "/repo/src/new.ts" }, "write", "tc-write-2", buildCtx), undefined);
 
+  // After editing code, git commit and reviewer/publish are blocked until mcp__piqado__todo_manage updates status.
+  const blockedCommit = await call({ command: "git commit -m 'step 1'" }, "bash", "tc-commit-1", buildCtx);
+  assert.equal(blockedCommit?.block, true);
+  assert.equal(blockedCommit.reason, TODO_SYNC_BEFORE_COMMIT_REFUSED);
+  const blockedPub = await call(
+    { command: "node scripts/review-prep.ts --pr 1 --ticket 1 --base main" },
+    "bash",
+    "tc-prep-1",
+    buildCtx,
+  );
+  assert.equal(blockedPub?.block, true);
+  assert.equal(blockedPub.reason, TODO_SYNC_BEFORE_REVIEW_REFUSED);
+  const blockedRev = await call(
+    { subagent_type: "reviewer", prompt: "Audit PR #1" },
+    "Agent",
+    "tc-rev-sync-1",
+    buildCtx,
+  );
+  assert.equal(blockedRev?.block, true);
+  assert.equal(blockedRev.reason, TODO_SYNC_BEFORE_REVIEW_REFUSED);
+
+  // Updating todo status (including stripping leading # from todo_id) unlocks git commit and review.
+  const upd: Record<string, unknown> = { action: "update", todo_id: "#td-1", status: "completed" };
+  assert.equal(await call(upd, "mcp__piqado__todo_manage", "tc-upd-1", buildCtx), undefined);
+  assert.equal(upd.todo_id, "td-1");
+  assert.equal(await call({ command: "git commit -m 'step 1'" }, "bash", "tc-commit-2", buildCtx), undefined);
+  assert.equal(
+    await call({ command: "node scripts/review-prep.ts --pr 1 --ticket 1 --base main" }, "bash", "tc-prep-2", buildCtx),
+    undefined,
+  );
+
   // Ralph-loop gate: layer.ts merge is refused until an independent validator (reviewer/reviewer-neon) runs,
   // and any subsequent edit re-arms the gate until re-validated.
   const mergeBlocked = await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-1", buildCtx);
@@ -684,4 +717,34 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
     ),
     undefined,
   );
+});
+
+test("reviewer Agent calls auto-cap max_turns to default or .pi/setup.json limits.reviewerMaxTurns", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "rev-max-turns-"));
+  try {
+    const { handlers, call } = loaded();
+    const ctx = { cwd: repo, sessionManager: { getSessionName: () => "repo-builder-1" } };
+    handlers.session_start({}, ctx);
+
+    const r1: Record<string, unknown> = { subagent_type: "reviewer", prompt: "audit" };
+    assert.equal(await call(r1, "Agent", "tc-rev-1", ctx), undefined);
+    assert.equal(r1.max_turns, 16);
+
+    const r2: Record<string, unknown> = { subagent_type: "reviewer-neon", prompt: "audit", max_turns: 80 };
+    assert.equal(await call(r2, "Agent", "tc-rev-2", ctx), undefined);
+    assert.equal(r2.max_turns, 20);
+
+    const r3: Record<string, unknown> = { subagent_type: "reviewer", prompt: "audit", max_turns: 10 };
+    assert.equal(await call(r3, "Agent", "tc-rev-3", ctx), undefined);
+    assert.equal(r3.max_turns, 10);
+
+    // Custom .pi/setup.json limits.reviewerMaxTurns overrides default cap.
+    mkdirSync(join(repo, ".pi"), { recursive: true });
+    writeFileSync(join(repo, ".pi/setup.json"), JSON.stringify({ limits: { reviewerMaxTurns: 12 } }));
+    const r4: Record<string, unknown> = { subagent_type: "reviewer-neon", prompt: "audit", max_turns: 50 };
+    assert.equal(await call(r4, "Agent", "tc-rev-4", ctx), undefined);
+    assert.equal(r4.max_turns, 12);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

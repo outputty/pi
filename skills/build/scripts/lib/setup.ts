@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parse, quote } from "shell-quote";
 export const DEFAULT_TS_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const SHELL_META = /[|&;<>()`$]/;
@@ -11,7 +11,12 @@ const ALIASES: Record<string, string> = Object.fromEntries(ALIAS_STR.split(" ").
 type S = string;
 type Dict = Record<S, any>;
 type Env = Record<S, S | undefined>;
-type Limits = { compactAtTokens?: number; compactPromptMaxBytes?: number; toolOutputMaxBytes?: number };
+type Limits = {
+  compactAtTokens?: number;
+  compactPromptMaxBytes?: number;
+  toolOutputMaxBytes?: number;
+  reviewerMaxTurns?: number;
+};
 export type AgentRoleConfig = { model?: S; thinking?: S; rules?: S[] };
 export type LspConfig = { enabled: boolean; command?: S[]; extensions: S[]; languageIds: Record<S, S> };
 export type RepoConfigPort = { load(cwd?: S): RepoSetup; invalidate(cwd?: S): void };
@@ -52,10 +57,27 @@ function mergeMap<T>(base: Dict, local: Dict, fn: (k: S, b: any, l: any) => T | 
   }
   return out;
 }
+function resolveLocalSetupPath(root: S): S {
+  const direct = join(root, ".pi/setup.local.json");
+  if (existsSync(direct)) return direct;
+  try {
+    const dotGit = join(root, ".git");
+    if (!existsSync(dotGit) || statSync(dotGit).isDirectory()) return direct;
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+    if (!m) return direct;
+    const gitDir = resolve(root, m[1].trim());
+    const cf = join(gitDir, "commondir");
+    const common = existsSync(cf) ? resolve(gitDir, readFileSync(cf, "utf8").trim()) : gitDir;
+    const shared = join(dirname(common), ".pi/setup.local.json");
+    return existsSync(shared) ? shared : direct;
+  } catch {
+    return direct;
+  }
+}
 export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   const [root, d] = [resolve(repoRoot), defaultSetup()];
   const base = readJsonOptional(join(root, ".pi/setup.json"));
-  const local = readJsonOptional(join(root, ".pi/setup.local.json"));
+  const local = readJsonOptional(resolveLocalSetupPath(root));
   if (!base && !local) return d;
   const raw = { ...base, ...local };
   const sub = (k: S) => ({ ...obj(base?.[k]), ...obj(local?.[k]) });
@@ -68,7 +90,7 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   if (raw.sourceRoots !== undefined) d.sourceRoots = strs(raw.sourceRoots, ["."]);
   for (const k of ["docsRoots", "codingBar", "lintExtensions", "typecheckExtensions"] as const) d[k] = ps(raw[k], d[k]);
   for (const k of ["roots", "projects", "extraArgs"] as const) d.test[k] = ps(test[k], d.test[k]);
-  for (const k of ["compactAtTokens", "compactPromptMaxBytes", "toolOutputMaxBytes"] as const) {
+  for (const k of ["compactAtTokens", "compactPromptMaxBytes", "toolOutputMaxBytes", "reviewerMaxTurns"] as const) {
     const v = posNum(rawLim[k]);
     if (v !== undefined) d.limits[k] = v;
   }
@@ -105,7 +127,7 @@ export function createRepoConfigPort(): RepoConfigPort {
   return {
     load(cwd = process.cwd()) {
       const root = resolve(cwd);
-      const sig = `${sigOf(join(root, ".pi/setup.json"))}|${sigOf(join(root, ".pi/setup.local.json"))}`;
+      const sig = `${sigOf(join(root, ".pi/setup.json"))}|${sigOf(resolveLocalSetupPath(root))}`;
       const hit = cache.get(root);
       if (hit?.sig === sig) return hit.value;
       const value = loadRepoSetup(root);

@@ -1,5 +1,15 @@
 # @outputty/pi
 
+## 0.58.4
+
+### Patch Changes
+
+- Cut build token burn and enforce live todo tracking across builds:
+  - Auto-cap reviewer `max_turns` (`16` for `reviewer`, `20` for `reviewer-neon`, configurable via `limits.reviewerMaxTurns`), default Round 1 review to `<= 3` grouped `reviewer`s, and add `--since <sha>` + `inline-bundle.md` in `review-prep.ts` for 1-call bundle loading and scoped Round 2+ Ralph fix re-validation.
+  - Keep clean `VERDICT: PASS` reviewer replies `<= 280` chars so `<task-notification>` arrives untruncated, and batch truncated `get_subagent_result` calls in 1 `codemode` turn.
+  - Lower default `compactAtTokens` from `750_000` to `350_000`, set `CI=true` in `buildChildEnv`, and inherit `<mainRepo>/.pi/setup.local.json` inside git worktrees.
+  - Mechanically require `mcp__piqado__todo_manage({ action: "update", todo_id, status })` before `git commit`, `layer.ts publish`, `review-prep.ts`, and `reviewer` spawns whenever code was edited (plus strip leading `#` on `todo_id`).
+
 ## 0.58.3
 
 ### Patch Changes

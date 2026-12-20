@@ -39,10 +39,17 @@ export const LAYER_NEEDS_STEPS_REFUSED =
 export const STEP_MISSING_DOD_REFUSED = "Refused: every step/fix todo requires a concrete Definition of Done.";
 export const STEP_TOO_COARSE_REFUSED = "Refused: step subject bundles comma-separated concerns; split it.";
 export const MERGE_NEEDS_VALIDATOR_REFUSED = "Refused: run independent validator (reviewer) before layer.ts merge.";
+export const TODO_SYNC_BEFORE_COMMIT_REFUSED =
+  "Refused: update mcp__piqado__todo_manage (action: 'update', todo_id, status: 'completed'/'in_progress') before git commit.";
+export const TODO_SYNC_BEFORE_REVIEW_REFUSED =
+  "Refused: sync mcp__piqado__todo_manage (mark completed steps done and review step in_progress) before publish/review.";
+export const DEFAULT_REVIEWER_MAX_TURNS = 16;
+export const DEFAULT_REVIEWER_NEON_MAX_TURNS = 20;
 export const PLAN_NEEDS_REVIEWER_REFUSED =
   "Refused: run an adversarial reviewer (reviewer-neon / reviewer) on the drafted ticket(s) before filing.";
 const BUILD_AUTOMATION = `<build_automation>
-- Treat the ticket as a Goal in a subagent Ralph loop: create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\` (one feature/wiring/export/fix per step, with tests, \`step-check.ts\`, inline docs, and commit), delegate non-trivial implementation and fix steps to worker subagents via \`Agent({ subagent_type: "general-purpose", ... })\` (parallel across disjoint files), then run independent validator subagents (\`reviewer\` / \`reviewer-neon\`) that return explicit itemized feedback. Add EVERY surviving feedback item to \`mcp__piqado__todo_manage\` as an atomic \`kind: "fix"\` todo under the same task, hand fixes back to a worker subagent, and re-validate until \`VERDICT: PASS\`.
+- Treat the ticket as a Goal in a subagent Ralph loop: create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\` (one feature/wiring/export/fix per step, with tests, \`step-check.ts\`, inline docs, and commit), delegate non-trivial implementation and fix steps to worker subagents via \`Agent({ subagent_type: "general-purpose", ... })\` (parallel across disjoint files), then validate with independent \`reviewer\` subagents (\`<= 3\` grouped axes on round 1; reserve \`reviewer-neon\` for \`complexity: high\`, stacked PRs, or escalations). Add EVERY surviving feedback item to \`mcp__piqado__todo_manage\` as an atomic \`kind: "fix"\` todo under the same task, hand fixes back to a worker subagent, run \`review-prep.ts --since <prev-headSha>\`, and re-validate with **1-2 scoped \`reviewer\`s** on only the cited fixes + incremental diff until \`VERDICT: PASS\`.
+- Batch truncated \`get_subagent_result\` fetches in one \`codemode\` \`Promise.all\` turn; never call \`get_subagent_result\` when \`<task-notification>\` is untruncated.
 - For any update, refactor, or deletion, proving the new thing works is only half the bar: explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`) — if the old thing still exists, treat it as an automatic failure and delete it before validating.
 - Never pause mid-build for summaries; report via \`respond\` and continue until \`VERDICT: MERGED\`, \`VERDICT: PASS\`, or \`VERDICT: CLOSED\`.
 - Persist any recurring bug, lint/typecheck trap, dependency, or review rule immediately via \`steer_session({ action: 'add', rule: '...' })\`.
@@ -92,6 +99,9 @@ export const readsBuildSkill = (p: unknown): boolean => typeof p === "string" &&
 export const readsPlanSkill = (p: unknown): boolean => typeof p === "string" && skillRe("plan").test(p);
 export const isOracleRulingCall = (t: string, i: Rec): boolean =>
   t === "Agent" && i.subagent_type === "oracle" && !/\bticket\s+#?\d+\s*,\s*auto\b/i.test(String(i.prompt ?? ""));
+export const getReviewerMaxTurns = (role: string, setup?: RepoSetup): number =>
+  setup?.limits?.reviewerMaxTurns ??
+  (role === "reviewer-neon" ? DEFAULT_REVIEWER_NEON_MAX_TURNS : DEFAULT_REVIEWER_MAX_TURNS);
 export function getMaxOracleRulings(env: Env = process.env, cwd?: string, setup?: RepoSetup): number {
   const c = (setup ?? (cwd ? loadRepoSetup(cwd) : undefined))?.agents?.oracleMaxRulings;
   if (typeof c === "number" && Number.isSafeInteger(c) && c >= 0) return c;
@@ -175,7 +185,7 @@ export function normalizeTodoInput(t: string, i: Rec): void {
   const lk = /^(blocked|addBlocked|removeBlocked)By$|^(add_|remove_)?blocked_by$/;
   for (const r of walkTodos(i, ["updates", ...TODO_K]))
     for (const [k, v] of Object.entries(r))
-      if (/^(id|parentId|parent_id)$/.test(k) && typeof v === "string") r[k] = clean(v);
+      if (/^(id|todo_id|parentId|parent_id)$/.test(k) && typeof v === "string") r[k] = clean(v);
       else if (lk.test(k) && Array.isArray(v)) r[k] = v.map(clean);
 }
 export function validateBuildTodoGranularity(i: Rec): string | undefined {
@@ -201,9 +211,12 @@ function latestStop(ev: Pick<AgentBeforeSettleEvent, "context"> | undefined, ctx
 
 export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
   const s = { build: false, plan: false, rev: false, pr: false, ui: 0, cmp: false, str: 0 };
-  const t = { r: 0, l: 0, s: 0, d: false, id: null as string | null };
+  const t = { r: 0, l: 0, s: 0, d: false, td: false, u: 0, id: null as string | null };
   const oracles = new Set<string>();
-  const resetT = (id: string | null = null) => (Object.assign(t, { r: 0, l: 0, s: 0, d: false, id }), oracles.clear());
+  const resetT = (id: string | null = null) => (
+    Object.assign(t, { r: 0, l: 0, s: 0, d: false, td: false, u: 0, id }),
+    oracles.clear()
+  );
   const isRev = (n: unknown) => typeof n === "string" && /^review-/i.test(n.trim());
   const isPlan = (n: unknown) => typeof n === "string" && /(?:^|-)plan-/i.test(n.trim());
   const sname = (ctx?: Partial<ExtensionContext>) => ctx?.sessionManager?.getSessionName?.();
@@ -252,9 +265,17 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (s.build && /^(todo|mcp__piqado__todo_manage)$/.test(tool)) {
       const err = validateBuildTodoGranularity(i);
       if (err) return { block: true, reason: err };
-      const ks = i.action === "create" ? walkTodos(i, TODO_K, false).map((x) => trim(x.kind).toLowerCase()) : [];
+      const act = trim(i.action).toLowerCase();
+      if (act === "update" || act === "delete" || act === "clear") ((t.td = false), (t.u += 1));
+      const ks = act === "create" ? walkTodos(i, TODO_K, false).map((x) => trim(x.kind).toLowerCase()) : [];
       ks.forEach((k) => (k === "layer" ? t.l++ : (k === "step" || k === "fix") && t.s++));
     }
+    if (
+      s.build &&
+      tool === "codemode" &&
+      /todo_manage[\s\S]*["'](?:update|delete|clear)["']/i.test(String(i.code ?? ""))
+    )
+      ((t.td = false), (t.u += 1));
     const editPath = String(i.path ?? "");
     const codeEdit = /^(edit|write)$/.test(tool) && !/(^|[\\/])tmp[\\/]/.test(editPath);
     const draftEdit = /^(edit|write)$/.test(tool) && /(^|[\\/])(tmp|plans)[\\/].*\.md$/i.test(editPath);
@@ -262,6 +283,13 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const isReviewerAgent = /^reviewer(-neon)?$/.test(role);
     const cfg = role && setup ? resolveAgentConfig(setup, role) : undefined;
     const oracle = isOracleRulingCall(tool, i);
+    const gitCommit =
+      s.build && !s.rev && bashSome(tool, i, ({ cmd, args }) => cmd === "git" && args.includes("commit"));
+    const revOrPub =
+      s.build &&
+      !s.rev &&
+      ((tool === "bash" && /\b(layer\.(ts|mjs)\s+publish|review-prep\.(ts|mjs))\b/.test(String(i.command ?? ""))) ||
+        isReviewerAgent);
     const mrg = s.build && t.d && tool === "bash" && /\blayer\.(ts|mjs)\s+merge\b/.test(String(i.command ?? ""));
     const planFile =
       s.plan &&
@@ -273,6 +301,8 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const bad = cfg && mismatch(i, cfg) ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}` : "";
     const refusal =
       (s.build && t.s === 0 && codeEdit && LAYER_NEEDS_STEPS_REFUSED) ||
+      (gitCommit && t.td && TODO_SYNC_BEFORE_COMMIT_REFUSED) ||
+      (revOrPub && (t.td || (t.s >= 2 && t.u === 0)) && TODO_SYNC_BEFORE_REVIEW_REFUSED) ||
       (mrg && MERGE_NEEDS_VALIDATOR_REFUSED) ||
       (planFile && PLAN_NEEDS_REVIEWER_REFUSED) ||
       (isRootFindCommand(tool, i) && FIND_ROOT_REFUSED) ||
@@ -288,8 +318,14 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       (oracle && t.r >= getMaxOracleRulings(deps.env, ctx?.cwd, setup) && ORACLE_RULING_LIMIT_REFUSED);
     if (refusal) return { block: true, reason: refusal };
     if (tool === "bash") injectRepoPathIntoCommand(i, ctx?.cwd, (d) => deps.config.load(d));
+    if (s.build && codeEdit) t.td = true;
     t.d = s.build && codeEdit ? true : isReviewerAgent ? false : t.d;
     if (s.plan) s.pr = isReviewerAgent ? true : draftEdit ? false : s.pr;
+    if (isReviewerAgent) {
+      const maxT = getReviewerMaxTurns(role, setup);
+      if (typeof i.max_turns !== "number" || !Number.isFinite(i.max_turns) || i.max_turns <= 0 || i.max_turns > maxT)
+        i.max_turns = maxT;
+    }
     if (cfg) {
       (!i.model && cfg.model && (i.model = cfg.model), !i.thinking && cfg.thinking && (i.thinking = cfg.thinking));
       if (cfg.rules.length && typeof i.prompt === "string" && !i.prompt.includes("<repo_agent_rules>"))

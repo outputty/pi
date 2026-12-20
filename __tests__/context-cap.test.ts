@@ -88,11 +88,11 @@ function promptPi(env: Record<string, string>, message: string) {
 }
 
 test("subagent children skip context-cap, invalid caps throw, and stale UI errors on shutdown do not throw", async () => {
-  assert.equal(getContextCap({}), 750_000);
+  assert.equal(getContextCap({}), 350_000);
   assert.throws(() => getContextCap({ OUTPUTTY_CONTEXT_CAP: "0" }), /positive whole number/);
   assert.throws(() => getContextCap({ OUTPUTTY_CONTEXT_CAP: "abc" }), /positive whole number/);
-  assert.equal(isOverCap(null, 1_000_000, 750_000), false);
-  assert.equal(isOverCap(750_000, 750_000, 750_000), false);
+  assert.equal(isOverCap(null, 1_000_000, 350_000), false);
+  assert.equal(isOverCap(350_000, 350_000, 350_000), false);
   assert.equal(shouldCompactSession({ PI_SUBAGENT_CHILD: "1" }), false);
   assert.equal(shouldCompactSession({}), true);
 

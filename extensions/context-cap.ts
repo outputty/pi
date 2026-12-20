@@ -25,7 +25,7 @@ export const isOverCap = (t: number | null, w: number, cap: number): boolean => 
 export function getContextCap(env: Env, cwd?: string, setup?: RepoSetup): number {
   const c = (setup ?? (cwd ? loadRepoSetup(cwd) : undefined))?.limits?.compactAtTokens;
   if (typeof c === "number" && Number.isSafeInteger(c) && c > 0) return c;
-  const cap = env.OUTPUTTY_CONTEXT_CAP === undefined ? 750_000 : Number(env.OUTPUTTY_CONTEXT_CAP);
+  const cap = env.OUTPUTTY_CONTEXT_CAP === undefined ? 350_000 : Number(env.OUTPUTTY_CONTEXT_CAP);
   if (!Number.isSafeInteger(cap) || cap <= 0) throw new Error("Must be a positive whole number: " + cap);
   return cap;
 }

@@ -1047,6 +1047,41 @@ describe("the build classifies a ticket", () => {
     assert.match(briefText, /pre-existing TS2503 Temporal/);
     assert.match(preflightText, /Deterministic Preflight Results/);
     assert.match(preflightText, /pre-existing TS2503 Temporal/);
+    assert.ok(prepared.headSha && prepared.headSha.length >= 7);
+    const inlineText = readFileSync(prepared.inlineBundleFile, "utf8");
+    assert.match(inlineText, /## Inline Diff/);
+    assert.match(inlineText, /\+export const newHelper = 1;/);
+
+    // Incremental --since <prevHead> diffs only newly added fix commits.
+    const prevHead = prepared.headSha;
+    writeFileSync(join(dir, "src/b.ts"), "export const fix = 2;\n");
+    git("add", "src/b.ts");
+    git("commit", "-q", "-m", "fix finding");
+    const inc = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, since: prevHead });
+    assert.equal(inc.since, prevHead);
+    assert.deepEqual(
+      inc.files.map((f) => f.file),
+      ["src/b.ts"],
+    );
+    assert.match(readFileSync(inc.briefFile, "utf8"), new RegExp(`Incremental diff since ${prevHead}`));
+
+    // Worktrees inherit main repo's .pi/setup.local.json and buildChildEnv sets CI=true.
+    const setupLib = await load(join(BUILD, "lib/setup.ts"));
+    const envLib = await load(join(BUILD, "lib/env.ts"));
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    writeFileSync(
+      join(dir, ".pi/setup.local.json"),
+      JSON.stringify({
+        limits: { compactAtTokens: 350000, reviewerMaxTurns: 14 },
+        agents: { reviewer: { model: "fast/m" } },
+      }),
+    );
+    const wt = join(mkdtempSync(join(tmpdir(), "rev-wt-")), "ticket-99");
+    git("worktree", "add", "-q", "-b", "wt-99", wt);
+    const wtSetup = setupLib.loadRepoSetup(wt);
+    assert.equal(wtSetup.limits.reviewerMaxTurns, 14);
+    assert.equal(setupLib.resolveAgentConfig(wtSetup, "reviewer").model, "fast/m");
+    assert.equal(envLib.buildChildEnv(wt, { PATH: "/usr/bin" }).CI, "true");
   });
 
   test("non-JS/Python/Go repos run end to end via .pi/setup.json + .pi/setup.local.json without inheriting unconfigured checks", async () => {
