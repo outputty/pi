@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.58.1
+
+### Patch Changes
+
+- Restore the unified clickable 3-tab Outputty TUI panel (`Questions · Todos · Steering`) with orange unread indicators, clickable checkbox question answers, hierarchical todo tree (`[▾ steps]` / `[▾ done]` / scroll), steering rule toggles, `/todos`, and `ctrl+shift+t` / `ctrl+shift+h` over Piqado v2.
+
 ## 0.58.0
 
 ### Minor Changes

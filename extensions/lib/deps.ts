@@ -44,6 +44,16 @@ export interface BoardQuestion {
   multiple?: boolean;
   answer?: string;
 }
+export interface TodoItem {
+  id: string;
+  subject: string;
+  status: string;
+  kind: string;
+  parent_id?: string | null;
+  blocked_by?: string[];
+  blocked_reason?: string;
+  pr_url?: string;
+}
 export interface TodoSummary {
   total: number;
   open: number;
@@ -55,11 +65,8 @@ export interface PiqadoConnection {
   readonly baseUrl: string;
   readonly workspace: string;
   readonly token?: string;
-  rpc<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;
   v2Rpc<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;
-  health(): Promise<{ ok?: boolean } | null>;
   v2Health(): Promise<{ ok?: boolean; version?: string; latest_seq?: number } | null>;
-  subscribeBoard(onEvent: (ev: PiqadoEvent) => void, onError?: (err: Error) => void): () => void;
   subscribeV2(
     scope: { project?: string; session?: string; task?: string },
     onEvent: (ev: PiqadoEvent) => void,

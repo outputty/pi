@@ -16,9 +16,8 @@ export type FetchLike = typeof fetch;
 export type SpawnResult = { ok: true } | { ok: false; missing?: string; error?: string };
 export type PiqadoConnectionOptions = Net & { baseUrl: string; workspace: string; token?: string };
 export type PiqadoPortOptions = PBase & PHooks;
-const BOARD_EVS =
-  "message board_updated board_archived question_asked question_final question_changed question_undone question_reopened question_dropped summary_steer context_request";
-const V2_EVS = "message session.state session.active_task task.upserted todo.upserted todo.deleted resync_required";
+const V2_EVS =
+  "message session.state session.active_task task.upserted todo.upserted todo.deleted question.upserted question.answered question.dropped plan.sent workspace.focused summary.updated resync_required";
 const tryOr = <T>(fn: () => T, fb: T): T => {
   try {
     return fn();
@@ -60,13 +59,12 @@ export function createPiqadoConnection(opts: PiqadoConnectionOptions): PiqadoCon
   const { workspace, token, fetchImpl: f = fetch, eventSourceImpl: ES = EventSource } = opts;
   const hdrs: Record<string, string> = { "X-Piqado-Workspace": workspace };
   if (token) hdrs.Authorization = `Bearer ${token}`;
-  const call = async <T>(path: string, method: string, params: Record<string, unknown>, v2?: boolean): Promise<T> => {
+  const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
     const headers = { ...hdrs, "Content-Type": "application/json" };
-    const res = await f(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify({ method, params }) });
+    const res = await f(`${baseUrl}/v2/rpc`, { method: "POST", headers, body: JSON.stringify({ method, params }) });
     const body = ((r: unknown) => (isRecord(r) ? r : {}))(await res.json().catch(() => ({})));
-    if (!res.ok || (v2 ? body.ok !== true : Boolean(body.error)))
-      throw new Error(errMsg(body, `piqado${v2 ? " v2" : ""} RPC ${method} failed (${res.status})`));
-    return (v2 ? (body.data ?? {}) : "result" in body ? body.result : body) as T;
+    if (!res.ok || body.ok !== true) throw new Error(errMsg(body, `piqado v2 RPC ${method} failed (${res.status})`));
+    return (body.data ?? {}) as T;
   };
   const openSse = (url: string, evs: string, onEv: (e: PiqadoEvent) => void, onErr?: (e: Error) => void) => {
     const es = new ES(url, {
@@ -85,19 +83,13 @@ export function createPiqadoConnection(opts: PiqadoConnectionOptions): PiqadoCon
     baseUrl,
     workspace,
     ...(token ? { token } : {}),
-    rpc<T = Record<string, unknown>>(m: string, p: Record<string, unknown> = {}) {
-      const k = m.startsWith("board.") && m !== "board.status" ? "workspace_dir" : "workspace";
-      return call<T>("/rpc", m, { ...("workspace" in p || "workspace_dir" in p ? {} : { [k]: workspace }), ...p });
-    },
-    v2Rpc: <T = Record<string, unknown>>(m: string, p: Record<string, unknown> = {}) => call<T>("/v2/rpc", m, p, true),
-    health: async () => ((await healthGet(`${baseUrl}/health`, f)) ? { ok: true } : null),
+    v2Rpc: <T = Record<string, unknown>>(m: string, p: Record<string, unknown> = {}) => call<T>(m, p),
     async v2Health() {
       const d = await healthGet(`${baseUrl}/v2/health`, f);
       if (!d) return null;
       const v = typeof d.version === "string" ? { version: d.version } : {};
       return { ok: d.ok === true, ...v, ...(typeof d.latest_seq === "number" ? { latest_seq: d.latest_seq } : {}) };
     },
-    subscribeBoard: (a, b) => openSse(`${baseUrl}/events?workspace=${encodeURIComponent(workspace)}`, BOARD_EVS, a, b),
     subscribeV2(sc, a, b) {
       const q = new URLSearchParams(Object.entries(sc).filter((e): e is [string, string] => Boolean(e[1])));
       return openSse(`${baseUrl}/v2/events${q.size ? `?${q}` : ""}`, V2_EVS, a, b);
@@ -108,7 +100,7 @@ export const createPiqadoPort = (opts: PiqadoPortOptions = {}): PiqadoPort => ({
   async connect(rawWs) {
     const { env = process.env, fetchImpl = fetch, timeoutMs = 3000, pollIntervalMs = 150, eventSourceImpl } = opts;
     const baseUrl = (opts.baseUrl || resolveBaseUrl(env)).replace(/\/+$/, "");
-    const ok = () => healthGet(`${baseUrl}/health`, fetchImpl);
+    const ok = () => healthGet(`${baseUrl}/v2/health`, fetchImpl);
     if (!(await ok())) {
       const port = URL.canParse(baseUrl) ? new URL(baseUrl).port || undefined : undefined;
       const r = await (opts.spawnDaemon ?? spawnPiqadoDaemon)(port);

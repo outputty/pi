@@ -166,10 +166,9 @@ describe("the reviewer, oracle, and scout agents ship model-agnostic under @tint
         .find((entry) => entry.type === "response" && entry.command === "get_commands");
       assert.ok(response?.success, "get_commands succeeded in real pi");
       const commands = response.data.commands.map((command) => command.name);
-      for (const expected of ["agents", "piqado", "steer"]) {
+      for (const expected of ["agents", "piqado", "steer", "todos"]) {
         assert.ok(commands.includes(expected), `missing command /${expected}`);
       }
-      assert.ok(!commands.includes("todos"));
       assert.ok(!commands.includes("tool-activity"));
       assert.ok(!commands.includes("questions"));
       assert.ok(!commands.includes("intercom"));

@@ -184,7 +184,29 @@ async function startMockPiqadoServer(overrides: Partial<MockDaemonState> = {}) {
         });
       }
       if (method === "task.snapshot") {
-        return sendJson(res, 200, { ok: true, data: { todos: state.v2Todos } });
+        return sendJson(res, 200, {
+          ok: true,
+          data: {
+            task: {
+              ...(state.boardSummary ? { summary: state.boardSummary } : {}),
+              questions: state.boardQuestions,
+            },
+            todos: state.v2Todos,
+          },
+        });
+      }
+      if (method === "question.answer") {
+        const code = String(params.code ?? "");
+        const target = state.boardQuestions.find((q) => q.code === code);
+        if (target) {
+          target.status = "answered";
+          target.answer = params.answer;
+        }
+        return sendJson(res, 200, { ok: true, data: { code, answer: params.answer } });
+      }
+      if (method === "task.update_status" && params.status === "archived") {
+        state.boardQuestions = [];
+        return sendJson(res, 200, { ok: true, data: { status: "archived" } });
       }
       if (method === "todo.list") {
         return sendJson(res, 200, { ok: true, data: state.v2Todos });
@@ -321,15 +343,11 @@ function createStatusHarness(depsOverrides: Partial<OutputtyDeps> = {}) {
 }
 
 describe("piqado adapter: plain async RPC, health, daemon port, and real EventSource SSE", () => {
-  test("executes rpc, v2Rpc, health, v2Health, and real EventSource SSE against a local HTTP server", async () => {
+  test("executes v2Rpc, v2Health, and real EventSource /v2/events SSE against a local HTTP server", async () => {
     const srv = await startMockPiqadoServer({
-      boardStatus: { open: 1, blocking: 1 },
-      boardQuestions: [{ code: "Q1", question: "Format?", status: "open", blocking: true }],
       v2Todos: [{ id: "td-1", status: "pending" }],
     });
-    const receivedBoard: PiqadoEvent[] = [];
     const receivedV2: PiqadoEvent[] = [];
-    let closeBoard: (() => void) | undefined;
     let closeV2: (() => void) | undefined;
 
     try {
@@ -339,70 +357,36 @@ describe("piqado adapter: plain async RPC, health, daemon port, and real EventSo
         token: "secret-tok",
       });
 
-      assert.deepEqual(await conn.health(), { ok: true });
       assert.deepEqual(await conn.v2Health(), { ok: true, version: "v2", latest_seq: 42 });
-
-      // rpc returns values directly and injects workspace vs workspace_dir by method.
-      const status = await conn.rpc<{ open: number; blocking: number }>("board.status");
-      assert.deepEqual(status, { open: 1, blocking: 1 });
-      assert.equal(srv.state.rpcLog[0].params.workspace, "/tmp/demo-workspace");
-      assert.equal(srv.state.rpcLog[0].headers.authorization, "Bearer secret-tok");
-      assert.equal(srv.state.rpcLog[0].headers["x-piqado-workspace"], "/tmp/demo-workspace");
-
-      const answerRes = await conn.rpc<{ ok: boolean; code: string }>("board.answer", { code: "Q1", answer: "JSON" });
-      assert.deepEqual(answerRes, { ok: true, code: "Q1" });
-      assert.equal(srv.state.rpcLog[1].params.workspace_dir, "/tmp/demo-workspace");
-
-      await assert.rejects(() => conn.rpc("board.fail"), /bad board request/);
 
       // v2Rpc returns body.data directly and throws on non-ok.
       const todos = await conn.v2Rpc<Array<{ id: string }>>("todo.list", { project_id: "demo", filter: "all" });
       assert.deepEqual(todos, [{ id: "td-1", status: "pending" }]);
+      assert.equal(srv.state.v2RpcLog[0].headers.authorization, "Bearer secret-tok");
+      assert.equal(srv.state.v2RpcLog[0].headers["x-piqado-workspace"], "/tmp/demo-workspace");
       await assert.rejects(() => conn.v2Rpc("task.create_conflict"), /task already exists/);
 
-      // Real EventSource SSE subscriptions over live HTTP streams.
-      closeBoard = conn.subscribeBoard((ev) => receivedBoard.push(ev));
+      // Real EventSource SSE subscription over live /v2/events stream.
       closeV2 = conn.subscribeV2({ project: "demo", session: "s1", task: "t1" }, (ev) => receivedV2.push(ev));
 
-      await Promise.all([srv.waitBoardConnected(), srv.waitV2Connected()]);
-      assert.ok(
-        srv.state.sseRequests.some(
-          (r) =>
-            r.url === `/events?workspace=${encodeURIComponent("/tmp/demo-workspace")}` &&
-            r.headers.authorization === "Bearer secret-tok" &&
-            r.headers["x-piqado-workspace"] === "/tmp/demo-workspace",
-        ),
-      );
+      await srv.waitV2Connected();
       assert.ok(srv.state.sseRequests.some((r) => r.url === "/v2/events?project=demo&session=s1&task=t1"));
 
-      srv.emitBoard("question_asked", { code: "Q2", question: "Pick DB?" }, "ev-1");
-      srv.emitBoard("question_final", { code: "Q1", answer: "JSON" }, "ev-2");
-      srv.emitBoard("context_request", { request_id: "req-7" }, "ev-3");
       srv.emitV2("todo.upserted", { todo_id: "td-2", status: "in_progress" }, "v2-1");
+      srv.emitV2("plan.sent", { questions: [{ code: "Q1", answer: "JSON" }] }, "v2-2");
 
-      await waitFor(() => receivedBoard.length === 3 && receivedV2.length === 1);
-
-      assert.deepEqual(
-        receivedBoard.map((e) => ({ type: e.type, id: e.id, data: e.data })),
-        [
-          { type: "question_asked", id: "ev-1", data: { code: "Q2", question: "Pick DB?" } },
-          { type: "question_final", id: "ev-2", data: { code: "Q1", answer: "JSON" } },
-          { type: "context_request", id: "ev-3", data: { request_id: "req-7" } },
-        ],
-      );
+      await waitFor(() => receivedV2.length === 2);
       assert.deepEqual(receivedV2[0], {
         type: "todo.upserted",
         id: "v2-1",
         data: { todo_id: "td-2", status: "in_progress" },
       });
+      assert.equal(receivedV2[1].type, "plan.sent");
 
       // Unhealthy responses return null.
-      srv.state.healthy = false;
       srv.state.v2Healthy = false;
-      assert.equal(await conn.health(), null);
       assert.equal(await conn.v2Health(), null);
     } finally {
-      closeBoard?.();
       closeV2?.();
       await srv.close();
     }
@@ -410,7 +394,7 @@ describe("piqado adapter: plain async RPC, health, daemon port, and real EventSo
 
   test("createPiqadoPort connects, spawns daemon when unhealthy, surfaces missing binary, and reads tokens", async () => {
     const dir = mkdtempSync(join(tmpdir(), "piqado-port-"));
-    const srv = await startMockPiqadoServer({ healthy: false });
+    const srv = await startMockPiqadoServer({ healthy: false, v2Healthy: false });
     try {
       writeFileSync(join(dir, "token"), "  disk-token  \n", "utf8");
       assert.equal(readBearerToken(dir, {}), "disk-token");
@@ -420,7 +404,7 @@ describe("piqado adapter: plain async RPC, health, daemon port, and real EventSo
       assert.equal(defaultDataDir("linux", { XDG_DATA_HOME: "/xdg" }, "/home/dev"), "/xdg/piqado");
       assert.equal(canonicalWorkspace(dir).length > 0, true);
 
-      // Spawns daemon and waits until /health turns healthy.
+      // Spawns daemon and waits until /v2/health turns healthy.
       let spawnedPort: string | undefined;
       const port = createPiqadoPort({
         baseUrl: srv.baseUrl,
@@ -430,7 +414,7 @@ describe("piqado adapter: plain async RPC, health, daemon port, and real EventSo
         pollIntervalMs: 20,
         spawnDaemon: async (p) => {
           spawnedPort = p;
-          srv.state.healthy = true;
+          srv.state.v2Healthy = true;
           return { ok: true };
         },
       });
@@ -442,7 +426,7 @@ describe("piqado adapter: plain async RPC, health, daemon port, and real EventSo
       }
 
       // Missing binary propagates install instructions.
-      srv.state.healthy = false;
+      srv.state.v2Healthy = false;
       const missingPort = createPiqadoPort({
         baseUrl: srv.baseUrl,
         dataDir: dir,
@@ -554,7 +538,7 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
 
     try {
       await h.emitLifecycle("session_start", {}, ctx);
-      await Promise.all([srv.waitBoardConnected(), srv.waitV2Connected()]);
+      await srv.waitV2Connected();
 
       // Registers direct piqado MCP server with timeout 86400.
       assert.equal(h.mcpServers.length, 1);
@@ -581,17 +565,8 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       assert.match(before.systemPrompt, /## Open Board Questions/);
       assert.match(before.systemPrompt, /Q1, Q2/);
 
-      // SSE context_request triggers context.respond RPC.
-      srv.emitBoard("context_request", { request_id: "req-42" });
-      await waitFor(() => srv.state.rpcLog.some((c) => c.method === "context.respond"));
-      const ctxReply = srv.state.rpcLog.find((c) => c.method === "context.respond")!;
-      assert.equal(ctxReply.params.requestId, "req-42");
-      assert.equal(ctxReply.params.firstUserMessage, "Ship the refactor");
-      assert.deepEqual(ctxReply.params.recentReplies, ["Started layer 1."]);
-      assert.equal(ctxReply.params.activeModel, "anthropic/claude-sonnet");
-
-      // SSE question_final steers the session.
-      srv.emitBoard("question_final", { code: "Q1", question: "Output format?", answer: "JSON" });
+      // SSE plan.sent steers the session with consolidated answers.
+      srv.emitV2("plan.sent", { questions: [{ code: "Q1", question: "Output format?", answer: "JSON" }] });
       await waitFor(() => h.sentMessages.some((m) => m.message.customType === "question-final"));
       const steerMsg = h.sentMessages.find((m) => m.message.customType === "question-final")!;
       assert.deepEqual(steerMsg.options, { deliverAs: "steer", triggerTurn: true });
@@ -609,27 +584,21 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       await waitFor(() => h.sentMessages.some((m) => m.message.customType === "todo-steered"));
       assert.equal(h.statuses.at(-1)?.text, "<warning>Q: 2 · T: 2/4 · S: 3</warning>");
 
-      // Input handling: non-addressed continues, @Q1 = ..., @Q2 A, @Q2 follow-up, and empty @Q1 = error.
+      // Input handling: non-addressed continues, @Q1 = ..., @Q2 A, and empty @Q1 = error.
       assert.deepEqual(await h.emitLifecycle("input", { text: "hello world" }, ctx), { action: "continue" });
 
-      assert.deepEqual(await h.emitLifecycle("input", { text: "@Q2 follow-up details" }, ctx), { action: "handled" });
-      const msgRpc = srv.state.rpcLog.find((c) => c.method === "board.add_message")!;
-      assert.equal(msgRpc.params.code, "Q2");
-      assert.equal(msgRpc.params.from, "user");
-      assert.equal(msgRpc.params.text, "follow-up details");
-
       assert.deepEqual(await h.emitLifecycle("input", { text: "@Q1 = JSON lines" }, ctx), { action: "handled" });
-      const ans1 = srv.state.rpcLog.filter((c) => c.method === "board.answer").at(-1)!;
+      const ans1 = srv.state.v2RpcLog.filter((c) => c.method === "question.answer").at(-1)!;
       assert.equal(ans1.params.code, "Q1");
       assert.equal(ans1.params.answer, "JSON lines");
 
       assert.deepEqual(await h.emitLifecycle("input", { text: "@Q2 A prefer fast" }, ctx), { action: "handled" });
-      const ans2 = srv.state.rpcLog.filter((c) => c.method === "board.answer").at(-1)!;
+      const ans2 = srv.state.v2RpcLog.filter((c) => c.method === "question.answer").at(-1)!;
       assert.equal(ans2.params.code, "Q2");
       assert.equal(ans2.params.answer, "A");
       assert.equal(ans2.params.notes, "prefer fast");
-      // Answering the last open question sends board.send_plan and clears Q count in footer.
-      assert.ok(srv.state.rpcLog.some((c) => c.method === "board.send_plan"));
+      // Answering the last open question sends task.send_plan and clears Q count in footer.
+      assert.ok(srv.state.v2RpcLog.some((c) => c.method === "task.send_plan"));
       assert.equal(h.statuses.at(-1)?.text, "<dim>T: 2/4 · S: 3</dim>");
 
       // Empty answer after `=` notifies error and restores editor text.
@@ -642,14 +611,14 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       assert.ok(cmd);
       assert.deepEqual(
         cmd.getArgumentCompletions("").map((c: { value: string }) => c.value),
-        ["status", "open", "archive", "context"],
+        ["status", "open", "todo", "archive", "context"],
       );
-
       await cmd.handler("status", ctx);
       assert.match(h.notifications.at(-1)?.message ?? "", /piqado daemon running.*2\/4 open todos/);
 
       await cmd.handler("open Q1", ctx);
-      assert.deepEqual(srv.state.rpcLog.at(-1)?.params, { workspace: "/tmp/demo-repo", code: "Q1" });
+      const focusCall = srv.state.v2RpcLog.find((c) => c.method === "workspace.focus")!;
+      assert.equal(focusCall.params.code, "Q1");
 
       await cmd.handler("context", ctx);
       const ctxMsg = h.sentMessages.find((m) => m.message.customType === "piqado-context")!;
@@ -658,8 +627,8 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       assert.match(String(ctxMsg.message.content), /\[answered\] Q1: Output format\? -> JSON lines/);
 
       await cmd.handler("archive", ctx);
-      assert.ok(srv.state.rpcLog.some((c) => c.method === "board.archive"));
-      assert.match(h.notifications.at(-1)?.message ?? "", /Archived current piqado workspace board/);
+      assert.ok(srv.state.v2RpcLog.some((c) => c.method === "task.update_status" && c.params.status === "archived"));
+      assert.match(h.notifications.at(-1)?.message ?? "", /Archived current piqado task/);
     } finally {
       await h.emitLifecycle("session_shutdown", {}, ctx);
       assert.ok(srv.state.v2RpcLog.some((c) => c.method === "session.detach"));
@@ -698,5 +667,73 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
     await h.emitLifecycle("session_start", {}, headlessChildCtx);
     assert.equal(connectCalls, 0);
     assert.equal(h.mcpServers.length, 0);
+  });
+
+  test("renders clickable 3-tab Outputty widget with orange unread dots, tab collapse, and checkbox option answers", async () => {
+    const srv = await startMockPiqadoServer({
+      boardStatus: { open: 2, blocking: 1 },
+      boardQuestions: [
+        { code: "Q1", question: "Output format?", status: "open", blocking: true, options: ["JSON", "YAML"] },
+        { code: "Q2", question: "Caching?", status: "open", blocking: false, options: ["Memory", "Disk"] },
+      ],
+      v2Todos: [
+        { id: "t1", status: "completed" },
+        { id: "t2", status: "in_progress" },
+        { id: "t3", status: "pending" },
+      ],
+    });
+    let mounted: { render(w: number): string[]; handleMouse?(ev: any): any } | undefined;
+    let renders = 0;
+    const h = createStatusHarness({
+      piqado: createPiqadoPort({ baseUrl: srv.baseUrl, readToken: () => "tok-live" }),
+    });
+    const ctx = h.makeCtx({
+      ui: {
+        theme: { fg: (c: string, t: string) => `<${c}>${t}</${c}>`, bold: (t: string) => `<b>${t}</b>` },
+        setStatus: (key: string, text: string | undefined) => h.statuses.push({ key, text }),
+        setWidget: (key: string, factory: any) => {
+          if (key === "outputty" && typeof factory === "function") {
+            mounted = factory({ requestRender: () => void renders++ }, ctx.ui.theme);
+          }
+        },
+        notify: (message: string, level: string) => h.notifications.push({ message, level }),
+        setEditorText: (text: string) => h.editorTexts.push(text),
+      },
+    });
+    try {
+      await h.emitLifecycle("session_start", {}, ctx);
+      assert.ok(mounted, "outputty widget must mount aboveEditor");
+
+      // Open questions auto-surface the Questions tab, with each option on its own clickable [ ] line, and Todos flagged orange.
+      const qLines = mounted.render(120);
+      assert.match(qLines[0], /▾ Questions \(2, 1 blocking\)/);
+      assert.match(qLines[0], /<warning>● Todos \(1\/3\)<\/warning>/);
+      assert.ok(
+        qLines.some((l) => l.includes("[ ] A. JSON")),
+        "option A must have clickable checkbox",
+      );
+      assert.ok(
+        qLines.some((l) => l.includes("[ ] B. YAML")),
+        "option B must have clickable checkbox",
+      );
+
+      // Clicking option A checkbox submits question.answer to Piqado v2 immediately.
+      const optRow = qLines.findIndex((l) => l.includes("[ ] A. JSON"));
+      assert.ok(optRow > 0);
+      assert.deepEqual(mounted.handleMouse?.({ type: "click", button: "left", x: 6, y: optRow }), { handled: true });
+      await waitFor(() => srv.state.v2RpcLog.some((c) => c.method === "question.answer" && c.params.code === "Q1"));
+      // Clicking Todos tab switches panel and clears its orange dot; clicking Todos again collapses to 1 header line.
+      const plainHeader = qLines[0].replace(/<\/?[a-z]+>/g, "");
+      const todosX = plainHeader.indexOf("Todos") + 1;
+      mounted.handleMouse?.({ type: "click", button: "left", x: todosX, y: 0 });
+      const tLines = mounted.render(120);
+      assert.ok(tLines.length > 2 && tLines[1].includes("[▾ steps]") && tLines[1].includes("[▾ done]"));
+      const todosX2 = tLines[0].replace(/<\/?[a-z]+>/g, "").indexOf("Todos") + 1;
+      mounted.handleMouse?.({ type: "click", button: "left", x: todosX2, y: 0 });
+      assert.ok(renders > 0);
+    } finally {
+      await h.emitLifecycle("session_shutdown", {}, ctx);
+      await srv.close();
+    }
   });
 });

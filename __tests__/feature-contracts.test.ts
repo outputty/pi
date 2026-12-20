@@ -68,11 +68,9 @@ describe("single DI composition root and subagent isolation", () => {
         false,
         "duplicate todo tool must not be registered; use mcp__piqado__todo_manage",
       );
-      assert.deepEqual([...commands].sort(), ["piqado", "steer"]);
-      assert.equal(commands.has("todos"), false, "legacy /todos command must not be registered");
+      assert.deepEqual([...commands].sort(), ["piqado", "steer", "todos"]);
       assert.equal(commands.has("tool-activity"), false, "removed /tool-activity command must not be registered");
-      assert.deepEqual([...shortcuts], [], "no custom shortcuts should be registered");
-
+      assert.deepEqual([...shortcuts].sort(), ["ctrl+shift+h", "ctrl+shift+t"]);
       for (const expectedEvent of [
         "session_start",
         "session_tree",
