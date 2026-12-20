@@ -4,15 +4,19 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import orchestrateBuilderRuns, {
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
   ADVISOR_BUILD_GUIDELINE,
   ADVISOR_IN_BUILD_REFUSED,
+  attachBuildGuards,
   BG_RUN_GUIDELINE,
   BG_TESTS_REFUSED,
   BLOCKING_SUBAGENT_WAIT_REFUSED,
+  BUILD_AUTO_CONTINUE_PROMPT,
   COORDINATOR_SUBAGENT_REFUSED,
   FIND_ROOT_REFUSED,
   getMaxOracleRulings,
+  hasTerminalBuildVerdict,
   injectRepoPathIntoCommand,
   isBackgroundTestOrCheckCall,
   isBlockingSubagentWait,
@@ -21,27 +25,48 @@ import orchestrateBuilderRuns, {
   isMaskedCheckCommand,
   isMismatchedSubagentOverride,
   isOracleRulingCall,
+  LAYER_NEEDS_STEPS_REFUSED,
   MASKED_CHECK_REFUSED,
+  MERGE_NEEDS_VALIDATOR_REFUSED,
   normalizeTodoInput,
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
+  PLAN_NEEDS_REVIEWER_REFUSED,
   readsBuildSkill,
   readsPlanSkill,
   REVIEWER_GIT_DIFF_REFUSED,
   REVIEWER_WHOLE_SUITE_REFUSED,
   rewriteBgRunToolGuidelines,
+  STEP_MISSING_DOD_REFUSED,
+  STEP_TOO_COARSE_REFUSED,
   suppressAdvisorGuidelinesForBuild,
+  validateBuildTodoGranularity,
 } from "../extensions/builder-runs.ts";
+import { createDefaultOutputtyDeps } from "../extensions/index.ts";
+import { createSubagentTracker, OUTPUTTY_EVENTS, type OutputtyDeps } from "../extensions/lib/deps.ts";
 import { parseUnwrapCommand } from "../extensions/lib/shared.ts";
+import { createRepoConfigPort } from "../skills/build/scripts/lib/setup.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function loaded(env = {}) {
-  const handlers = {};
-  orchestrateBuilderRuns({ on: (event, handler) => (handlers[event] = handler) }, env);
+function loaded(env: Record<string, string | undefined> = {}, overrides: Partial<OutputtyDeps> = {}) {
+  const handlers: Record<string, (...args: any[]) => any> = {};
+  const bus = overrides.bus ?? createEventBus();
+  const subagents = overrides.subagents ?? createSubagentTracker(bus);
+  const config = overrides.config ?? createRepoConfigPort();
+  const pi = {
+    events: bus,
+    on: (event: string, handler: (...args: any[]) => any) => {
+      handlers[event] = handler;
+    },
+  } as unknown as ExtensionAPI;
+  const deps = createDefaultOutputtyDeps(pi, { ...overrides, bus, subagents, config, env });
+  attachBuildGuards(pi, deps);
   return {
     handlers,
-    call: (input, toolName = "read", toolCallId = "tc", ctx = undefined) =>
+    bus,
+    deps,
+    call: (input: Record<string, unknown>, toolName = "read", toolCallId = "tc", ctx?: any) =>
       handlers.tool_call({ toolName, input, toolCallId }, ctx),
   };
 }
@@ -228,12 +253,12 @@ test("masked checks stay blocked and .pi/setup.json configures agent models, thi
     assert.match(promptPatch.systemPrompt, /Always run targeted tests before claiming done\./);
 
     // Omitting model/thinking on Agent injects repo setup defaults + merged role rules cleanly.
-    const revInput = { subagent_type: "reviewer", prompt: "Review PR #1" };
+    const revInput: Record<string, unknown> = { subagent_type: "reviewer", prompt: "Review PR #1" };
     assert.equal(await call(revInput, "Agent", "tc-rev-inject", { cwd: repo }), undefined);
     assert.equal(revInput.model, "anthropic/claude-sonnet");
     assert.equal(revInput.thinking, "medium");
-    assert.match(revInput.prompt, /<repo_agent_rules>/);
-    assert.match(revInput.prompt, /Cite file:line on every finding\./);
+    assert.match(String(revInput.prompt), /<repo_agent_rules>/);
+    assert.match(String(revInput.prompt), /Cite file:line on every finding\./);
 
     // Conflicting override against .pi/setup.json is refused cleanly.
     assert.equal(
@@ -277,7 +302,7 @@ test("blocks root find scans, injects repo PATH, normalizes #todo IDs, and enfor
   assert.equal(rootFind.reason, FIND_ROOT_REFUSED);
   assert.equal(await call({ command: "find src -name '*.ts'" }, "bash", "tc-f2"), undefined);
 
-  const todoInput = {
+  const todoInput: Record<string, any> = {
     action: "update",
     id: "#todo-abc123",
     parentId: "#todo-root",
@@ -293,9 +318,9 @@ test("blocks root find scans, injects repo PATH, normalizes #todo IDs, and enfor
   const repo = mkdtempSync(join(tmpdir(), "path-inject-"));
   try {
     mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
-    const bashIn = { command: "pnpm test" };
+    const bashIn: Record<string, unknown> = { command: "pnpm test" };
     injectRepoPathIntoCommand(bashIn, repo);
-    assert.match(bashIn.command, /^export PATH=".*node_modules\/\.bin.*:\$PATH"\npnpm test$/);
+    assert.match(String(bashIn.command), /^export PATH=".*node_modules\/\.bin.*:\$PATH"\npnpm test$/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -314,4 +339,342 @@ test("blocks root find scans, injects repo PATH, normalizes #todo IDs, and enfor
   assert.equal(suiteBlocked?.block, true);
   assert.equal(suiteBlocked.reason, REVIEWER_WHOLE_SUITE_REFUSED);
   assert.equal(await call({ command: "vitest run __tests__/foo.test.ts" }, "bash", "tc-rev-target", revCtx), undefined);
+});
+
+test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and block edits on undecomposed layers", async () => {
+  // Pure validateBuildTodoGranularity checks.
+  assert.equal(validateBuildTodoGranularity({ action: "update", kind: "step", subject: "x" }), undefined);
+  assert.equal(
+    validateBuildTodoGranularity({ action: "create", kind: "step", subject: "Add parser" }),
+    STEP_MISSING_DOD_REFUSED,
+  );
+  assert.equal(
+    validateBuildTodoGranularity({ action: "create", kind: "fix", subject: "Fix null check", description: "   " }),
+    STEP_MISSING_DOD_REFUSED,
+  );
+  assert.equal(
+    validateBuildTodoGranularity({
+      action: "create",
+      tasks: [{ kind: "layer", subject: "L1", subtasks: [{ kind: "step", subject: "Wire handler" }] }],
+    }),
+    STEP_MISSING_DOD_REFUSED,
+  );
+  assert.equal(
+    validateBuildTodoGranularity({
+      action: "create",
+      kind: "step",
+      subject: "Add parser, wire CLI, update README",
+      description: "DoD: node --test __tests__/parser.test.ts passes",
+    }),
+    STEP_TOO_COARSE_REFUSED,
+  );
+  assert.equal(
+    validateBuildTodoGranularity({
+      action: "create",
+      kind: "step",
+      subject: "Add parser and unit test",
+      description: "DoD: node --test __tests__/parser.test.ts passes",
+    }),
+    undefined,
+  );
+  assert.equal(
+    validateBuildTodoGranularity({
+      action: "create",
+      kind: "fix",
+      subject: "Fix parser, CLI, and docs typos",
+      description: "DoD: pnpm test passes",
+    }),
+    undefined,
+  );
+  assert.equal(validateBuildTodoGranularity({ action: "create", kind: "layer", subject: "L1: Core DI" }), undefined);
+
+  // Non-build session does not enforce build todo granularity.
+  const nonBuild = loaded();
+  assert.equal(
+    await nonBuild.call({ action: "create", kind: "step", subject: "Quick note" }, "mcp__piqado__todo_manage"),
+    undefined,
+  );
+
+  // Build session enforces DoD, rejects coarse steps, blocks code edits on undecomposed layers while allowing tmp/.
+  const { handlers, call } = loaded();
+  const buildCtx = { sessionManager: { getSessionName: () => "app-builder-1" } };
+  handlers.session_start({}, buildCtx);
+
+  const missingDod = await call(
+    { action: "create", kind: "step", subject: "Add guard" },
+    "mcp__piqado__todo_manage",
+    "tc-todo-1",
+    buildCtx,
+  );
+  assert.equal(missingDod?.block, true);
+  assert.equal(missingDod.reason, STEP_MISSING_DOD_REFUSED);
+
+  const tooCoarse = await call(
+    {
+      action: "create",
+      kind: "step",
+      subject: "Add guard, update config, rewrite tests",
+      description: "DoD: pnpm test",
+    },
+    "todo",
+    "tc-todo-2",
+    buildCtx,
+  );
+  assert.equal(tooCoarse?.block, true);
+  assert.equal(tooCoarse.reason, STEP_TOO_COARSE_REFUSED);
+
+  // Creating a layer without steps blocks edit/write on code files, but allows tmp/ writes.
+  assert.equal(
+    await call(
+      { action: "create", kind: "layer", subject: "L1: Guard layer" },
+      "mcp__piqado__todo_manage",
+      "tc-layer-1",
+      buildCtx,
+    ),
+    undefined,
+  );
+  const blockedEdit = await call({ path: "src/app.ts" }, "edit", "tc-edit-1", buildCtx);
+  assert.equal(blockedEdit?.block, true);
+  assert.equal(blockedEdit.reason, LAYER_NEEDS_STEPS_REFUSED);
+  const blockedWrite = await call({ path: "/repo/src/new.ts" }, "write", "tc-write-1", buildCtx);
+  assert.equal(blockedWrite?.block, true);
+  assert.equal(blockedWrite.reason, LAYER_NEEDS_STEPS_REFUSED);
+
+  // tmp/ writes and edits are allowed before steps exist.
+  assert.equal(await call({ path: "tmp/scratch.md" }, "write", "tc-tmp-1", buildCtx), undefined);
+  assert.equal(await call({ path: "/repo/tmp/notes.ts" }, "edit", "tc-tmp-2", buildCtx), undefined);
+
+  // Creating a valid atomic step with DoD unlocks code edits.
+  assert.equal(
+    await call(
+      {
+        action: "create",
+        kind: "step",
+        subject: "Add granularity guard",
+        description: "DoD: node --test __tests__/builder-runs.test.ts passes",
+      },
+      "mcp__piqado__todo_manage",
+      "tc-step-1",
+      buildCtx,
+    ),
+    undefined,
+  );
+  assert.equal(await call({ path: "src/app.ts" }, "edit", "tc-edit-2", buildCtx), undefined);
+  assert.equal(await call({ path: "/repo/src/new.ts" }, "write", "tc-write-2", buildCtx), undefined);
+
+  // Ralph-loop gate: layer.ts merge is refused until an independent validator (reviewer/reviewer-neon) runs,
+  // and any subsequent edit re-arms the gate until re-validated.
+  const mergeBlocked = await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-1", buildCtx);
+  assert.equal(mergeBlocked?.block, true);
+  assert.equal(mergeBlocked.reason, MERGE_NEEDS_VALIDATOR_REFUSED);
+
+  assert.equal(
+    await call({ subagent_type: "reviewer", prompt: "Validate PR #42" }, "Agent", "tc-rev-val-1", buildCtx),
+    undefined,
+  );
+  assert.equal(await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-2", buildCtx), undefined);
+
+  assert.equal(await call({ path: "src/app.ts" }, "edit", "tc-edit-after-rev", buildCtx), undefined);
+  const mergeReblocked = await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-3", buildCtx);
+  assert.equal(mergeReblocked?.block, true);
+  assert.equal(mergeReblocked.reason, MERGE_NEEDS_VALIDATOR_REFUSED);
+
+  // Unwrapping a distinct new ticket resets layer/step counters.
+  assert.equal(
+    await call({ command: "node ../build/scripts/unwrap.ts 99 --base feature/x" }, "bash", "tc-unwrap-99", buildCtx),
+    undefined,
+  );
+  assert.equal(
+    await call(
+      { action: "create", kind: "layer", subject: "L1: Next ticket" },
+      "mcp__piqado__todo_manage",
+      "tc-layer-2",
+      buildCtx,
+    ),
+    undefined,
+  );
+  const blockedAgain = await call({ path: "src/app.ts" }, "edit", "tc-edit-3", buildCtx);
+  assert.equal(blockedAgain?.block, true);
+  assert.equal(blockedAgain.reason, LAYER_NEEDS_STEPS_REFUSED);
+});
+
+test("agent_before_settle coordinates subagents and compaction via deps.bus, activates on inline /skill:build, and enforces trailing VERDICT and 6-streak cap", async () => {
+  const { handlers, bus, call } = loaded();
+  const buildCtx = {
+    sessionManager: { getSessionName: () => "repo-builder-1", getBranch: () => [] as unknown[] },
+  };
+  handlers.session_start({}, buildCtx);
+
+  const settleEvent = (
+    text: string,
+    overrides: Partial<{
+      outcome: string;
+      continue: boolean;
+      pendingMessages: unknown[];
+      stopReason: string;
+    }> = {},
+    ctx: any = buildCtx,
+    targetHandlers: Record<string, (...args: any[]) => any> = handlers,
+  ) =>
+    targetHandlers.agent_before_settle(
+      {
+        type: "agent_before_settle",
+        entries: [],
+        continue: overrides.continue ?? false,
+        outcome: overrides.outcome ?? "completed",
+        context: {
+          contextMessages: [{ role: "assistant", content: text, stopReason: overrides.stopReason ?? "stop" }],
+          pendingMessages: overrides.pendingMessages ?? [],
+        },
+      },
+      ctx,
+    );
+
+  // Injects build-automation + atomic step + self-steering prompt rules.
+  const promptPatch = handlers.before_agent_start({ systemPrompt: "Sys" }, buildCtx);
+  assert.match(promptPatch.systemPrompt, /<build_automation>/);
+  assert.match(promptPatch.systemPrompt, /kind: "step"/);
+  assert.match(promptPatch.systemPrompt, /steer_session/);
+
+  // Inline /skill:build input activates inBuild on a non-builder-named session.
+  const inline = loaded();
+  const inlineCtx = { sessionManager: { getSessionName: () => "main-session" } };
+  inline.handlers.session_start({}, inlineCtx);
+  assert.equal(settleEvent("Mid-work before skill", {}, inlineCtx, inline.handlers), undefined);
+  assert.deepEqual(inline.handlers.input({ text: "/skill:build #2740" }), { action: "continue" });
+  assert.equal(settleEvent("Mid-work after /skill:build", {}, inlineCtx, inline.handlers)?.continue, true);
+
+  // <skill name="build"> in before_agent_start prompt also activates inBuild.
+  const skillTag = loaded();
+  skillTag.handlers.before_agent_start(
+    { systemPrompt: "Sys", prompt: '<skill name="build">instructions</skill>' },
+    inlineCtx,
+  );
+  assert.equal(settleEvent("Mid-work after skill tag", {}, inlineCtx, skillTag.handlers)?.continue, true);
+
+  // Mid-build progress report without trailing VERDICT automatically continues.
+  const res1 = settleEvent("### Current Status of #2740 (Not Merged Yet)\nRemaining work...");
+  assert.equal(res1?.continue, true);
+  assert.equal(res1.entries.at(-1).content, BUILD_AUTO_CONTINUE_PROMPT);
+
+  // Trailing VERDICT: stops cleanly; non-trailing VERDICT: does not.
+  assert.equal(hasTerminalBuildVerdict("VERDICT: MERGED #2740 PR #2744 - done\nStill more to do"), false);
+  assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done\nStill more to do")?.continue, true);
+  assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done"), undefined);
+  assert.equal(settleEvent("VERDICT: PASS #2740 L1 of 2 PR #2744 - done"), undefined);
+  assert.equal(settleEvent("VERDICT: CLOSED #2740 - filed #2745 (needs-planning): undecided"), undefined);
+  assert.equal(settleEvent("Missing .pi/skills/review/SKILL.md — run /skill:init review."), undefined);
+  assert.equal(settleEvent("Aborted", { stopReason: "aborted" }), undefined);
+  assert.equal(settleEvent("Non-completed", { outcome: "error" }), undefined);
+
+  // Subagent lifecycle events on deps.bus suppress and resume agent_before_settle cleanly.
+  handlers.input({ text: "reset streak" });
+  bus.emit("subagents:created", { id: "s1" });
+  assert.equal(settleEvent("Waiting on created subagent"), undefined);
+  bus.emit("subagents:completed", { id: "s1" });
+  assert.equal(settleEvent("Resumed after completed")?.continue, true);
+
+  bus.emit("subagents:started", { id: "s2" });
+  assert.equal(settleEvent("Waiting on started subagent"), undefined);
+  bus.emit("subagents:failed", { id: "s2" });
+  assert.equal(settleEvent("Resumed after failed")?.continue, true);
+
+  bus.emit("subagents:started", { id: "s3" });
+  bus.emit("subagents:created", { id: "s4" });
+  assert.equal(settleEvent("Waiting on multiple subagents"), undefined);
+  bus.emit("subagents:disposed", {});
+  assert.equal(settleEvent("Resumed after disposed")?.continue, true);
+
+  // Compaction coordinates strictly via OUTPUTTY_EVENTS.COMPACT_SCHEDULED / COMPACT_DONE (not tool output spying).
+  handlers.input({ text: "reset streak before compact test" });
+  await handlers.tool_execution_end({ toolName: "compact_session", details: { scheduled: true } });
+  assert.equal(settleEvent("Tool output alone does not suppress")?.continue, true);
+
+  bus.emit(OUTPUTTY_EVENTS.COMPACT_SCHEDULED, { reason: "Starting #2741" });
+  assert.equal(settleEvent("Compacting now"), undefined);
+  bus.emit(OUTPUTTY_EVENTS.COMPACT_DONE, {});
+  assert.equal(settleEvent("Resumed after COMPACT_DONE")?.continue, true);
+
+  // UI prompt depth suppresses and resumes.
+  handlers.ui_prompt_start();
+  assert.equal(settleEvent("Waiting UI prompt"), undefined);
+  handlers.ui_prompt_end();
+
+  // Bounded streak cap (6) prevents infinite loops even across intermediate tool calls; input or COMPACT_DONE resets it.
+  handlers.input({ text: "reset streak before cap test" });
+  for (let i = 0; i < 6; i++) {
+    await handlers.tool_execution_end({ toolName: "respond", details: {} });
+    assert.equal(settleEvent(`Pause #${i}`)?.continue, true);
+  }
+  assert.equal(settleEvent("Pause #7"), undefined);
+  await handlers.tool_execution_end({ toolName: "bash", details: {} });
+  assert.equal(settleEvent("Pause after tool stays stopped"), undefined);
+  handlers.input({ text: "keep going" });
+  assert.equal(settleEvent("Pause after input")?.continue, true);
+
+  // Non-build or reviewer sessions never auto-continue.
+  await call({ command: "echo hi" }, "bash", "tc-ok");
+  const { handlers: revHandlers } = loaded();
+  revHandlers.before_agent_start({ systemPrompt: "You are a read-only specialist reviewer." }, { sessionManager: {} });
+  assert.equal(settleEvent("hi", {}, { sessionManager: {} }, revHandlers), undefined);
+
+  // session_shutdown cleanly unsubscribes bus listeners.
+  handlers.session_shutdown();
+  bus.emit(OUTPUTTY_EVENTS.COMPACT_SCHEDULED, { reason: "post-shutdown" });
+  assert.equal(settleEvent("Post-shutdown COMPACT_SCHEDULED ignored")?.continue, true);
+});
+
+test("plan sessions mechanically require an adversarial reviewer on drafted tickets before tickets.ts file/batch", async () => {
+  const { handlers, call } = loaded();
+  const planCtx = { sessionManager: { getSessionName: () => "plan-decouple-stack" } };
+  handlers.session_start({}, planCtx);
+
+  // Filing before an adversarial reviewer runs is blocked.
+  const blocked = await call(
+    { command: "node references/tickets.ts file --title 't' --body-file tmp/issue.md --feature feature/x" },
+    "bash",
+    "tc-plan-file-1",
+    planCtx,
+  );
+  assert.equal(blocked?.block, true);
+  assert.equal(blocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+
+  // Spawning reviewer-neon (or reviewer) clears the gate for the current draft.
+  assert.equal(
+    await call({ subagent_type: "reviewer-neon", prompt: "Audit tmp/issue.md" }, "Agent", "tc-plan-rev-1", planCtx),
+    undefined,
+  );
+  assert.equal(
+    await call(
+      { command: "node references/tickets.ts file --title 't' --body-file tmp/issue.md --feature feature/x" },
+      "bash",
+      "tc-plan-file-2",
+      planCtx,
+    ),
+    undefined,
+  );
+
+  // Editing the draft markdown invalidates the review until re-reviewed.
+  assert.equal(await call({ path: "tmp/issue.md" }, "edit", "tc-plan-edit-1", planCtx), undefined);
+  const reblocked = await call(
+    { command: "node references/tickets.ts batch --file tmp/ops.json" },
+    "bash",
+    "tc-plan-batch-1",
+    planCtx,
+  );
+  assert.equal(reblocked?.block, true);
+  assert.equal(reblocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+
+  // Build sessions filing needs-planning follow-up tickets are never blocked by the plan gate.
+  const buildCtx = { sessionManager: { getSessionName: () => "repo-builder-1" } };
+  handlers.session_start({}, buildCtx);
+  assert.equal(
+    await call(
+      { command: "node references/tickets.ts file --title 'follow-up' --body-file tmp/f.md --feature feature/x" },
+      "bash",
+      "tc-build-file-1",
+      buildCtx,
+    ),
+    undefined,
+  );
 });

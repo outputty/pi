@@ -34,7 +34,7 @@ Proves an idea or ticket on `prototype/<name>` with passing tests and stubbed un
 - Use seams, types, abstractions, and dependencies the repo already has. Never invent a new abstraction in a prototype: hard-code or fake the smallest thing that passes and mark the line `TODO: stub - <what the build must design>`.
 - Stub any test still failing after two attempts.
 - **Ties between two existing patterns**: if nearest code or diff size already settles it, take it without asking. Only when two patterns have similar diff size and an unclear winner, name the deciding **observable** (e.g. run time) and offer a trial:
-  - On yes: commit first, spawn one `isolation: "worktree"` fork per pattern judged on that observable, cherry-pick the winner, and delete every fork's worktree.
+  - On yes: commit first, spawn one parallel subagent or local worktree per pattern judged on that observable, cherry-pick the winner, and clean up every temporary fork.
   - On no: copy the simpler pattern.
 
 ## 4. Prove, publish & hand back

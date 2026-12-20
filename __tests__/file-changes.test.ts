@@ -1,114 +1,208 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import orchestrateFileChanges, { expandEdits, lintEditedFile, numberReadLines } from "../extensions/file-changes.ts";
+import { attachFileTools, lintEditedFile, numberReadLines } from "../extensions/file-changes.ts";
+import type { OutputtyDeps } from "../extensions/lib/deps.ts";
+import { createRepoConfigPort } from "../skills/build/scripts/lib/setup.ts";
 
 function loaded() {
-  const tools = {};
-  orchestrateFileChanges({ registerTool: (tool) => (tools[tool.name] = tool) });
-  return { tools };
+  let toolResultHandler: ((event: any, ctx?: any) => any) | undefined;
+  let registeredTools = 0;
+  const config = createRepoConfigPort();
+  attachFileTools(
+    {
+      on: (event: string, handler: any) => {
+        if (event === "tool_result") toolResultHandler = handler;
+      },
+      registerTool: () => {
+        registeredTools += 1;
+      },
+    } as any,
+    { config } as OutputtyDeps,
+  );
+  return {
+    config,
+    registeredTools,
+    toolResult: (event: any, ctx?: any) => toolResultHandler?.(event, ctx),
+  };
 }
 
-test("edit replaces every occurrence with replaceAll, and a block named by from and to", () => {
-  assert.deepEqual(expandEdits("a.b a.b", [{ oldText: "a.b", newText: "$&", replaceAll: true }]), [
-    { oldText: "a.b a.b", newText: "$& $&" },
-  ]);
+test("attachFileTools numbers read results purely via tool_result, skips images, preserves Pi footers, and syncs structuredContent", () => {
+  const { registeredTools, toolResult } = loaded();
+  assert.equal(registeredTools, 0);
 
-  assert.deepEqual(
-    expandEdits("before\nfunction old() {\n  return 1;\n}\nafter\n", [
-      { from: "function old(", to: "\n}", newText: "function fresh() {}" },
-    ]),
-    [{ oldText: "function old() {\n  return 1;\n}", newText: "function fresh() {}" }],
-  );
-
-  assert.throws(() => expandEdits("one\ntwo", [{ newText: "x" }]), /needs oldText, from\/to, or startLine/);
-  assert.throws(() => expandEdits("one", [{ from: "missing", to: "x", newText: "y" }]), /from is not in/);
-  assert.throws(() => expandEdits("a\na", [{ from: "a", to: "b", newText: "y" }]), /appears more than once/);
-  assert.throws(() => expandEdits("a", [{ from: "a", newText: "y" }]), /needs to/);
-  assert.throws(() => expandEdits("a", [{ from: "a", to: "z", newText: "y" }]), /to is not in the file/);
-});
-
-test("file-changes leaves bash file writes unblocked, numbers read lines, and clears built-in tool guidelines", async () => {
-  const { tools } = loaded();
-  assert.equal(tools.read.promptGuidelines.length, 0);
-  assert.equal(tools.write.promptGuidelines.length, 0);
-  assert.equal(tools.edit.promptGuidelines.length, 0);
+  assert.equal(numberReadLines("", 1), "");
   assert.equal(numberReadLines("alpha\nbeta", 10), "10: alpha\n11: beta");
   assert.equal(
     numberReadLines("alpha\n\n[5 more lines in file. Use offset=2 to continue.]", 1),
     "1: alpha\n\n[5 more lines in file. Use offset=2 to continue.]",
   );
+  assert.equal(
+    numberReadLines("alpha\nbeta\n\n[Showing lines 2-3 of 50. Use offset=4 to continue.]", 2),
+    "2: alpha\n3: beta\n\n[Showing lines 2-3 of 50. Use offset=4 to continue.]",
+  );
+  assert.equal(
+    numberReadLines("long-line\n\n[Line 7 is 5000 chars, truncated to 2000 chars.]", 7),
+    "7: long-line\n\n[Line 7 is 5000 chars, truncated to 2000 chars.]",
+  );
 
-  const cwd = mkdtempSync(join(tmpdir(), "file-changes-read-"));
-  try {
-    writeFileSync(join(cwd, "sample.ts"), "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n");
-    const res = await tools.read.execute("call-1", { path: "sample.ts", offset: 2, limit: 2 }, undefined, undefined, {
-      cwd,
-    });
-    assert.match(res.content[0].text, /^2: export const b = 2;\n3: export const c = 3;/);
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
+  const readRes = toolResult({
+    toolName: "read",
+    isError: false,
+    input: { path: "sample.ts", offset: 2, limit: 2 },
+    content: [
+      {
+        type: "text",
+        text: "export const b = 2;\nexport const c = 3;\n\n[10 more lines in file. Use offset=4 to continue.]",
+      },
+    ],
+  });
+  const expectedText =
+    "2: export const b = 2;\n3: export const c = 3;\n\n[10 more lines in file. Use offset=4 to continue.]";
+  assert.equal(readRes.content[0].text, expectedText);
+  assert.equal(readRes.structuredContent, expectedText);
+
+  const defaultOffsetRes = toolResult({
+    toolName: "read",
+    isError: false,
+    input: { path: "sample.ts", offset: 0 },
+    content: [{ type: "text", text: "first\nsecond" }],
+  });
+  assert.equal(defaultOffsetRes.content[0].text, "1: first\n2: second");
+  assert.equal(defaultOffsetRes.structuredContent, "1: first\n2: second");
+
+  // Image reads (image block or Pi's image text prefix) and error results are skipped untouched.
+  assert.equal(
+    toolResult({
+      toolName: "read",
+      isError: false,
+      input: { path: "dot.png" },
+      content: [
+        { type: "text", text: "Read image file [image/png]" },
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+      ],
+    }),
+    undefined,
+  );
+  assert.equal(
+    toolResult({
+      toolName: "read",
+      isError: false,
+      input: { path: "dot.png" },
+      content: [{ type: "text", text: "Read image file [image/png]" }],
+    }),
+    undefined,
+  );
+  assert.equal(
+    toolResult({
+      toolName: "read",
+      isError: true,
+      input: { path: "missing.ts" },
+      content: [{ type: "text", text: "ENOENT" }],
+    }),
+    undefined,
+  );
+  assert.equal(
+    toolResult({
+      toolName: "bash",
+      isError: false,
+      input: { command: "echo hi" },
+      content: [{ type: "text", text: "hi" }],
+    }),
+    undefined,
+  );
 });
 
-test("edit supports 1-based startLine/endLine ranges (handling CRLF/BOM) and gives helpful miss tips", async () => {
-  const { tools } = loaded();
-  const cwd = mkdtempSync(join(tmpdir(), "file-changes-lines-"));
-  try {
-    writeFileSync(join(cwd, "a.ts"), "\uFEFFconst a = 1;\r\nconst dup = 1;\r\nconst tail = 2;\r\nconst dup = 1;\r\n");
-
-    await tools.edit.execute(
-      "call-line-edit",
-      { path: "a.ts", edits: [{ startLine: 2, endLine: 2, newText: "const dup = 2;" }] },
-      undefined,
-      undefined,
-      { cwd },
-    );
-    assert.match(readFileSync(join(cwd, "a.ts"), "utf8"), /const dup = 2;\r?\nconst tail = 2;\r?\nconst dup = 1;/);
-
-    assert.throws(() => expandEdits("one\ntwo", [{ startLine: 0, newText: "x" }]), /positive integer/);
-    assert.throws(() => expandEdits("one\ntwo", [{ startLine: 2, endLine: 1, newText: "x" }]), /endLine must be/);
-    assert.throws(() => expandEdits("one\ntwo", [{ startLine: 1, endLine: 5, newText: "x" }]), /exceeds 2 lines/);
-
-    await assert.rejects(
-      tools.edit.execute(
-        "call-oldtext-err",
-        { path: "a.ts", edits: [{ oldText: "nonexistent line", newText: "x" }] },
-        undefined,
-        undefined,
-        { cwd },
-      ),
-      /Tip: .*startLine, endLine.*from numbered read output/,
-    );
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
-});
-
-test("edit and write pass the exact target file to oxlint and .pi/setup.json lintOne in the target worktree", async () => {
-  const { tools } = loaded();
+test("write and edit tool_result run configured .pi/setup.json lintOne in the target worktree without runtime auto-detection", () => {
+  const { config, toolResult } = loaded();
   const root = mkdtempSync(join(tmpdir(), "file-changes-lint-"));
   const worktree = mkdtempSync(join(tmpdir(), "file-changes-wt-"));
   try {
-    // 1. JS/TS auto-detected oxlint checks exact argv file path.
     const binDir = join(root, "node_modules/.bin");
     mkdirSync(binDir, { recursive: true });
     const fakeOxlint = join(binDir, "oxlint");
     writeFileSync(
       fakeOxlint,
-      "#!/usr/bin/env node\nconst target = process.argv.at(-1);\nif (!target || !target.endsWith('a.ts')) process.exit(2);\nconsole.log(`${target}:1:7: error eslint(no-unused-vars): x unused`);\nprocess.exit(1);\n",
+      "#!/usr/bin/env node\n" +
+        "const target = process.argv.at(-1);\n" +
+        "if (!target) process.exit(2);\n" +
+        "if (target.endsWith('warn.ts')) { console.log(`${target}:1:1: warning eslint(no-console): avoid`); process.exit(0); }\n" +
+        "if (target.endsWith('clean.ts')) process.exit(0);\n" +
+        "if (!target.endsWith('a.ts')) process.exit(2);\n" +
+        "console.log(`${target}:1:7: error eslint(no-unused-vars): x unused`);\n" +
+        "process.exit(1);\n",
     );
     chmodSync(fakeOxlint, 0o755);
-    const res = await tools.write.execute("call-w", { path: "a.ts", content: "const x = 1;\n" }, undefined, undefined, {
-      cwd: root,
-    });
-    assert.match(res.content.map((p) => p.text).join("\n"), /Oxlint errors in a\.ts:/);
-    assert.equal(lintEditedFile(root, "README.md"), "");
 
-    // 2. Sibling worktree with Python .pi/setup.json lintOne runs when editing an absolute path from `root`.
+    writeFileSync(join(root, "a.ts"), "const x = 1;\n");
+    writeFileSync(join(root, "warn.ts"), "console.log(1);\n");
+    writeFileSync(join(root, "clean.ts"), "export const ok = 1;\n");
+    writeFileSync(join(root, "README.md"), "# readme\n");
+
+    // 1. Without explicit .pi/setup.json, runtime auto-detection is disabled.
+    assert.equal(lintEditedFile(root, "a.ts", config), "");
+    assert.equal(
+      toolResult(
+        { toolName: "write", isError: false, input: { path: "a.ts" }, content: [{ type: "text", text: "wrote a.ts" }] },
+        { cwd: root },
+      ),
+      undefined,
+    );
+
+    // 2. With explicit .pi/setup.json lintOne + lintExtensions, oxlint errors and warnings are reported.
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(
+      join(root, ".pi/setup.json"),
+      JSON.stringify({
+        ecosystem: "node",
+        lintExtensions: [".ts"],
+        checks: { lintOne: "oxlint {file}" },
+      }),
+    );
+    config.invalidate(root);
+
+    const writeRes = toolResult(
+      { toolName: "write", isError: false, input: { path: "a.ts" }, content: [{ type: "text", text: "wrote a.ts" }] },
+      { cwd: root },
+    );
+    assert.match(writeRes.content.map((p: any) => p.text).join("\n"), /Oxlint errors in a\.ts:/);
+    assert.equal(lintEditedFile(root, "README.md", config), "");
+
+    const warnRes = toolResult(
+      {
+        toolName: "edit",
+        isError: false,
+        input: { path: "warn.ts" },
+        content: [{ type: "text", text: "edited warn.ts" }],
+      },
+      { cwd: root },
+    );
+    assert.match(warnRes.content.map((p: any) => p.text).join("\n"), /Oxlint \(warn\.ts\): 0 errors, 1 warning\(s\)\./);
+
+    assert.equal(
+      toolResult(
+        {
+          toolName: "edit",
+          isError: false,
+          input: { path: "clean.ts" },
+          content: [{ type: "text", text: "edited clean.ts" }],
+        },
+        { cwd: root },
+      ),
+      undefined,
+    );
+    assert.equal(
+      toolResult(
+        { toolName: "edit", isError: true, input: { path: "a.ts" }, content: [{ type: "text", text: "failed" }] },
+        { cwd: root },
+      ),
+      undefined,
+    );
+
+    // 3. Sibling git worktree with Python .pi/setup.json lintOne runs when editing an absolute path from `root`.
     execFileSync("git", ["init", "-q"], { cwd: worktree });
     mkdirSync(join(worktree, ".pi"), { recursive: true });
     mkdirSync(join(worktree, ".venv/bin"), { recursive: true });
@@ -129,25 +223,14 @@ test("edit and write pass the exact target file to oxlint and .pi/setup.json lin
     chmodSync(fakeRuff, 0o755);
 
     const appPy = join(worktree, "app.py");
-    writeFileSync(appPy, "import sys\n");
-    const editRes = await tools.edit.execute(
-      "call-py-edit",
-      { path: appPy, edits: [{ startLine: 1, endLine: 1, newText: "import os" }] },
-      undefined,
-      undefined,
+    writeFileSync(appPy, "import os\n");
+    const editRes = toolResult(
+      { toolName: "edit", isError: false, input: { path: appPy }, content: [{ type: "text", text: "edited app.py" }] },
       { cwd: root },
     );
-    const combined = editRes.content.map((p) => p.text).join("\n");
+    const combined = editRes.content.map((p: any) => p.text).join("\n");
     assert.match(combined, /Lint errors in .*app\.py:/);
     assert.match(combined, /F401 unused import/);
-    assert.throws(
-      () =>
-        expandEdits("line1\nline2\nline3\n", [
-          { startLine: 1, endLine: 2, newText: "a" },
-          { startLine: 2, endLine: 3, newText: "b" },
-        ]),
-      /Overlapping startLine ranges/,
-    );
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(worktree, { recursive: true, force: true });

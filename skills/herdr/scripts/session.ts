@@ -1,189 +1,122 @@
 #!/usr/bin/env node
-/**
- * Starts a pi session in Herdr for one case: build, orchestrator, research, plan, or proto.
- *
- * Usage: node session.ts <case> [--ticket n] [--idea text] [--slug s] [--topic t] [--why text] [--what text]
- *                        [--base branch] [--feature branch] [--fork session-file] [--go-ahead] [--prompt text]
- *                        [--dry-run] [--repo name] [--agents a,b]
- */
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+/** Starts a pi session in Herdr for one case: build, orchestrator, research, plan, or proto. */
+import { mkdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  piArgs,
-  forbidBuildFrom,
-  lastBuilderNumber,
-  planSession,
-  reasonFromTicket,
-  type SessionRequest,
-} from "./lib/plan-session.ts";
+import writeFileAtomic from "write-file-atomic";
+import * as ps from "./lib/plan-session.ts";
 import { buildChildEnv } from "../../build/scripts/lib/env.ts";
 import { loadRepoSetup } from "../../build/scripts/lib/setup.ts";
-import { ensureWorktree, ghJson, git, run } from "../../build/scripts/lib/shell.ts";
-import { ensureRepoSteeringPointer } from "../../../extensions/outputty/adapters/steering-store.ts";
+import { ensureWorktree, ghJson, git, print, run } from "../../build/scripts/lib/shell.ts";
 
+type ListedAgent = { name: string; pane_id?: string; workspace_id?: string; tab_id?: string; cwd?: string };
+const herdr = (cmd: string, ...a: string[]) => JSON.parse(run("herdr", [...cmd.split(" "), ...a]));
+const opt = (s: string, type: "string" | "boolean") => s.split(" ").map((k) => [k, { type }]);
+const sKeys =
+  "ticket idea slug topic why what base feature prompt repo agents ticket-file fork complexity model thinking";
+const opts = Object.fromEntries([...opt(sKeys, "string"), ...opt("go-ahead dry-run", "boolean")]) as any;
+const { positionals, values } = parseArgs({ allowPositionals: true, options: opts }) as {
+  positionals: string[];
+  values: Record<string, any>;
+};
 function findPaneId(reply: any, key: string, except = ""): string {
   const direct = reply.result?.[key]?.pane_id;
   if (direct && direct !== except) return direct;
-  const found: string[] = [];
-  const walk = (value: unknown) => {
-    if (value && typeof value === "object") {
-      for (const [name, inner] of Object.entries(value)) {
-        if (name === "pane_id" && typeof inner === "string") found.push(inner);
-        else walk(inner);
-      }
-    }
-  };
-  walk(reply);
-  const pane = found.find((id) => id !== except);
+  const pane = [...JSON.stringify(reply).matchAll(/"pane_id":"([^"]+)"/g)].map((m) => m[1]).find((id) => id !== except);
   if (!pane) throw new Error("no pane id in the herdr reply");
   return pane;
 }
-
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    ticket: { type: "string" },
-    idea: { type: "string" },
-    slug: { type: "string" },
-    topic: { type: "string" },
-    why: { type: "string" },
-    what: { type: "string" },
-    base: { type: "string" },
-    feature: { type: "string" },
-    "go-ahead": { type: "boolean" },
-    prompt: { type: "string" },
-    "dry-run": { type: "boolean" },
-    repo: { type: "string" },
-    agents: { type: "string" },
-    "ticket-file": { type: "string" },
-    fork: { type: "string" },
-    complexity: { type: "string" },
-    model: { type: "string" },
-    thinking: { type: "string" },
-  },
-});
-
-const request: SessionRequest = { case: positionals[0] ?? "", ...values, goAhead: values["go-ahead"] };
+const request: ps.SessionRequest = { case: positionals[0] ?? "", ...values, goAhead: values["go-ahead"] };
 const commonDir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 const mainCheckout = dirname(commonDir);
-const repo = values.repo || basename(mainCheckout);
-const setup = loadRepoSetup(mainCheckout);
-
-if (request.case === "build" && request.ticket && !request.complexity && !request.model) {
-  const cacheFile = join(commonDir, "outputty-feed", "classify-cache", `${Number(request.ticket)}.json`);
-  if (existsSync(cacheFile)) {
-    try {
-      const cached = JSON.parse(readFileSync(cacheFile, "utf8")) as {
-        result?: { layers?: Array<{ complexity?: string }> };
-      };
-      const layers = cached?.result?.layers;
-      if (Array.isArray(layers) && layers.length > 0 && !layers.some((l) => l.complexity === "high")) {
-        request.complexity = "standard";
-      }
-    } catch {
-      // Ignore corrupt cache and fall back to default model.
-    }
-  }
+const [repo, setup] = [values.repo || basename(mainCheckout), loadRepoSetup(mainCheckout)];
+const [inHerdr, wsId, expectedOrch] = [
+  process.env.HERDR_ENV === "1",
+  process.env.HERDR_WORKSPACE_ID,
+  `${repo}-orchestrator`,
+];
+const listed: ListedAgent[] | null =
+  values.agents !== undefined || (!inHerdr && !values["dry-run"]) ? null : herdr("agent list").result.agents;
+const own = listed?.find((a) => a.pane_id === process.env.HERDR_PANE_ID);
+function writeOrchPtr(name: string, paneId: string, workspaceId = wsId ?? "", tabId = ""): void {
+  try {
+    const dir = join(commonDir, "outputty-feed");
+    mkdirSync(dir, { recursive: true });
+    const data = JSON.stringify({ name, paneId, workspaceId, tabId }, null, 2) + "\n";
+    writeFileAtomic.sync(join(dir, "orchestrator.json"), data);
+  } catch {}
 }
-
-const listed: Array<{ name: string; pane_id?: string; workspace_id?: string }> | null =
-  values.agents !== undefined ? null : JSON.parse(run("herdr", ["agent", "list"])).result.agents;
-const agents: string[] = listed
-  ? listed.map((agent) => agent.name).filter(Boolean)
-  : (values.agents ?? "").split(",").filter(Boolean);
-const own = listed?.find((agent) => agent.pane_id === process.env.HERDR_PANE_ID)?.name;
-forbidBuildFrom(request.case, own);
-
+if (listed && (request.case === "build" || request.case === "orchestrator")) {
+  const existing = listed.find((a) => a.name === expectedOrch && (!wsId || a.workspace_id === wsId));
+  const [cwd, root] = [own?.cwd ? resolve(own.cwd) : "", resolve(mainCheckout)];
+  const inMain = (cwd === root || cwd.startsWith(root + sep)) && !cwd.includes(`${sep}.worktrees`);
+  if (!existing && own?.pane_id && inMain && (!own.name || own.name === "<unnamed>")) {
+    try {
+      run("herdr", ["agent", "rename", own.pane_id, expectedOrch]);
+      own.name = expectedOrch;
+    } catch {}
+  }
+  const active = existing ?? (own?.name === expectedOrch ? own : undefined);
+  if (active?.pane_id) writeOrchPtr(active.name || expectedOrch, active.pane_id, active.workspace_id, active.tab_id);
+}
+const agents = listed ? listed.map((a) => a.name).filter(Boolean) : (values.agents ?? "").split(",").filter(Boolean);
+ps.forbidBuildFrom(request.case, own?.name);
 if (request.case === "plan" && request.ticket && !request.fork && !(request.why && request.what)) {
-  const ticket = values["ticket-file"]
+  const t = values["ticket-file"]
     ? JSON.parse(readFileSync(values["ticket-file"], "utf8"))
     : ghJson(["issue", "view", request.ticket, "--json", "title,body,comments"]);
-  const reason = reasonFromTicket({ ...ticket, comments: ticket.comments || [] });
-  Object.assign(request, {
-    ...reason,
-    ...(request.why && { why: request.why }),
-    ...(request.what && { what: request.what }),
-  });
+  const reason = ps.reasonFromTicket({ ...t, comments: t.comments || [] });
+  if (reason) Object.assign(request, { why: request.why || reason.why, what: request.what || reason.what });
 }
-
-const session = planSession(request, repo, agents, setup);
-const args = piArgs(session);
-
+const session = ps.planSession(request, repo, agents, setup);
+const args = ps.piArgs(session);
+const isListed = () => herdr("agent list").result.agents.some((a: { name: string }) => a.name === session.name);
 function startAgent(pane: string, cwd: string): void {
-  const childEnv = buildChildEnv(cwd);
+  const env = buildChildEnv(cwd);
   for (let attempt = 1; ; attempt++) {
     try {
-      run("herdr", ["agent", "start", session.name, "--kind", "pi", "--pane", pane, "--", ...args], { env: childEnv });
+      run("herdr", ["agent", "start", session.name, "--kind", "pi", "--pane", pane, "--", ...args], { env });
       return;
-    } catch (error: any) {
-      if (!String(error.stderr ?? error.stdout ?? error.message).includes("agent_pane_busy") || attempt >= 30)
-        throw error;
+    } catch (e: any) {
+      if (!String(e.stderr ?? e.stdout ?? e.message).includes("agent_pane_busy") || attempt >= 30) throw e;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
     }
   }
 }
-
-function isListed(): boolean {
-  return JSON.parse(run("herdr", ["agent", "list"])).result.agents.some(
-    (agent: { name: string }) => agent.name === session.name,
-  );
-}
-
-function placeIn(workspace: string | undefined, cwd: string): string {
-  const create = (label: string) =>
-    findPaneId(
-      JSON.parse(
-        run("herdr", ["tab", "create", "--workspace", workspace ?? "", "--cwd", cwd, "--label", label, "--no-focus"]),
-      ),
-      "root_pane",
-    );
+function placeIn(ws: string | undefined, cwd: string): string {
+  const create = (label: string) => {
+    const a = [...(ws ? ["--workspace", ws] : []), "--cwd", cwd, "--label", label, "--no-focus"];
+    return findPaneId(herdr("tab create", ...a), "root_pane");
+  };
   if (session.placement === "tab") return create(session.label);
-  const ownAgent = (name: string) => listed?.find((agent) => agent.name === name && agent.workspace_id === workspace);
-  const orchestrator = ownAgent(repo + "-orchestrator");
-  if (!orchestrator || session.name === repo + "-orchestrator") return create("(agents)");
-  const last = lastBuilderNumber(repo, agents);
-  const from = (last ? ownAgent(repo + "-builder-" + last) : orchestrator)!;
-  const direction = last ? "down" : "right";
-  return findPaneId(
-    JSON.parse(run("herdr", ["pane", "split", from.pane_id!, "--direction", direction, "--cwd", cwd, "--no-focus"])),
-    "pane",
-    from.pane_id,
-  );
+  const wsListed = listed?.filter((a) => !ws || a.workspace_id === ws);
+  const ownAgent = (n: string) => wsListed?.find((a) => a.name === n);
+  const ownName = own?.name ?? "";
+  const ownOk =
+    own?.pane_id &&
+    (!ws || own.workspace_id === ws) &&
+    !ps.isPlanningSession(ownName) &&
+    !/(?:^|-)builder-\d+$/i.test(ownName);
+  const orch = ownAgent(expectedOrch) ?? (ownOk ? own : undefined);
+  if (!orch || session.name === expectedOrch) return create("(agents)");
+  const last = ps.lastBuilderNumber(repo, wsListed ? wsListed.map((a) => a.name).filter(Boolean) : agents);
+  const lb = last ? ownAgent(`${repo}-builder-${last}`) : undefined;
+  const from = lb?.pane_id ? lb : orch;
+  const splitArgs = [from.pane_id!, "--direction", lb?.pane_id ? "down" : "right", "--cwd", cwd, "--no-focus"];
+  return findPaneId(herdr("pane split", ...splitArgs), "pane", from.pane_id);
 }
-
-if (!process.env.HERDR_ENV && !values["dry-run"]) {
-  console.log("not in Herdr; run: pi " + [...args, session.prompt].map((arg) => JSON.stringify(arg)).join(" "));
-} else if (agents.includes(session.name)) {
-  console.log(JSON.stringify({ status: "exists", name: session.name }, null, 2));
-} else if (values["dry-run"]) {
-  console.log(
-    JSON.stringify(
-      {
-        status: "dry-run",
-        kind: "pi",
-        name: session.name,
-        placement: session.placement,
-        label: session.label,
-        base: session.base,
-        worktree: session.worktree,
-        args,
-        prompt: session.prompt,
-      },
-      null,
-      2,
-    ),
-  );
+if (!inHerdr && !values["dry-run"])
+  console.log("not in Herdr; run: pi " + [...args, session.prompt].map((a) => JSON.stringify(a)).join(" "));
+else if (agents.includes(session.name)) print({ status: "exists", name: session.name });
+else if (values["dry-run"]) {
+  const { name, placement, label, base, worktree, prompt } = session;
+  print({ status: "dry-run", kind: "pi", name, placement, label, base, worktree, args, prompt });
 } else {
-  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
-  const steeringDir = process.env.OUTPUTTY_STEERING_DIR?.trim() || join(agentDir, "steering");
-  ensureRepoSteeringPointer(steeringDir, commonDir);
-  const cwd = ensureWorktree(mainCheckout, session.worktree, session.base);
-  const pane = placeIn(process.env.HERDR_WORKSPACE_ID, cwd);
+  const cwd = ensureWorktree(mainCheckout, session.worktree, session.base, { link: setup.worktree.link });
+  const pane = placeIn(wsId, cwd);
   startAgent(pane, cwd);
-  if (!isListed()) startAgent(pane, cwd);
   const started = isListed();
+  if (started && session.name === expectedOrch) writeOrchPtr(session.name, pane, wsId);
   if (started) run("herdr", ["agent", "prompt", session.name, session.prompt]);
-  console.log(JSON.stringify({ status: started ? "started" : "failed", name: session.name, pane, cwd }, null, 2));
+  print({ status: started ? "started" : "failed", name: session.name, pane, cwd });
 }

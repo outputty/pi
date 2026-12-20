@@ -13,7 +13,7 @@ Tickets are GitHub issues; there is no project board. Every session files, reads
 - List the open, unparked tickets in build order: `node references/tickets.ts list` (from this skill's folder), and one feature's alone with `--feature feature/<slug>`. Read one with its comments, open blockers, base and draft commit: `tickets.ts read <n>`.
 - File: `node references/tickets.ts file --title "<title>" --body-file tmp/issue.md --feature feature/<slug> [--blocked-by <n>,<m>] [--stack]`, with the body in the template's whole shape and `--feature` the feature branch the ticket targets: it labels the ticket `feature:<slug>`, so `gh issue list --label feature:<slug>` filters by it. It labels the ticket `ready` when nothing is left under **Assumptions**, `needs-planning` when its open questions are listed there, and refuses a stub: a settled ticket needs its **Done when** checks. Never file with `gh issue create` directly. `--stack` only for a ticket the user opted into a stack.
 - Label an existing ticket with its feature: `tickets.ts tag <n> --feature feature/<slug>`.
-- Set dependencies with `--blocked-by` and `--blocking` (50 per issue), or on an existing ticket `gh issue edit <n> --add-blocked-by <m>` and `--remove-blocked-by <m>`.
+- Set dependencies with `--blocked-by <n>,<m>` at filing time, or on an existing ticket `gh issue edit <n> --add-blocked-by <m>` and `--remove-blocked-by <m>`.
 - List open blockers: `gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by --jq '.[] | select(.state == "open") | .number'`
 - Claim: `tickets.ts claim <n>`. Release: `gh issue edit <n> --remove-assignee @me`.
 - Send a ticket back to planning: `tickets.ts send-back <n> --why "…" --what "…"`, which posts the `needs-planning:` comment with the Why and What, labels the ticket and releases it, and prints the plan prompt. It takes a Why and a What.
@@ -27,7 +27,7 @@ Tickets are GitHub issues; there is no project board. Every session files, reads
 On "what's next", "show me tickets" or "list tickets":
 
 1. **Print the features with a buildable ticket now.** Run `tickets.ts features` and print its features in the shape of [references/list.md](references/list.md): the features with a buildable ticket now, the most buildable first, and the count of features with none.
-2. **Hand a picked feature to the build loop case per the `herdr` skill with `--feature feature/<slug>`.** It builds that feature's buildable tickets.
+2. **Hand a picked feature to the `orchestrator` case (`node ../herdr/scripts/session.ts orchestrator`) or open one `build --ticket <n> --feature feature/<slug>` session per unblocked ticket via `herdr`.**
 
 On "show the tickets of <feature>":
 
@@ -38,7 +38,7 @@ On "show the tickets of <feature>":
 
 On "show parked tickets", run `tickets.ts list --parked`, and hand a pick to the plan case with `plan --ticket <n>`.
 
-On the user's "prototype", a buildable pick opens the prototype case with `/prototype <n>` instead.
+On the user's "prototype", a buildable pick opens the prototype case with `/skill:prototype <n>` instead.
 
 ## Glossary
 

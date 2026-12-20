@@ -24,8 +24,15 @@ describe("outputty loads as a pi package", () => {
     for (const path of ownSkills) assert.ok(existsSync(join(ROOT, path)), path);
 
     const ownExtensions = pkg.pi.extensions.filter((p) => p.startsWith("./extensions/"));
-    for (const path of ownExtensions) assert.ok(existsSync(join(ROOT, path)), path);
-    assert.equal(pkg.pi.extensions[0], "./extensions/links.ts");
+    assert.deepEqual(ownExtensions, ["./extensions/index.ts"]);
+    assert.ok(existsSync(join(ROOT, "./extensions/index.ts")), "./extensions/index.ts");
+    for (const removed of [
+      "extensions/tool-activity.ts",
+      "extensions/typescript-server.ts",
+      "extensions/symbol-searches.ts",
+    ]) {
+      assert.equal(existsSync(join(ROOT, removed)), false, `${removed} must not exist`);
+    }
     assert.ok(pkg.scripts["test:live"]?.includes("OUTPUTTY_LIVE_TESTS=1"));
 
     const entries = [
@@ -159,9 +166,11 @@ describe("the reviewer, oracle, and scout agents ship model-agnostic under @tint
         .find((entry) => entry.type === "response" && entry.command === "get_commands");
       assert.ok(response?.success, "get_commands succeeded in real pi");
       const commands = response.data.commands.map((command) => command.name);
-      for (const expected of ["agents", "piqado", "todos", "steer", "tool-activity"]) {
+      for (const expected of ["agents", "piqado", "steer"]) {
         assert.ok(commands.includes(expected), `missing command /${expected}`);
       }
+      assert.ok(!commands.includes("todos"));
+      assert.ok(!commands.includes("tool-activity"));
       assert.ok(!commands.includes("questions"));
       assert.ok(!commands.includes("intercom"));
     } finally {

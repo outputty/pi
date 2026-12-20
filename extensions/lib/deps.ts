@@ -1,0 +1,148 @@
+import type { EventBus } from "@earendil-works/pi-coding-agent";
+import type { RepoSetup } from "../../skills/build/scripts/lib/setup.ts";
+
+export interface RepoConfigPort {
+  load(cwd?: string): RepoSetup;
+  invalidate(cwd?: string): void;
+}
+export const OUTPUTTY_EVENTS = {
+  COMPACT_SCHEDULED: "outputty:compact:scheduled",
+  COMPACT_DONE: "outputty:compact:done",
+  PIQADO_BOARD: "outputty:piqado:board",
+  PIQADO_V2: "outputty:piqado:v2",
+  PIQADO_STATUS: "outputty:piqado:status",
+  STEERING_CHANGED: "outputty:steering:changed",
+  RESPOND: "outputty:respond",
+} as const;
+
+export interface SubagentTracker {
+  hasActive(): boolean;
+  count(): number;
+  clear(): void;
+  dispose(): void;
+}
+export interface BoardCounts {
+  open: number;
+  blocking: number;
+}
+export interface SteeringRule {
+  text: string;
+  enabled: boolean;
+}
+export interface PiqadoEvent {
+  type: string;
+  id?: string;
+  data: Record<string, unknown>;
+}
+export interface BoardQuestion {
+  code: string;
+  question: string;
+  section?: string;
+  status?: string;
+  blocking?: boolean;
+  options?: string[];
+  multiple?: boolean;
+  answer?: string;
+}
+export interface TodoSummary {
+  total: number;
+  open: number;
+  activeTaskId?: string;
+  activeTaskTitle?: string;
+  sessionStatus?: string;
+}
+export interface PiqadoConnection {
+  readonly baseUrl: string;
+  readonly workspace: string;
+  readonly token?: string;
+  rpc<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;
+  v2Rpc<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;
+  health(): Promise<{ ok?: boolean } | null>;
+  v2Health(): Promise<{ ok?: boolean; version?: string; latest_seq?: number } | null>;
+  subscribeBoard(onEvent: (ev: PiqadoEvent) => void, onError?: (err: Error) => void): () => void;
+  subscribeV2(
+    scope: { project?: string; session?: string; task?: string },
+    onEvent: (ev: PiqadoEvent) => void,
+    onError?: (err: Error) => void,
+  ): () => void;
+}
+export interface PiqadoPort {
+  connect(
+    workspace: string,
+  ): Promise<{ ok: true; connection: PiqadoConnection } | { ok: false; missing?: string; error?: string }>;
+}
+export interface SteeringPort {
+  resolveFile(cwd?: string): string;
+  read(file: string): SteeringRule[];
+  write(file: string, rules: readonly SteeringRule[]): void;
+  watch(file: string, onChange: () => void): () => void;
+}
+export interface LspDiagnostic {
+  range: { start: { line: number; character: number } };
+  code?: number | string;
+  severity?: number;
+  message: string;
+}
+export interface LspConnection {
+  readonly repo: string;
+  uriOf(file: string): string;
+  syncDocument(file: string): void;
+  request<T = unknown>(method: string, params: unknown, timeoutMs?: number): Promise<T>;
+  diagnostics(file: string): Promise<LspDiagnostic[]>;
+  stop(): void;
+}
+export interface LspPort {
+  start(repo: string, options?: { command?: string[]; languageIds?: Record<string, string> }): Promise<LspConnection>;
+}
+export interface RespondPayload {
+  sender: string;
+  message: string;
+  taskId?: string | number;
+  timestamp: number;
+  parentSession?: string;
+  sourceSessionId: string;
+}
+export interface OutputtyDeps {
+  readonly bus: EventBus;
+  readonly respondBus: EventBus;
+  readonly subagents: SubagentTracker;
+  readonly config: RepoConfigPort;
+  readonly piqado: PiqadoPort;
+  readonly steering: SteeringPort;
+  readonly lsp: LspPort;
+  readonly env: Record<string, string | undefined>;
+  readonly getAgentDir: () => string;
+  readonly now: () => number;
+}
+
+export function createSubagentTracker(bus: EventBus): SubagentTracker {
+  const active = new Set<string>();
+  const idOf = (d: unknown) =>
+    d && typeof d === "object" && typeof (d as Record<string, unknown>).id === "string"
+      ? (d as Record<string, string>).id
+      : "";
+  const unsubs = [
+    ...["subagents:created", "subagents:started"].map((ev) =>
+      bus.on(ev, (d) => {
+        const id = idOf(d);
+        if (id) active.add(id);
+      }),
+    ),
+    ...["subagents:completed", "subagents:failed"].map((ev) =>
+      bus.on(ev, (d) => {
+        const id = idOf(d);
+        if (id) active.delete(id);
+      }),
+    ),
+    bus.on("subagents:disposed", () => active.clear()),
+  ];
+  return {
+    hasActive: () => active.size > 0,
+    count: () => active.size,
+    clear: () => active.clear(),
+    dispose: () => {
+      unsubs.forEach((u) => u());
+      active.clear();
+    },
+  };
+}

@@ -4,23 +4,46 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
-import orchestrateContextCap, {
+import {
+  convertToLlm,
+  createEventBus,
+  serializeConversation,
+  type ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
+import {
   ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES,
+  attachCompaction,
   AUTO_COMPACT_COOLDOWN_MS,
   COMPACT_RESUME_TYPE,
   COMPACT_SESSION_TOOL,
-  estimateSerializedMessageBytes,
-  buildCompactionPreparation,
-  applyCompactionPreparation,
-  fitMessagesToByteBudget,
+  fitCompactionPreparation,
   getContextCap,
-  hasRunningSubagents,
   isOverCap,
   shouldCompactSession,
 } from "../extensions/context-cap.ts";
+import { createDefaultOutputtyDeps } from "../extensions/index.ts";
+import { createSubagentTracker, OUTPUTTY_EVENTS, type OutputtyDeps } from "../extensions/lib/deps.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+
+function loadCompaction(env: Record<string, string | undefined> = {}, overrides: Partial<OutputtyDeps> = {}) {
+  const handlers: Record<string, (...args: any[]) => any> = {};
+  const tools = new Map<string, any>();
+  const sent: Array<{ msg: any; opts: any }> = [];
+  const bus = overrides.bus ?? createEventBus();
+  const subagents = overrides.subagents ?? createSubagentTracker(bus);
+  const pi = {
+    events: bus,
+    on: (event: string, handler: (...args: any[]) => any) => {
+      handlers[event] = handler;
+    },
+    registerTool: (def: any) => tools.set(def.name, def),
+    sendMessage: (msg: any, opts: any) => sent.push({ msg, opts }),
+  } as unknown as ExtensionAPI;
+  const deps = createDefaultOutputtyDeps(pi, { ...overrides, bus, subagents, env });
+  attachCompaction(pi, deps);
+  return { handlers, tools, sent, bus, deps };
+}
 
 function sandboxAgentDir() {
   const agentDir = mkdtempSync(join(tmpdir(), "outputty-cap-"));
@@ -28,19 +51,19 @@ function sandboxAgentDir() {
   return agentDir;
 }
 
-function promptPi(env, message) {
+function promptPi(env: Record<string, string>, message: string) {
   const args = [
     "--mode",
     "rpc",
     "--no-session",
     "-e",
-    join(ROOT, "extensions/context-cap.ts"),
+    join(ROOT, "extensions/index.ts"),
     ...(process.env.OUTPUTTY_LIVE_MODEL ? ["--model", process.env.OUTPUTTY_LIVE_MODEL] : []),
   ];
   const child = spawn("pi", args, { env: { ...process.env, ...env } });
-  const events = [];
+  const events: any[] = [];
   let buffer = "";
-  return new Promise((done) => {
+  return new Promise<any[]>((done) => {
     const finish = () => {
       clearTimeout(timer);
       child.kill();
@@ -50,7 +73,7 @@ function promptPi(env, message) {
     child.stdout.on("data", (chunk) => {
       buffer += chunk;
       const lines = buffer.split("\n");
-      buffer = lines.pop();
+      buffer = lines.pop() ?? "";
       for (const line of lines) {
         if (!line.startsWith("{")) continue;
         const event = JSON.parse(line);
@@ -73,16 +96,14 @@ test("subagent children skip context-cap, invalid caps throw, and stale UI error
   assert.equal(shouldCompactSession({ PI_SUBAGENT_CHILD: "1" }), false);
   assert.equal(shouldCompactSession({}), true);
 
-  const childHandlers = {};
-  orchestrateContextCap({ on: (event, handler) => (childHandlers[event] = handler) }, { PI_SUBAGENT_CHILD: "1" });
-  assert.equal(childHandlers.agent_settled, undefined);
+  const child = loadCompaction({ PI_SUBAGENT_CHILD: "1" });
+  assert.equal(child.handlers.agent_settled, undefined);
 
-  const handlers = {};
-  orchestrateContextCap({ on: (event, handler) => (handlers[event] = handler) }, { OUTPUTTY_CONTEXT_CAP: "1000" });
-  let capturedOnError;
+  const { handlers } = loadCompaction({ OUTPUTTY_CONTEXT_CAP: "1000" });
+  let capturedOnError: ((err: Error) => void) | undefined;
   const staleCtx = {
     getContextUsage: () => ({ tokens: 2000, contextWindow: 450_000 }),
-    compact: ({ onError }) => {
+    compact: ({ onError }: { onError: (err: Error) => void }) => {
       capturedOnError = onError;
     },
     get ui() {
@@ -91,7 +112,7 @@ test("subagent children skip context-cap, invalid caps throw, and stale UI error
   };
   await handlers.agent_settled({}, staleCtx);
   assert.equal(typeof capturedOnError, "function");
-  assert.doesNotThrow(() => capturedOnError(new Error("aborted")));
+  assert.doesNotThrow(() => capturedOnError!(new Error("aborted")));
 
   let compactedAfterShutdown = false;
   handlers.session_shutdown();
@@ -107,66 +128,83 @@ test("subagent children skip context-cap, invalid caps throw, and stale UI error
   assert.equal(compactedAfterShutdown, false);
 });
 
-test("compact_session schedules intentional compaction and wakes cleanly on completion or benign small-session error", async () => {
-  const handlers = {};
-  const tools = new Map();
-  const sent = [];
-  orchestrateContextCap(
-    {
-      on: (event, handler) => (handlers[event] = handler),
-      registerTool: (def) => tools.set(def.name, def),
-      sendMessage: (msg, opts) => sent.push({ msg, opts }),
-    },
-    { OUTPUTTY_CONTEXT_CAP: "900000" },
-  );
+test("compact_session emits COMPACT_SCHEDULED/COMPACT_DONE, clamps against contextWindow, and wakes cleanly", async () => {
+  const { handlers, tools, sent, bus } = loadCompaction({ OUTPUTTY_CONTEXT_CAP: "900000" });
+  const scheduledEvents: unknown[] = [];
+  let doneCount = 0;
+  bus.on(OUTPUTTY_EVENTS.COMPACT_SCHEDULED, (data) => scheduledEvents.push(data));
+  bus.on(OUTPUTTY_EVENTS.COMPACT_DONE, () => {
+    doneCount += 1;
+  });
 
   const compactTool = tools.get(COMPACT_SESSION_TOOL);
   assert.ok(compactTool, "registers compact_session");
 
+  // Below threshold on a large contextWindow (threshold = min(450_000, 585_000) = 450_000): skips without emitting.
   const skipped = await compactTool.execute("tc-skip", { reason: "Starting ticket #11" }, undefined, undefined, {
     getContextUsage: () => ({ tokens: 72_000, contextWindow: 900_000 }),
   });
   assert.equal(skipped.details.scheduled, false);
   assert.equal(skipped.details.alreadyCompact, true);
+  assert.equal(scheduledEvents.length, 0);
 
-  const scheduled = await compactTool.execute("tc-1", {
-    reason: "Starting ticket #11",
-    resumePrompt: "Continue #11.",
-  });
-  assert.equal(scheduled.details.scheduled, true);
+  // Clamps threshold against smaller contextWindow: min(450_000, floor(200_000 * 0.65) = 130_000) = 130_000.
+  const skippedSmallWindow = await compactTool.execute(
+    "tc-skip-small",
+    { reason: "Starting ticket #11" },
+    undefined,
+    undefined,
+    { getContextUsage: () => ({ tokens: 120_000, contextWindow: 200_000 }) },
+  );
+  assert.equal(skippedSmallWindow.details.scheduled, false);
+  assert.equal(skippedSmallWindow.details.alreadyCompact, true);
 
-  let compactOpts;
+  const clampedScheduled = await compactTool.execute(
+    "tc-1",
+    { reason: "Starting ticket #11", resumePrompt: "Continue #11." },
+    undefined,
+    undefined,
+    { getContextUsage: () => ({ tokens: 140_000, contextWindow: 200_000 }) },
+  );
+  assert.equal(clampedScheduled.details.scheduled, true);
+  assert.deepEqual(scheduledEvents, [{ reason: "Starting ticket #11" }]);
+
+  let compactOpts: any;
   await handlers.agent_settled(
     {},
     {
-      getContextUsage: () => ({ tokens: 500_000, contextWindow: 900_000 }),
-      compact: (opts) => {
+      getContextUsage: () => ({ tokens: 140_000, contextWindow: 200_000 }),
+      compact: (opts: any) => {
         compactOpts = opts;
         opts.onComplete();
       },
     },
   );
   assert.match(compactOpts.customInstructions, /Starting ticket #11/);
+  assert.equal(doneCount, 1);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].msg.customType, COMPACT_RESUME_TYPE);
   assert.equal(sent[0].msg.content, "Continue #11.");
   assert.deepEqual(sent[0].opts, { triggerTurn: true });
 
+  // Benign small-session error still emits COMPACT_DONE and resumes cleanly.
   await compactTool.execute("tc-2", { reason: "Starting ticket #12", resumePrompt: "Continue #12." });
+  assert.equal(scheduledEvents.length, 2);
   await handlers.agent_settled(
     {},
     {
       getContextUsage: () => ({ tokens: 100, contextWindow: 900_000 }),
-      compact: (opts) => opts.onError(new Error("Nothing to compact (session too small)")),
+      compact: (opts: any) => opts.onError(new Error("Nothing to compact (session too small)")),
     },
   );
+  assert.equal(doneCount, 2);
   assert.equal(sent.length, 2);
   assert.match(sent[1].msg.content, /already compact/i);
 });
 
-test("fitCompactionPreparation bounds antigravity or .pi/setup.json compactPromptMaxBytes within Pi's serialized limit", async () => {
+test("fitCompactionPreparation bounds antigravity or .pi/setup.json compactPromptMaxBytes within Pi's real serializeConversation limit", async () => {
   const bigSkill = `<skill name="build">\n${"rule line\n".repeat(2500)}</skill>\n\nFeature branch: feature/main`;
-  const messages = [{ role: "user", content: bigSkill }];
+  const messages: any[] = [{ role: "user", content: bigSkill }];
   for (let i = 0; i < 180; i++) {
     messages.push({
       role: "assistant",
@@ -198,8 +236,7 @@ test("fitCompactionPreparation bounds antigravity or .pi/setup.json compactPromp
     previousSummary: "Summary ".repeat(4000),
   };
 
-  const handlers = {};
-  orchestrateContextCap({ on: (event, handler) => (handlers[event] = handler) }, { OUTPUTTY_CONTEXT_CAP: "900000" });
+  const { handlers } = loadCompaction({ OUTPUTTY_CONTEXT_CAP: "900000" });
 
   // Non-antigravity without setup limit stays untouched.
   const untouched = structuredClone(preparation);
@@ -209,13 +246,16 @@ test("fitCompactionPreparation bounds antigravity or .pi/setup.json compactPromp
   );
   assert.equal(untouched.messagesToSummarize.length, messages.length);
 
-  // Antigravity fits both estimator and real Pi serializeConversation output under 180KB.
+  // Antigravity bounds real Pi serializeConversation output strictly within budget.
   await handlers.session_before_compact(
     { preparation, customInstructions: "Keep ticket queue" },
     { model: { provider: "antigravity" } },
   );
   const serialized = serializeConversation(convertToLlm(preparation.messagesToSummarize));
-  assert.ok(Buffer.byteLength(serialized, "utf8") < 170_000, "real serialized prompt fits antigravity 180KB cap");
+  assert.ok(
+    Buffer.byteLength(serialized, "utf8") <= ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES,
+    "real serialized prompt fits antigravity budget",
+  );
   assert.ok(Buffer.byteLength(preparation.previousSummary, "utf8") <= 8_050);
   assert.match(
     preparation.messagesToSummarize[0].content,
@@ -237,48 +277,49 @@ test("fitCompactionPreparation bounds antigravity or .pi/setup.json compactPromp
       turnPrefixMessages: [],
     };
     await handlers.session_before_compact({ preparation: customPrep }, { cwd: repo, model: { provider: "openai" } });
-    const customBytes = customPrep.messagesToSummarize.reduce(
-      (sum, msg) => sum + estimateSerializedMessageBytes(msg),
-      0,
-    );
-    assert.ok(customBytes <= 40_000);
+    const customSerialized = serializeConversation(convertToLlm(customPrep.messagesToSummarize));
+    assert.ok(Buffer.byteLength(customSerialized, "utf8") <= 40_000);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
 
-  const marathon = Array.from({ length: 1200 }, (_, i) => ({
-    role: i % 2 === 0 ? "user" : "toolResult",
-    content: [{ type: "text", text: `turn-${i} ${"payload ".repeat(150)}` }],
-  }));
-  const fittedMarathon = fitMessagesToByteBudget(marathon, 24_000);
-  assert.ok(fittedMarathon.reduce((s, m) => s + estimateSerializedMessageBytes(m), 0) <= 24_000);
-  assert.match(JSON.stringify(fittedMarathon), /turn-1199/);
-  assert.equal(
-    buildCompactionPreparation({ messagesToSummarize: [{ role: "user", content: "tiny" }], turnPrefixMessages: [] })
-      .changed,
-    false,
-  );
-  const unchangedTarget = { messagesToSummarize: [{ role: "user", content: "tiny" }], turnPrefixMessages: [] };
-  applyCompactionPreparation(unchangedTarget, buildCompactionPreparation(unchangedTarget));
-  assert.equal(unchangedTarget.messagesToSummarize.length, 1);
+  // Direct fitCompactionPreparation on a marathon conversation bounds real serialized output and keeps the tail.
+  const marathonPrep = {
+    messagesToSummarize: Array.from({ length: 1200 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "toolResult",
+      content: [{ type: "text", text: `turn-${i} ${"payload ".repeat(150)}` }],
+    })),
+    turnPrefixMessages: [],
+  };
+  assert.equal(fitCompactionPreparation(marathonPrep, undefined, 24_000), true);
+  const marathonSerialized = serializeConversation(convertToLlm(marathonPrep.messagesToSummarize as any));
+  assert.ok(Buffer.byteLength(marathonSerialized, "utf8") <= 24_000);
+  assert.match(marathonSerialized, /turn-1199/);
+
+  // Small payload returns false and stays unmodified.
+  const tinyPrep = { messagesToSummarize: [{ role: "user", content: "tiny" }], turnPrefixMessages: [] };
+  assert.equal(fitCompactionPreparation(tinyPrep), false);
+  assert.equal(tinyPrep.messagesToSummarize.length, 1);
+  assert.equal(tinyPrep.messagesToSummarize[0].content, "tiny");
 });
 
-test("auto-compaction guards concurrent calls, defers on running subagents, and retries after error", async () => {
-  const handlers = {};
+test("auto-compaction guards concurrent calls, defers on subagents:started/completed via deps.bus, and retries after error", async () => {
   let clock = 1_000_000;
-  orchestrateContextCap(
-    { on: (event, handler) => (handlers[event] = handler), registerTool: () => {} },
-    { OUTPUTTY_CONTEXT_CAP: "200000" },
-    () => clock,
-  );
+  const bus = createEventBus();
+  const subagents = createSubagentTracker(bus);
+  const { handlers } = loadCompaction({ OUTPUTTY_CONTEXT_CAP: "200000" }, { bus, subagents, now: () => clock });
+  let doneCount = 0;
+  bus.on(OUTPUTTY_EVENTS.COMPACT_DONE, () => {
+    doneCount += 1;
+  });
 
   let compactCalls = 0;
-  let pendingCallback = null;
-  let pendingError = null;
-  const makeCtx = (tokens, cwd = "/tmp/cap-test") => ({
+  let pendingCallback: (() => void) | null = null;
+  let pendingError: ((err: Error) => void) | null = null;
+  const makeCtx = (tokens: number, cwd = "/tmp/cap-test") => ({
     cwd,
     getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
-    compact: (opts) => {
+    compact: (opts: { onComplete: () => void; onError: (err: Error) => void }) => {
       compactCalls++;
       pendingCallback = opts.onComplete;
       pendingError = opts.onError;
@@ -286,35 +327,48 @@ test("auto-compaction guards concurrent calls, defers on running subagents, and 
     ui: { notify: () => {} },
   });
 
-  const runningBranch = [
-    { type: "custom", customType: "subagents:record", data: { id: "r1", status: "running" } },
-    { type: "custom", customType: "subagents:record", data: { id: "r1", status: "completed" } },
-    { type: "custom", customType: "subagents:record", data: { id: "r2", status: "running" } },
-  ];
-  assert.equal(hasRunningSubagents(runningBranch), true);
-  await handlers.agent_settled({}, { ...makeCtx(220_000), sessionManager: { getBranch: () => runningBranch } });
+  // subagents:started defers auto-compaction; subagents:completed resumes it.
+  bus.emit("subagents:started", { id: "r1" });
+  bus.emit("subagents:completed", { id: "r1" });
+  bus.emit("subagents:started", { id: "r2" });
+  assert.equal(subagents.hasActive(), true);
+  await handlers.agent_settled({}, makeCtx(220_000));
   assert.equal(compactCalls, 0);
 
-  // An errored auto-compaction does NOT burn cooldown.
+  bus.emit("subagents:completed", { id: "r2" });
+  assert.equal(subagents.hasActive(), false);
+
+  // An errored auto-compaction respects cooldown instead of spinning every settled turn.
   await handlers.agent_settled({}, makeCtx(220_000));
   assert.equal(compactCalls, 1);
-  pendingError(new Error("transient network failure"));
+  // Concurrent settle while autoCompacting is ignored.
+  await handlers.agent_settled({}, makeCtx(225_000));
+  assert.equal(compactCalls, 1);
+
+  pendingError!(new Error("transient network failure"));
+  assert.equal(doneCount, 1);
   clock += 5_000;
+  await handlers.agent_settled({}, makeCtx(225_000));
+  assert.equal(compactCalls, 1);
+  clock += AUTO_COMPACT_COOLDOWN_MS;
   await handlers.agent_settled({}, makeCtx(225_000));
   assert.equal(compactCalls, 2);
 
   // Successful auto-compaction enforces cooldown, unless usage >= 2 * cap.
-  pendingCallback();
+  pendingCallback!();
+  assert.equal(doneCount, 2);
   clock += 30_000;
   await handlers.agent_settled({}, makeCtx(240_000));
   assert.equal(compactCalls, 2);
   await handlers.agent_settled({}, makeCtx(420_000));
   assert.equal(compactCalls, 3);
-  pendingCallback();
+  pendingCallback!();
+  assert.equal(doneCount, 3);
 
   clock += AUTO_COMPACT_COOLDOWN_MS + 1_000;
   await handlers.agent_settled({}, makeCtx(210_000));
   assert.equal(compactCalls, 4);
+  subagents.dispose();
 });
 
 test(

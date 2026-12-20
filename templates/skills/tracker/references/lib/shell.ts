@@ -1,38 +1,15 @@
-/** Runs commands without a shell, so no argument needs quoting, and returns what they print. */
+/** Runs commands without a shell and prints JSON results. */
 import { execFile, execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { promisify } from "node:util";
 
+type Opts = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding">;
 const execFileAsync = promisify(execFile);
+const BASE = { encoding: "utf8" as const, maxBuffer: 256 * 1024 * 1024 };
 
-/** Runs `command` with `args` and returns its stdout; a failing command throws with its stderr. */
-export function run(
-  command: string,
-  args: readonly string[],
-  options: Omit<ExecFileSyncOptionsWithStringEncoding, "encoding"> = {},
-): string {
-  return execFileSync(command, args, {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-    ...options,
-  });
-}
+export const run = (cmd: string, args: readonly string[], opts: Opts = {}): string =>
+  execFileSync(cmd, args, { ...BASE, stdio: ["ignore", "pipe", "pipe"], ...opts });
 
-/** Runs `command` asynchronously with `args` and resolves to its stdout. */
-export async function runAsync(
-  command: string,
-  args: readonly string[],
-  options: Omit<ExecFileSyncOptionsWithStringEncoding, "encoding"> = {},
-): Promise<string> {
-  const { stdout } = await execFileAsync(command, args, {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    ...options,
-  });
-  return String(stdout);
-}
+export const runAsync = async (cmd: string, args: readonly string[], opts: Opts = {}): Promise<string> =>
+  String((await execFileAsync(cmd, args, { ...BASE, ...opts })).stdout);
 
-/** Prints a script's result as JSON. */
-export function print(result: unknown): void {
-  console.log(JSON.stringify(result, null, 2));
-}
+export const print = (result: unknown): void => console.log(JSON.stringify(result, null, 2));

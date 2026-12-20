@@ -1,440 +1,323 @@
-/**
- * Guards build sessions and shell execution and applies repo-configured `.pi/setup.json` agent models and rules:
- * 1. Refuses inline planning (`read` of `skills/plan/SKILL.md`) once `build` starts, pointing straight at
- *    `skills/herdr/scripts/session.ts plan`.
- * 2. Suppresses `pi-advisor-flow` planning prompts and refuses `ask_advisor` inside build sessions.
- * 3. Caps `oracle` ruling escalations per ticket (`.pi/setup.json` `agents.oracleMaxRulings` or
- *    `OUTPUTTY_MAX_ORACLE_RULINGS`, default `1`, never counting headless `auto` re-planning).
- * 4. Keeps tests, typechecks, linters, formatters, and checks in `bash` (never `bg_run` or masked `|| true`).
- * 5. Injects repo-configured `.pi/setup.json` `models` / `thinking` / `agents.<role>.rules` on `Agent` calls and
- *    shared `agents.rules` into `before_agent_start`.
- */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseShell } from "shell-quote";
 import { buildChildEnv } from "../skills/build/scripts/lib/env.ts";
-import { loadRepoSetup, resolveAgentConfig } from "../skills/build/scripts/lib/setup.ts";
-import { parseUnwrapCommand, worktreeRootOf } from "./lib/shared.ts";
-import { cdTargetOf } from "./symbol-searches.ts";
+import { loadRepoSetup, resolveAgentConfig, type RepoSetup } from "../skills/build/scripts/lib/setup.ts";
+import { OUTPUTTY_EVENTS, type OutputtyDeps } from "./lib/deps.ts";
+import * as sh from "./lib/shared.ts";
+export { isBuildSessionName } from "./lib/shared.ts";
 
-const DEFAULT_MAX_ORACLE_RULINGS = 1;
-
-const HERDR_SESSION_SCRIPT = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "skills",
-  "herdr",
-  "scripts",
-  "session.ts",
-);
-
-export const readsBuildSkill = (pathValue: unknown): boolean =>
-  typeof pathValue === "string" && /(?:^|[\\/])skills[\\/]build[\\/]SKILL\.md$/.test(pathValue);
-
-export const readsPlanSkill = (pathValue: unknown): boolean =>
-  typeof pathValue === "string" && /(?:^|[\\/])skills[\\/]plan[\\/]SKILL\.md$/.test(pathValue);
-
-export function isOracleRulingCall(toolName: string, input: Record<string, unknown>): boolean {
-  if (toolName !== "Agent" || input.subagent_type !== "oracle") return false;
-  const prompt = typeof input.prompt === "string" ? input.prompt : "";
-  return !/\bticket\s+#?\d+\s*,\s*auto\b/i.test(prompt);
-}
-
-export const PLAN_INLINE_REFUSED =
-  "Refused: do not plan inline inside a build session - keep contexts separate. " +
-  `Start a dedicated Herdr planning session right away with: node ${HERDR_SESSION_SCRIPT} plan --slug <slug> --base <branch> --idea "<problem and ticket/PR refs already in context>" ` +
-  "(or --ticket <n> --base <branch>), without investigating diffs, code, or issues in this session first.";
-
-export const ORACLE_RULING_LIMIT_REFUSED =
-  "Refused: oracle ruling budget already used for this ticket. " +
-  "Oracle is a rare last resort (target 0 calls on most tickets, at most 1 batched ruling call per ticket). " +
-  "Fix clear bugs and size/scope additions in this same ticket (blocked.md section 1: add a new kind: layer todo with end-state conditions and update ticket Done when), " +
-  "or file a plain-English `needs-planning` follow-up per blocked.md section 2 and finish this ticket as-is when user input is genuinely required.";
-
-export function getMaxOracleRulings(env: Record<string, string | undefined> = process.env, cwd?: string): number {
-  const configured = cwd ? loadRepoSetup(cwd)?.agents?.oracleMaxRulings : undefined;
-  if (typeof configured === "number" && Number.isSafeInteger(configured) && configured >= 0) return configured;
-  const raw = env.OUTPUTTY_MAX_ORACLE_RULINGS;
-  if (raw === undefined) return DEFAULT_MAX_ORACLE_RULINGS;
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_MAX_ORACLE_RULINGS;
-}
-
-export const BG_RUN_GUIDELINE =
-  "Use bash (not bg_run) for tests, typechecks, linters, formatters, and checks; reserve bg_run for persistent processes such as dev servers or watchers.";
-
-export const BG_TESTS_REFUSED =
-  "Refused: do not run tests or checks as a background task (`bg_run`). " +
-  "Run tests, typechecks, linters, formatters, and checks synchronously in `bash` instead; " +
-  "reserve `bg_run` for persistent processes such as dev servers or watchers.";
-
-const WATCH_OR_SERVER = /(?:^|\s)(?:--watch|-w|watch|dev|serve|storybook|start-server)(?=\s|$)/i;
-const TEST_OR_CHECK_RUNNER =
-  /\b(?:vitest|jest|mocha|ava|pytest|playwright|cypress|rspec|phpunit|tsc|tsgo|eslint|oxlint|biome|prettier|knip|ruff|mypy|pyright|flake8|clippy|shellcheck)\b/i;
-const NODE_TEST = /\bnode\s+(?:[^\n|&;]*\s)?--test\b/i;
-const PKG_TEST_OR_CHECK =
-  /\b(?:pnpm|npm|yarn|bun|deno|cargo|go|uv|poetry)\s+(?:run\s+)?(?:test|tests|test:[a-z0-9:_-]+|check|check:[a-z0-9:_-]+|typecheck|type-check|lint|lint:[a-z0-9:_-]+|format|format:[a-z0-9:_-]+|fmt|verify|vet|ci)\b/i;
-const MASKED_EXIT =
-  /(?:step-check\.(?:ts|mjs)|vitest|tsrs|tsc|oxlint|prettier|knip|pytest|ruff|mypy|pyright|node\s+--test|(?:pnpm|npm|yarn|bun|cargo|go)\s+(?:run\s+)?(?:test|tests|check|typecheck|lint|vet|clippy))[^\n;]*?(?:\|\|\s*(?:true|:)\b|;\s*true\b|\|\s*grep\s+-v\b)/i;
-
-export function isBackgroundTestOrCheckCall(toolName: string, input: Record<string, unknown>): boolean {
-  if (toolName !== "bg_run" || input.isAgent === true) return false;
-  const command = typeof input.command === "string" ? input.command : "";
-  if (!command.trim()) return false;
-  if (WATCH_OR_SERVER.test(command) && !/\s--run\b/.test(command) && !/\bvitest\s+run\b/i.test(command)) return false;
-  return TEST_OR_CHECK_RUNNER.test(command) || NODE_TEST.test(command) || PKG_TEST_OR_CHECK.test(command);
-}
-
-export function rewriteBgRunToolGuidelines(toolGuidelines: Record<string, string[]> | undefined): void {
-  if (!toolGuidelines || !Array.isArray(toolGuidelines.bg_run)) return;
-  let replaced = false;
-  toolGuidelines.bg_run = toolGuidelines.bg_run.map((line) => {
-    if (/use bg_run instead of bash/i.test(line)) {
-      replaced = true;
-      return BG_RUN_GUIDELINE;
-    }
-    return line.replace("for scripts, tests, dev servers", "for scripts, dev servers");
-  });
-  if (!replaced && !toolGuidelines.bg_run.includes(BG_RUN_GUIDELINE)) {
-    toolGuidelines.bg_run.unshift(BG_RUN_GUIDELINE);
-  }
-}
-
-export const isBuildSessionName = (name: unknown): boolean =>
-  typeof name === "string" && /(?:^|-)builder-\d+$/i.test(name.trim());
-
-export const ADVISOR_BUILD_GUIDELINE =
-  "Do not call ask_advisor in a build session: the ticket is already planned; edit one subsystem at a time without whole-ticket upfront investigation.";
-
-export const ADVISOR_IN_BUILD_REFUSED =
-  "Refused: do not call `ask_advisor` inside a build session. " +
-  "The ticket's Solution, Decisions, Done when, and Next files are already the plan - pick the first subsystem, " +
-  "read only the 1-3 files it directly touches, edit, and run its targeted test immediately. " +
-  "Settle routine questions and in-ticket scope additions via blocked.md section 1 (adding a visible layer todo + ticket end-state checks), " +
-  "file a plain-English needs-planning follow-up only when user input is required (blocked.md section 2), or use `oracle` only on cross-cutting HALT/REACHES.";
-
-export const COORDINATOR_SUBAGENT_REFUSED =
-  "Refused: do not spawn a monolithic `review` or `builder` subagent inside a build session. " +
-  'Fan out parallel `Agent({ subagent_type: "reviewer", ... })` calls (one per `.pi/skills/review-<axis>/SKILL.md`) ' +
-  "and end your turn for grouped completion instead of waiting serially on one agent.";
-
-export const BLOCKING_SUBAGENT_WAIT_REFUSED =
-  "Refused: do not call `get_subagent_result` with `wait: true` inside a build session. " +
-  "Background subagents notify automatically on completion; end your turn to receive grouped results, " +
-  "then call `get_subagent_result({ agent_id })` without `wait: true` only when you need the full report.";
-
-export const MASKED_CHECK_REFUSED =
-  "Refused: do not suppress check exit codes or filter errors with `|| true`, `|| :`, `; true`, or `| grep -v`. " +
-  "Fix the failure, run the targeted test file/directory directly, or record verified Base failures honestly.";
-
-export function isDisallowedCoordinatorSubagent(toolName: string, input: Record<string, unknown>): boolean {
-  if (toolName !== "Agent") return false;
-  const kind = typeof input.subagent_type === "string" ? input.subagent_type.trim().toLowerCase() : "";
-  return kind === "review" || kind === "builder";
-}
-
-export const isBlockingSubagentWait = (toolName: string, input: Record<string, unknown>): boolean =>
-  toolName === "get_subagent_result" && input.wait === true;
-
-export const isMaskedCheckCommand = (toolName: string, input: Record<string, unknown>): boolean =>
-  toolName === "bash" && typeof input.command === "string" && MASKED_EXIT.test(input.command);
-
-export function mismatchedSubagentOverrideReason(
-  subagentType: string,
-  requestedModel: unknown,
-  requestedThinking: unknown,
-  configured?: { model?: string; thinking?: string },
-): string {
-  const asked = [requestedModel, requestedThinking].filter(Boolean).join(" / ");
-  const pinned = [configured?.model, configured?.thinking].filter(Boolean).join(" / ");
-  return (
-    `Refused: \`${subagentType}\` is configured in .pi/setup.json as \`${pinned}\` and ignores conflicting overrides (${asked}); ` +
-    "omit `model`/`thinking` or update .pi/setup.json so reported results match actual execution."
+type Rec = Record<string, unknown>;
+type Env = Record<string, string | undefined>;
+type Seg = { delim: string; cmd: string; args: string[] };
+type PromptOpts = { sections?: Record<string, string>; toolGuidelines?: Record<string, string[]> };
+const HERDR = join(dirname(fileURLToPath(import.meta.url)), "../skills/herdr/scripts/session.ts");
+const TODO_K = ["tasks", "steps", "subtasks"];
+const BINS =
+  /^(vitest|jest|mocha|ava|pytest|playwright|cypress|rspec|phpunit|tsc|tsgo|tsrs|eslint|oxlint|biome|prettier|knip|ruff|mypy|pyright|flake8|clippy|shellcheck)$/;
+const PM = /^(pnpm|npm|npx|yarn|bun|bunx|deno|cargo|go|uv|poetry)$/;
+const PKG_CHK = /^(tests?|test:[\w:-]+|(check|lint|format)(:[\w:-]+)?|type-?check|fmt|verify|vet|ci)$/i;
+const VRE = /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|PASS|CLOSED)\b|\/skill:init\s+review\b\.?\s*(`+|\*{1,2})?$/i;
+const TG = /^--(project|filter)(=|$)|^-(k|run)$|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\/\S+/;
+export const BUILD_AUTO_CONTINUE_PROMPT = "No VERDICT: use respond, steer_session rules, continue to VERDICT.";
+export const PLAN_INLINE_REFUSED = `Refused: plan in Herdr: node ${HERDR} plan --slug <slug> --base <branch>.`;
+export const ORACLE_RULING_LIMIT_REFUSED = "Refused: oracle budget used; fix in-ticket (§1) or file follow-up (§2).";
+export const BG_RUN_GUIDELINE = "Use bash (not bg_run) for tests/checks; reserve bg_run for servers/watchers.";
+export const BG_TESTS_REFUSED = "Refused: run tests/checks in bash, not bg_run (servers/watchers only).";
+export const ADVISOR_BUILD_GUIDELINE = "Do not call ask_advisor in a build session; follow the planned ticket.";
+export const ADVISOR_IN_BUILD_REFUSED = "Refused: no ask_advisor in build; follow ticket plan or blocked.md §1-2.";
+export const COORDINATOR_SUBAGENT_REFUSED = "Refused: no review/builder coordinator; fan out parallel reviewer Agents.";
+export const BLOCKING_SUBAGENT_WAIT_REFUSED = "Refused: no wait:true on get_subagent_result; end turn instead.";
+export const MASKED_CHECK_REFUSED = "Refused: do not mask check failures (|| true, ; true, | grep -v).";
+export const FIND_ROOT_REFUSED = "Refused: do not run find across /, ~, /home, /usr, or /opt.";
+export const REVIEWER_GIT_DIFF_REFUSED = "Refused in reviewer: read $TMP_DIR/diffs/*.patch instead of git diff.";
+export const REVIEWER_WHOLE_SUITE_REFUSED = "Refused in reviewer: run targeted tests from $TMP_DIR/brief.md only.";
+export const LAYER_NEEDS_STEPS_REFUSED = "Refused: split active layer into atomic step todos before editing code.";
+export const STEP_MISSING_DOD_REFUSED = "Refused: every step/fix todo requires a concrete Definition of Done.";
+export const STEP_TOO_COARSE_REFUSED = "Refused: step subject bundles comma-separated concerns; split it.";
+export const MERGE_NEEDS_VALIDATOR_REFUSED = "Refused: run independent validator (reviewer) before layer.ts merge.";
+export const PLAN_NEEDS_REVIEWER_REFUSED =
+  "Refused: run an adversarial reviewer (reviewer-neon / reviewer) on the drafted ticket(s) before filing.";
+const BUILD_AUTOMATION = `<build_automation>
+- Treat the ticket as a Goal in a Ralph loop: break every \`kind: "layer"\` into atomic \`kind: "step"\` todos (one feature/wiring/export/fix per step, with tests, \`step-check.ts\`, inline docs, and commit). Review runs as part of validation: have an independent validator (\`reviewer\` / \`reviewer-neon\`) return explicit itemized feedback, add EVERY surviving feedback item to \`mcp__piqado__todo_manage\` as an atomic \`kind: "fix"\` todo under the same task, fix it, and re-validate until \`VERDICT: PASS\`.
+- For any update, refactor, or deletion, proving the new thing works is only half the bar: explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`) — if the old thing still exists, treat it as an automatic failure and delete it before validating.
+- Persist any recurring bug, lint/typecheck trap, dependency, or review rule immediately via \`steer_session({ action: 'add', rule: '...' })\`.
+</build_automation>`;
+const trim = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const isStatic = (v: string) => !/^[$~]|[*?[\]]/.test(v);
+const fmtRules = (r: string[]) => `<repo_agent_rules>\n${r.map((x) => `- ${x}`).join("\n")}\n</repo_agent_rules>`;
+const skillRe = (n: string) => new RegExp(`(^|[\\\\/])skills[\\\\/]${n}[\\\\/]SKILL\\.md$`);
+const extSkill = (p: unknown, c: string | undefined, k: string) =>
+  typeof p === "string" && skillRe(k).test(p) && (!c || resolve(c, p) !== join(resolve(c), "skills", k, "SKILL.md"));
+function parseShellChain(command: string): Seg[] {
+  const flat = command.replace(/\\\r?\n/g, " ");
+  const norm = flat.replace(/'[^']*'|"[^"\\]*(?:\\.[^"\\]*)*"|(?:^|(?<=\s))#[^\r\n]*|\r?\n/g, (m) =>
+    /^['"]/.test(m) ? m : m[0] === "#" ? "" : " ; ",
   );
-}
-
-/** Returns whether an `Agent` call passes a model or thinking override conflicting with `.pi/setup.json`. */
-export function isMismatchedSubagentOverride(toolName: string, input: Record<string, unknown>, cwd?: string): boolean {
-  if (toolName !== "Agent" || !cwd) return false;
-  const subagentType = typeof input.subagent_type === "string" ? input.subagent_type.trim() : "";
-  if (!subagentType) return false;
-  const configured = resolveAgentConfig(loadRepoSetup(cwd), subagentType);
-  const model = typeof input.model === "string" ? input.model.trim() : "";
-  const thinking = typeof input.thinking === "string" ? input.thinking.trim() : "";
-  if (configured.model && model && model !== configured.model) return true;
-  if (configured.thinking && thinking && thinking !== configured.thinking) return true;
-  return false;
-}
-
-function isEditingOwnBuildSkill(pathValue: unknown, cwd: unknown): boolean {
-  if (typeof pathValue !== "string" || typeof cwd !== "string" || !cwd) return false;
-  return resolve(cwd, pathValue) === join(resolve(cwd), "skills", "build", "SKILL.md");
-}
-
-export function suppressAdvisorGuidelinesForBuild(
-  systemPromptOptions: { sections?: Record<string, string>; toolGuidelines?: Record<string, string[]> } | undefined,
-): void {
-  if (!systemPromptOptions) return;
-  if (systemPromptOptions.sections && "advisor_invocation_settings" in systemPromptOptions.sections) {
-    delete systemPromptOptions.sections.advisor_invocation_settings;
-  }
-  if (systemPromptOptions.toolGuidelines && Array.isArray(systemPromptOptions.toolGuidelines.ask_advisor)) {
-    systemPromptOptions.toolGuidelines.ask_advisor = [ADVISOR_BUILD_GUIDELINE];
-  }
-}
-
-function applyAgentSetup(input: Record<string, unknown>, cwd: string): void {
-  const subagentType = typeof input.subagent_type === "string" ? input.subagent_type.trim() : "";
-  if (!subagentType) return;
-  const configured = resolveAgentConfig(loadRepoSetup(cwd), subagentType);
-  if (!input.model && configured.model) input.model = configured.model;
-  if (!input.thinking && configured.thinking) input.thinking = configured.thinking;
-  if (configured.rules.length > 0 && typeof input.prompt === "string" && !input.prompt.includes("<repo_agent_rules>")) {
-    const block = `<repo_agent_rules>\n${configured.rules.map((r) => `- ${r}`).join("\n")}\n</repo_agent_rules>`;
-    input.prompt = `${block}\n\n${input.prompt}`;
-  }
-}
-
-export const FIND_ROOT_REFUSED =
-  "Refused: do not run `find` across `/`, `~`, `/home`, `/usr`, or `/opt` (can hang 20+ minutes on remote mounts). " +
-  "Use repo-local paths, `node_modules/.bin`, `runtimeBin` from `unwrap.ts`, or configured paths in `.pi/setup.json`.";
-
-export const REVIEWER_GIT_DIFF_REFUSED =
-  "Refused inside reviewer: `$TMP_DIR/diffs/*.patch` and `$TMP_DIR/diff.patch` already hold the PR diff; read them via `codemode` instead of re-running `git diff`.";
-
-export const REVIEWER_WHOLE_SUITE_REFUSED =
-  "Refused inside reviewer: do not run unconstrained whole-repo test suites; cite `$TMP_DIR/preflight.md` or pass targeted test file/root paths from `$TMP_DIR/brief.md`.";
-
-export const isRootFindCommand = (toolName: string, input: Record<string, unknown>): boolean =>
-  toolName === "bash" &&
-  typeof input.command === "string" &&
-  /(?:^|[;&|\n(]\s*)find\s+(?:\/(?:\s|$|;|&&|\|)|~(?=\s|$|\/)|\/(?:home|usr|opt)\b)/.test(input.command);
-
-export const isReviewerBranchDiff = (toolName: string, input: Record<string, unknown>): boolean =>
-  toolName === "bash" &&
-  typeof input.command === "string" &&
-  /\bgit\s+(?:-C\s+\S+\s+)?diff\b/.test(input.command) &&
-  !/--(?:name-only|name-status|numstat|stat)\b/.test(input.command);
-
-export const isReviewerWholeSuite = (toolName: string, input: Record<string, unknown>): boolean => {
-  if (toolName !== "bash" || typeof input.command !== "string") return false;
-  const cmd = input.command.trim();
-  if (!/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?tests?\b|\bvitest\s+run\b/i.test(cmd)) return false;
-  if (/--(?:project|filter)\b|\.(?:test|spec)\.[cm]?[jt]sx?|\/(?:__tests__|tests?)\b/i.test(cmd)) return false;
-  return true;
-};
-
-/** Prepends configured runtime/Node/pnpm `PATH` entries to repo `bash` calls unless `PATH=` is already set. */
-export function injectRepoPathIntoCommand(input: Record<string, unknown>, cwd?: string): void {
-  if (!cwd || typeof input.command !== "string" || !input.command.trim()) return;
-  if (/^\s*(?:export\s+)?PATH=/.test(input.command)) return;
-  const targetDir = cdTargetOf(input.command, cwd) ?? cwd;
-  const repoRoot = worktreeRootOf(targetDir) ?? targetDir;
-  const hasRuntime =
-    existsSync(join(repoRoot, ".nvmrc")) ||
-    existsSync(join(repoRoot, ".pi", "setup.json")) ||
-    existsSync(join(repoRoot, "node_modules", ".bin"));
-  if (!hasRuntime) return;
-  const injected = buildChildEnv(repoRoot, { PATH: "" }).PATH;
-  if (!injected) return;
-  const quoted = injected.replace(/"/g, '\\"');
-  input.command = `export PATH="${quoted}:$PATH"\n${input.command}`;
-}
-
-/** Strips accidental leading `#` from piqado/bridge todo IDs so lookup matches cleanly. */
-export function normalizeTodoInput(toolName: string, input: Record<string, unknown>): void {
-  if (toolName !== "todo" && toolName !== "mcp__piqado__todo_manage") return;
-  const cleanId = (val: unknown) => (typeof val === "string" ? val.replace(/^#(?=[A-Za-z0-9_-]+)/, "").trim() : val);
-  if (typeof input.id === "string") input.id = cleanId(input.id);
-  if (typeof input.parentId === "string") input.parentId = cleanId(input.parentId);
-  if (typeof input.parent_id === "string") input.parent_id = cleanId(input.parent_id);
-  for (const listKey of ["blockedBy", "blocked_by", "addBlockedBy", "removeBlockedBy"] as const) {
-    if (Array.isArray(input[listKey])) input[listKey] = (input[listKey] as unknown[]).map(cleanId);
-  }
-  if (Array.isArray(input.updates)) {
-    for (const item of input.updates) {
-      if (item && typeof item === "object" && "id" in item) {
-        (item as Record<string, unknown>).id = cleanId((item as Record<string, unknown>).id);
-      }
-    }
-  }
-}
-
-const TOOL_GUARDS: Array<{
-  buildOnly?: boolean;
-  reviewerOnly?: boolean;
-  match: (toolName: string, input: Record<string, unknown>, cwd?: string) => boolean;
-  reason: string | ((input: Record<string, unknown>, cwd?: string) => string);
-}> = [
-  { match: isRootFindCommand, reason: FIND_ROOT_REFUSED },
-  { reviewerOnly: true, match: isReviewerBranchDiff, reason: REVIEWER_GIT_DIFF_REFUSED },
-  { reviewerOnly: true, match: isReviewerWholeSuite, reason: REVIEWER_WHOLE_SUITE_REFUSED },
-  { match: isBackgroundTestOrCheckCall, reason: BG_TESTS_REFUSED },
-  { match: isMaskedCheckCommand, reason: MASKED_CHECK_REFUSED },
-  {
-    match: isMismatchedSubagentOverride,
-    reason: (input, cwd) => {
-      const role = String(input.subagent_type);
-      const configured = cwd ? resolveAgentConfig(loadRepoSetup(cwd), role) : undefined;
-      return mismatchedSubagentOverrideReason(role, input.model, input.thinking, configured);
-    },
-  },
-  { buildOnly: true, match: (toolName) => toolName === "ask_advisor", reason: ADVISOR_IN_BUILD_REFUSED },
-  { buildOnly: true, match: isDisallowedCoordinatorSubagent, reason: COORDINATOR_SUBAGENT_REFUSED },
-  { buildOnly: true, match: isBlockingSubagentWait, reason: BLOCKING_SUBAGENT_WAIT_REFUSED },
-];
-
-/** CQRS builder-runs service split strictly into read-only `queries` and void-returning `commands`. */
-function createBuilderRunsService(env: Record<string, string | undefined>) {
-  let inBuildSession = false;
-  let inReviewerSession = false;
-  let oracleRulingsInTicket = 0;
-  let activeTicket: string | null = null;
-  const pendingOracleCallIds = new Set<string>();
-
-  const guardDecision = (
-    toolName: string,
-    input: Record<string, unknown>,
-    cwd?: string,
-  ): { block: true; reason: string } | undefined => {
-    for (const guard of TOOL_GUARDS) {
-      if (guard.buildOnly && !inBuildSession) continue;
-      if (guard.reviewerOnly && !inReviewerSession) continue;
-      if (guard.match(toolName, input, cwd)) {
-        return { block: true, reason: typeof guard.reason === "function" ? guard.reason(input, cwd) : guard.reason };
-      }
-    }
-    if (
-      toolName === "read" &&
-      inBuildSession &&
-      readsPlanSkill(input.path) &&
-      !isEditingOwnBuildSkill(input.path, cwd)
-    ) {
-      return { block: true, reason: PLAN_INLINE_REFUSED };
-    }
-    if (isOracleRulingCall(toolName, input) && oracleRulingsInTicket >= getMaxOracleRulings(env, cwd)) {
-      return { block: true, reason: ORACLE_RULING_LIMIT_REFUSED };
-    }
-    return undefined;
+  const segs: Seg[] = [];
+  const toks: string[] = [];
+  const flush = (delim: string) => {
+    const a = toks.splice(0);
+    const i = a.findIndex((t) => !/^([A-Za-z_]\w*=.*|env|command|time|nice)$/.test(t));
+    if (i >= 0) segs.push({ delim, cmd: a[i].split("/").pop()!.toLowerCase(), args: a.slice(i + 1) });
   };
-
-  return {
-    queries: {
-      inBuildSession: () => inBuildSession,
-      guardDecision,
-      shouldEnterBuildFromRead: (toolName: string, input: Record<string, unknown>, cwd?: string) =>
-        toolName === "read" && readsBuildSkill(input.path) && !isEditingOwnBuildSkill(input.path, cwd),
-      unwrapTarget: (toolName: string, input: Record<string, unknown>) =>
-        toolName === "bash" || toolName === "codemode"
-          ? parseUnwrapCommand(toolName === "bash" ? input.command : input.code)
-          : null,
-      isOracleCall: isOracleRulingCall,
-      systemPromptRulesBlock(systemPrompt: unknown, cwd?: string): string | undefined {
-        const rules = cwd ? (loadRepoSetup(cwd)?.agents?.rules ?? []) : [];
-        if (rules.length > 0 && typeof systemPrompt === "string" && !systemPrompt.includes("<repo_agent_rules>")) {
-          return `${systemPrompt}\n\n<repo_agent_rules>\n${rules.map((r: string) => `- ${r}`).join("\n")}\n</repo_agent_rules>`;
-        }
-        return undefined;
-      },
-    },
-    commands: {
-      resetSession(ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined) {
-        const name = ctx?.sessionManager?.getSessionName?.();
-        inBuildSession = isBuildSessionName(name);
-        inReviewerSession = typeof name === "string" && /^review-/i.test(name.trim());
-        oracleRulingsInTicket = 0;
-        activeTicket = null;
-        pendingOracleCallIds.clear();
-      },
-      syncContextFlags(
-        ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined,
-        systemPrompt?: unknown,
-      ) {
-        const name = ctx?.sessionManager?.getSessionName?.();
-        if (isBuildSessionName(name)) inBuildSession = true;
-        if (
-          (typeof name === "string" && /^review-/i.test(name.trim())) ||
-          (typeof systemPrompt === "string" && /You are a read-only .*specialist reviewer/i.test(systemPrompt))
-        ) {
-          inReviewerSession = true;
-        }
-      },
-      enterBuildSession() {
-        inBuildSession = true;
-      },
-      onCompact(ctx: { sessionManager?: { getSessionName?: () => string | undefined } } | undefined) {
-        if (isBuildSessionName(ctx?.sessionManager?.getSessionName?.())) inBuildSession = true;
-        pendingOracleCallIds.clear();
-      },
-      rewriteSystemOptions(systemPromptOptions?: {
-        sections?: Record<string, string>;
-        toolGuidelines?: Record<string, string[]>;
-      }) {
-        rewriteBgRunToolGuidelines(systemPromptOptions?.toolGuidelines);
-        if (inBuildSession) suppressAdvisorGuidelinesForBuild(systemPromptOptions);
-      },
-      applyAgentMetadata(input: Record<string, unknown>, cwd?: string) {
-        if (cwd) applyAgentSetup(input, cwd);
-      },
-      recordUnwrap(target: { ticket: string; isLayer: boolean }) {
-        inBuildSession = true;
-        if (!target.isLayer && target.ticket !== activeTicket) {
-          activeTicket = target.ticket;
-          oracleRulingsInTicket = 0;
-          pendingOracleCallIds.clear();
-        }
-      },
-      reserveOracleSlot(toolCallId: unknown) {
-        oracleRulingsInTicket += 1;
-        if (typeof toolCallId === "string" && toolCallId) pendingOracleCallIds.add(toolCallId);
-      },
-      settleAgentCall(event: { toolName: string; toolCallId?: unknown; isError?: boolean }) {
-        if (event.toolName !== "Agent") return;
-        if (typeof event.toolCallId !== "string" || !pendingOracleCallIds.delete(event.toolCallId)) return;
-        if (event.isError && oracleRulingsInTicket > 0) oracleRulingsInTicket -= 1;
-      },
-    },
+  for (const e of parseShell(norm, (v) => `$${v}`))
+    if (typeof e === "string" || ("op" in e && e.op === "glob")) toks.push(typeof e === "string" ? e : e.pattern);
+    else if ("op" in e && /^(;|&&|\|\||\|&?|&)$/.test(e.op)) flush(e.op);
+  return (flush(""), segs);
+}
+const bashSome = (t: string, i: Rec, fn: (s: Seg, idx: number, all: Seg[]) => boolean) =>
+  t === "bash" && typeof i.command === "string" && parseShellChain(i.command).some(fn);
+function repoRootOf(command: string, cwd: string): string {
+  let dir = cwd;
+  for (const { cmd, args } of parseShellChain(command)) {
+    const i = cmd === "git" ? args.findIndex((a, k) => a === "-C" && args[k + 1] && isStatic(args[k + 1])) : -1;
+    if (cmd === "cd" && args[0] && args[0] !== "-" && isStatic(args[0])) dir = resolve(dir, args[0]);
+    else if (i >= 0 && args.slice(0, i).every((a) => a.startsWith("-"))) dir = resolve(dir, args[i + 1]);
+  }
+  return sh.worktreeRootOf(dir) ?? dir;
+}
+function isChk({ cmd, args }: Seg): boolean {
+  if (BINS.test(cmd)) return true;
+  if (/^(node|tsx)$/.test(cmd) && args.some((a) => /^--test$|(^|\/)step-check\.(ts|mjs)$/.test(a))) return true;
+  const f = PM.test(cmd) ? (/^(run|exec|dlx|x)$/i.test(args[0] ?? "") ? args[1] : args[0]) : "";
+  return Boolean(f && (BINS.test(f.split("/").pop()!.toLowerCase()) || PKG_CHK.test(f)));
+}
+export const hasTerminalBuildVerdict = (s: string) => VRE.test(s.trim().split(/\r?\n/).at(-1)?.trim() ?? "");
+export const readsBuildSkill = (p: unknown): boolean => typeof p === "string" && skillRe("build").test(p);
+export const readsPlanSkill = (p: unknown): boolean => typeof p === "string" && skillRe("plan").test(p);
+export const isOracleRulingCall = (t: string, i: Rec): boolean =>
+  t === "Agent" && i.subagent_type === "oracle" && !/\bticket\s+#?\d+\s*,\s*auto\b/i.test(String(i.prompt ?? ""));
+export function getMaxOracleRulings(env: Env = process.env, cwd?: string, setup?: RepoSetup): number {
+  const c = (setup ?? (cwd ? loadRepoSetup(cwd) : undefined))?.agents?.oracleMaxRulings;
+  if (typeof c === "number" && Number.isSafeInteger(c) && c >= 0) return c;
+  const n = Number(env.OUTPUTTY_MAX_ORACLE_RULINGS ?? NaN);
+  return Number.isSafeInteger(n) && n >= 0 ? n : 1;
+}
+export function isBackgroundTestOrCheckCall(t: string, i: Rec): boolean {
+  const c = t === "bg_run" && i.isAgent !== true && typeof i.command === "string" ? i.command : "";
+  const w = /(^|\s)(--watch|-w|--ui|watch|dev|serve|storybook|start-server)(?=\s|$)/i.test(c);
+  return Boolean(c.trim() && (!w || /\s--run\b|\bvitest\s+run\b/i.test(c)) && parseShellChain(c).some(isChk));
+}
+export function rewriteBgRunToolGuidelines(g: Record<string, string[]> | undefined): void {
+  if (!Array.isArray(g?.bg_run)) return;
+  let hit = false;
+  const sub = (l: string) => l.replace("scripts, tests, dev", "scripts, dev");
+  g.bg_run = g.bg_run.map((l) => (/use bg_run instead of bash/i.test(l) ? ((hit = true), BG_RUN_GUIDELINE) : sub(l)));
+  if (!hit && !g.bg_run.includes(BG_RUN_GUIDELINE)) g.bg_run.unshift(BG_RUN_GUIDELINE);
+}
+export function suppressAdvisorGuidelinesForBuild(o: PromptOpts | undefined): void {
+  if (o?.sections) delete o.sections.advisor_invocation_settings;
+  if (Array.isArray(o?.toolGuidelines?.ask_advisor)) o.toolGuidelines.ask_advisor = [ADVISOR_BUILD_GUIDELINE];
+}
+export const isDisallowedCoordinatorSubagent = (t: string, i: Rec): boolean =>
+  t === "Agent" && /^(review|builder)$/i.test(trim(i.subagent_type));
+export const isBlockingSubagentWait = (t: string, i: Rec): boolean => t === "get_subagent_result" && i.wait === true;
+export const isMaskedCheckCommand = (t: string, i: Rec): boolean =>
+  bashSome(t, i, (s, k, all) => {
+    const n = all[k + 1];
+    if (!n || !isChk(s)) return false;
+    if (s.delim === ";" && n.cmd === "echo") return /^(ok|done|pass)$/i.test(n.args[0] ?? "");
+    if (s.delim === "||" || s.delim === ";") return /^(true|:)$/.test(n.cmd) || (s.delim === "||" && n.cmd === "echo");
+    return /^\|&?$/.test(s.delim) && (/^(tail|head)$/.test(n.cmd) || (n.cmd === "grep" && n.args.includes("-v")));
+  });
+const mismatch = (i: Rec, c: { model?: string; thinking?: string }) =>
+  (["model", "thinking"] as const).some((k) => Boolean(c[k] && trim(i[k]) && trim(i[k]) !== c[k]));
+export function isMismatchedSubagentOverride(t: string, i: Rec, cwd?: string, s?: RepoSetup): boolean {
+  const r = t === "Agent" && (cwd || s) ? trim(i.subagent_type) : "";
+  return Boolean(r && mismatch(i, resolveAgentConfig(s ?? loadRepoSetup(cwd!), r)));
+}
+export const isRootFindCommand = (t: string, i: Rec): boolean =>
+  bashSome(t, i, ({ cmd, args }) => {
+    const p = cmd === "find" ? args.filter((a) => a !== "--" && !/^-([HLP]|O\d+)$/.test(a)) : [];
+    const end = p.findIndex((a) => /^[-!(]/.test(a));
+    return (end < 0 ? p : p.slice(0, end)).some((a) => /^(\/|~\/?|\$\{?HOME\}?|\/(home|usr|opt|etc|var)\/?)$/.test(a));
+  });
+export const isReviewerBranchDiff = (t: string, i: Rec): boolean =>
+  bashSome(t, i, ({ cmd, args }) => {
+    if (cmd !== "git") return false;
+    let k = 0;
+    const val = /^-(C|c|-git-dir|-work-tree|-namespace|-super-prefix|-config-env)$/;
+    while (k < args.length && args[k].startsWith("-")) k += val.test(args[k]) ? 2 : 1;
+    return args[k] === "diff" && !args.slice(k + 1).some((a) => /^--(name-(only|status)|numstat|stat|check)$/.test(a));
+  });
+export const isReviewerWholeSuite = (t: string, i: Rec): boolean =>
+  bashSome(t, i, ({ cmd, args }) => {
+    const pm = PM.test(cmd) && (args[0] === "test" || (args[0] === "run" && args[1] === "test"));
+    const node = /^(node|tsx)$/.test(cmd) && args.includes("--test");
+    const suite = pm || node || cmd === "pytest" || (cmd === "vitest" && args[0] === "run");
+    return suite && !args.some((a) => TG.test(a) || (cmd === "go" && /^\.\/[^.]/.test(a)));
+  });
+export function injectRepoPathIntoCommand(i: Rec, cwd?: string, load: (d: string) => RepoSetup = loadRepoSetup): void {
+  const cmd = typeof i.command === "string" ? i.command : "";
+  if (!cwd || !cmd.trim() || /^\s*(export\s+)?PATH=/.test(cmd)) return;
+  const root = repoRootOf(cmd, cwd);
+  if (![".nvmrc", ".pi/setup.json", "node_modules/.bin"].some((f) => existsSync(join(root, f)))) return;
+  const p = buildChildEnv(root, { PATH: "" }, undefined, load(root)).PATH;
+  if (p) i.command = `export PATH="${p.replace(/([\\"$`])/g, "\\$1")}:$PATH"\n${cmd}`;
+}
+function walkTodos(root: Rec, keys: readonly string[], includeRoot = true): Rec[] {
+  const out: Rec[] = [];
+  const visit = (x: Rec) => {
+    out.push(x);
+    for (const k of keys) if (Array.isArray(x[k])) (x[k] as unknown[]).forEach((c) => sh.isRecord(c) && visit(c));
   };
+  for (const c of !includeRoot && Array.isArray(root.tasks) ? root.tasks : [root]) if (sh.isRecord(c)) visit(c);
+  return out;
+}
+export function normalizeTodoInput(t: string, i: Rec): void {
+  if (!/^(todo|mcp__piqado__todo_manage)$/.test(t)) return;
+  const clean = (v: unknown) => (typeof v === "string" ? v.replace(/^#(?=[A-Za-z0-9_-]+)/, "").trim() : v);
+  const lk = /^(blocked|addBlocked|removeBlocked)By$|^(add_|remove_)?blocked_by$/;
+  for (const r of walkTodos(i, ["updates", ...TODO_K]))
+    for (const [k, v] of Object.entries(r))
+      if (/^(id|parentId|parent_id)$/.test(k) && typeof v === "string") r[k] = clean(v);
+      else if (lk.test(k) && Array.isArray(v)) r[k] = v.map(clean);
+}
+export function validateBuildTodoGranularity(i: Rec): string | undefined {
+  if (String(i.action ?? "") !== "create") return undefined;
+  for (const x of walkTodos(i, TODO_K, false)) {
+    const k = trim(x.kind).toLowerCase();
+    if (k !== "step" && k !== "fix") continue;
+    if (!trim(x.description)) return STEP_MISSING_DOD_REFUSED;
+    if (k === "step" && (trim(x.subject).match(/[^,\s][^,]*/g)?.length ?? 0) >= 3) return STEP_TOO_COARSE_REFUSED;
+  }
+}
+function latestStop(ev: Pick<AgentBeforeSettleEvent, "context"> | undefined, ctx?: Partial<ExtensionContext>) {
+  const c = ev?.context?.contextMessages;
+  const mgr = ctx?.sessionManager as { getBranch?: () => unknown[] } | undefined;
+  const list = Array.isArray(c) && c.length ? c : (mgr?.getBranch?.() ?? []);
+  for (let k = list.length - 1; k >= 0; k--) {
+    const r = list[k] as Rec | undefined;
+    const m = r?.role ? r : r?.type === "message" && sh.isRecord(r.message) ? r.message : undefined;
+    if (m?.role === "assistant") return { text: sh.extractText(m.content).trim(), stopReason: trim(m.stopReason) };
+  }
+  return { text: "" };
 }
 
-/** Refuses inline planning, suppresses advisor re-planning in builds, caps `oracle` rulings, and applies `.pi/setup.json`. */
-export default function orchestrateBuilderRuns(
-  pi: ExtensionAPI,
-  env: Record<string, string | undefined> = process.env,
-): void {
-  const { queries, commands } = createBuilderRunsService(env);
-  pi.on("before_agent_start", (event, ctx) => {
-    commands.syncContextFlags(ctx, event.systemPrompt);
-    commands.rewriteSystemOptions(event.systemPromptOptions as any);
-    const systemPrompt = queries.systemPromptRulesBlock(event.systemPrompt, ctx?.cwd);
-    if (systemPrompt) return { systemPrompt };
+export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
+  const s = { build: false, plan: false, rev: false, pr: false, ui: 0, cmp: false, str: 0 };
+  const t = { r: 0, l: 0, s: 0, d: false, id: null as string | null };
+  const oracles = new Set<string>();
+  const resetT = (id: string | null = null) => (Object.assign(t, { r: 0, l: 0, s: 0, d: false, id }), oracles.clear());
+  const isRev = (n: unknown) => typeof n === "string" && /^review-/i.test(n.trim());
+  const isPlan = (n: unknown) => typeof n === "string" && /(?:^|-)plan-/i.test(n.trim());
+  const sname = (ctx?: Partial<ExtensionContext>) => ctx?.sessionManager?.getSessionName?.();
+  const u1 = deps.bus.on(OUTPUTTY_EVENTS.COMPACT_SCHEDULED, () => (s.cmp = true));
+  const u2 = deps.bus.on(OUTPUTTY_EVENTS.COMPACT_DONE, () => ((s.cmp = false), (s.str = 0)));
+  const sync = (ctx?: Partial<ExtensionContext>, sys?: unknown, user?: unknown) => {
+    const n = sname(ctx);
+    if (sh.isBuildSessionName(n) || /<skill\b[^>]*\bname="build"/i.test(String(user ?? ""))) s.build = true;
+    if (isPlan(n) || /<skill\b[^>]*\bname="plan"/i.test(String(user ?? ""))) s.plan = true;
+    if (isRev(n) || /You are a read-only .*specialist reviewer/i.test(String(sys ?? ""))) s.rev = true;
+  };
+  pi.on("session_start", (_e, ctx) => {
+    const n = sname(ctx);
+    (Object.assign(s, {
+      build: sh.isBuildSessionName(n),
+      plan: isPlan(n),
+      rev: isRev(n),
+      pr: false,
+      ui: 0,
+      cmp: false,
+      str: 0,
+    }),
+      resetT());
   });
-  pi.on("session_start", (_event, ctx) => commands.resetSession(ctx));
-  pi.on("session_compact", (_event, ctx) => commands.onCompact(ctx));
-  pi.on("tool_call", async (event, ctx) => {
-    commands.syncContextFlags(ctx);
-    const input = (event.input ?? {}) as Record<string, unknown>;
-    const cwd = ctx?.cwd;
-    normalizeTodoInput(event.toolName, input);
-
-    const blocked = queries.guardDecision(event.toolName, input, cwd);
-    if (blocked) return blocked;
-
-    if (event.toolName === "bash") injectRepoPathIntoCommand(input, cwd);
-    if (event.toolName === "Agent") commands.applyAgentMetadata(input, cwd);
-    if (queries.shouldEnterBuildFromRead(event.toolName, input, cwd)) {
-      commands.enterBuildSession();
-      return;
-    }
-    const target = queries.unwrapTarget(event.toolName, input);
-    if (target) {
-      commands.recordUnwrap(target);
-      return;
-    }
-    if (queries.isOracleCall(event.toolName, input)) {
-      commands.reserveOracleSlot(event.toolCallId);
-    }
+  pi.on("session_compact", (_e, ctx) => {
+    if (sh.isBuildSessionName(sname(ctx))) s.build = true;
+    (oracles.clear(), (s.cmp = false), (s.str = 0));
   });
-  pi.on("tool_execution_end", async (event) => commands.settleAgentCall(event));
+  pi.on("session_shutdown", () => void (u1?.(), u2?.()));
+  pi.on("before_agent_start", (ev, ctx) => {
+    sync(ctx, ev.systemPrompt, (ev as { prompt?: unknown }).prompt);
+    const opts = ev.systemPromptOptions as PromptOpts | undefined;
+    (rewriteBgRunToolGuidelines(opts?.toolGuidelines), s.build && suppressAdvisorGuidelinesForBuild(opts));
+    if (typeof ev.systemPrompt !== "string") return;
+    const r = ctx?.cwd ? (deps.config.load(ctx.cwd)?.agents?.rules ?? []) : [];
+    const p1 = r.length && !ev.systemPrompt.includes("<repo_agent_rules>") ? `\n\n${fmtRules(r)}` : "";
+    const p2 = s.build && !ev.systemPrompt.includes("<build_automation>") ? `\n\n${BUILD_AUTOMATION}` : "";
+    if (p1 || p2) return { systemPrompt: ev.systemPrompt + p1 + p2 };
+  });
+  pi.on("tool_call", (ev, ctx) => {
+    sync(ctx);
+    const i = (ev.input ?? {}) as Rec;
+    const tool = ev.toolName;
+    const setup = ctx?.cwd ? deps.config.load(ctx.cwd) : undefined;
+    normalizeTodoInput(tool, i);
+    if (s.build && /^(todo|mcp__piqado__todo_manage)$/.test(tool)) {
+      const err = validateBuildTodoGranularity(i);
+      if (err) return { block: true, reason: err };
+      const ks = i.action === "create" ? walkTodos(i, TODO_K, false).map((x) => trim(x.kind).toLowerCase()) : [];
+      ks.forEach((k) => (k === "layer" ? t.l++ : (k === "step" || k === "fix") && t.s++));
+    }
+    const editPath = String(i.path ?? "");
+    const codeEdit = /^(edit|write)$/.test(tool) && !/(^|[\\/])tmp[\\/]/.test(editPath);
+    const draftEdit = /^(edit|write)$/.test(tool) && /(^|[\\/])(tmp|plans)[\\/].*\.md$/i.test(editPath);
+    const role = tool === "Agent" ? trim(i.subagent_type) : "";
+    const isReviewerAgent = /^reviewer(-neon)?$/.test(role);
+    const cfg = role && setup ? resolveAgentConfig(setup, role) : undefined;
+    const oracle = isOracleRulingCall(tool, i);
+    const mrg = s.build && t.d && tool === "bash" && /\blayer\.(ts|mjs)\s+merge\b/.test(String(i.command ?? ""));
+    const planFile =
+      s.plan &&
+      !s.build &&
+      !sh.isSubagentChild(ctx, deps.env) &&
+      !s.pr &&
+      tool === "bash" &&
+      /\btickets\.(ts|mjs)\s+(file|batch)\b/.test(String(i.command ?? ""));
+    const bad = cfg && mismatch(i, cfg) ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}` : "";
+    const refusal =
+      (s.build && t.l > 0 && t.s === 0 && codeEdit && LAYER_NEEDS_STEPS_REFUSED) ||
+      (mrg && MERGE_NEEDS_VALIDATOR_REFUSED) ||
+      (planFile && PLAN_NEEDS_REVIEWER_REFUSED) ||
+      (isRootFindCommand(tool, i) && FIND_ROOT_REFUSED) ||
+      (s.rev && isReviewerBranchDiff(tool, i) && REVIEWER_GIT_DIFF_REFUSED) ||
+      (s.rev && isReviewerWholeSuite(tool, i) && REVIEWER_WHOLE_SUITE_REFUSED) ||
+      (isBackgroundTestOrCheckCall(tool, i) && BG_TESTS_REFUSED) ||
+      (isMaskedCheckCommand(tool, i) && MASKED_CHECK_REFUSED) ||
+      bad ||
+      (s.build && tool === "ask_advisor" && ADVISOR_IN_BUILD_REFUSED) ||
+      (s.build && isDisallowedCoordinatorSubagent(tool, i) && COORDINATOR_SUBAGENT_REFUSED) ||
+      (s.build && isBlockingSubagentWait(tool, i) && BLOCKING_SUBAGENT_WAIT_REFUSED) ||
+      (s.build && tool === "read" && extSkill(i.path, ctx?.cwd, "plan") && PLAN_INLINE_REFUSED) ||
+      (oracle && t.r >= getMaxOracleRulings(deps.env, ctx?.cwd, setup) && ORACLE_RULING_LIMIT_REFUSED);
+    if (refusal) return { block: true, reason: refusal };
+    if (tool === "bash") injectRepoPathIntoCommand(i, ctx?.cwd, (d) => deps.config.load(d));
+    t.d = s.build && codeEdit ? true : isReviewerAgent ? false : t.d;
+    if (s.plan) s.pr = isReviewerAgent ? true : draftEdit ? false : s.pr;
+    if (cfg) {
+      (!i.model && cfg.model && (i.model = cfg.model), !i.thinking && cfg.thinking && (i.thinking = cfg.thinking));
+      if (cfg.rules.length && typeof i.prompt === "string" && !i.prompt.includes("<repo_agent_rules>"))
+        i.prompt = `${fmtRules(cfg.rules)}\n\n${i.prompt}`;
+    }
+    if (tool === "read" && extSkill(i.path, ctx?.cwd, "build")) return void (s.build = true);
+    if (tool === "read" && extSkill(i.path, ctx?.cwd, "plan")) return void (s.plan = true);
+    const u = /^(bash|codemode)$/.test(tool) ? sh.parseUnwrapCommand(tool === "bash" ? i.command : i.code) : null;
+    if (u) return void ((s.build = true), (s.str = 0), !u.isLayer && u.ticket !== t.id && resetT(u.ticket));
+    if (oracle) ((t.r += 1), typeof ev.toolCallId === "string" && ev.toolCallId && oracles.add(ev.toolCallId));
+  });
+  pi.on("tool_execution_end", (e) => {
+    if (e.toolName === "Agent" && oracles.delete(String(e.toolCallId ?? "")) && e.isError && t.r > 0) t.r--;
+  });
+  pi.on("input", (e) => {
+    const txt = typeof e?.text === "string" ? e.text.trim() : "";
+    ((s.str = 0), /^\/skill:build\b/i.test(txt) && (s.build = true), /^\/skill:plan\b/i.test(txt) && (s.plan = true));
+    return { action: "continue" };
+  });
+  pi.on("ui_prompt_start", () => void (s.ui += 1));
+  pi.on("ui_prompt_end", () => void (s.ui = Math.max(0, s.ui - 1)));
+  pi.on("agent_settled", () => void (s.cmp = false));
+  pi.on("agent_before_settle", (ev, ctx) => {
+    sync(ctx);
+    if (!s.build || s.rev || sh.isSubagentChild(ctx, deps.env) || ev.outcome !== "completed" || ev.continue) return;
+    if (ev.context?.pendingMessages?.length || s.ui || s.cmp || s.str >= 6 || deps.subagents.hasActive()) return;
+    const last = latestStop(ev, ctx);
+    if ((last.stopReason && last.stopReason !== "stop") || !last.text || hasTerminalBuildVerdict(last.text)) return;
+    const c = BUILD_AUTO_CONTINUE_PROMPT;
+    const msg = { type: "custom_message" as const, customType: "outputty-build-continue", content: c, display: false };
+    return (s.str++, { entries: [...ev.entries, msg], continue: true });
+  });
 }

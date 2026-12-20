@@ -1,201 +1,94 @@
 #!/usr/bin/env node
-/**
- * Decides how a ticket is built: as a stack or one PR, and the complexity of each layer.
- *
- * Usage: node classify.ts --ticket <n>
- */
-import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
-import { askModel } from "./lib/model-call.ts";
-import { loadRepoSetup, resolveAgentConfig } from "./lib/setup.ts";
-import { ghJson, git, isMain, print } from "./lib/shell.ts";
-
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { cli, commonDir as getCommonDir, ghJson, isMain, print } from "./lib/shell.ts";
+import { pathsIn } from "./lib/ticket-body.ts";
 const RATINGS = ["simple", "standard", "high"] as const;
-const STACK_ABOVE_LINES = 1000;
-const LAYER_LINES = 600;
-const PROMPT = join(dirname(fileURLToPath(import.meta.url)), "classify", "prompt.md");
-
-export interface LayerClassification {
-  title: string;
-  complexity: "simple" | "standard" | "high";
-}
-
-export interface TicketClassification {
-  stack: boolean;
-  lines: number;
-  layers: LayerClassification[];
-  reason?: string;
-  source?: string;
-}
-
-export interface IssueInput {
-  title?: string;
-  body?: string;
-  labels?: Array<{ name: string }>;
-}
-
-/** Throws unless the answer has the classifier's shape. */
-export function assertClassification(answer: any): asserts answer is TicketClassification {
-  if (typeof answer?.stack !== "boolean") throw new Error("classifier: stack must be true or false");
-  if (!Number.isInteger(answer.lines) || answer.lines < 1)
-    throw new Error("classifier: lines must be a positive whole number");
-  if (!Array.isArray(answer.layers) || answer.layers.length === 0)
-    throw new Error("classifier: layers must be a non-empty list");
-  for (const layer of answer.layers) {
-    if (typeof layer?.title !== "string") throw new Error("classifier: each layer needs a title");
-    if (!RATINGS.includes(layer.complexity))
-      throw new Error("classifier: complexity must be one of " + RATINGS.join(", "));
+const [STACK_ABOVE, LAYER_LINES] = [1000, 600];
+export type Complexity = (typeof RATINGS)[number];
+export type LayerClassification = { title: string; complexity: Complexity };
+type L = LayerClassification;
+export type TicketClassification = { stack: boolean; lines: number; layers: L[]; reason?: string; source?: string };
+export type IssueInput = { title?: string; body?: string; labels?: Array<{ name: string }> };
+type Label = { name: string };
+const hardest = (ls: readonly L[]) => RATINGS[Math.max(...ls.map((l) => RATINGS.indexOf(l.complexity)))];
+const wholeOf = (ls: readonly L[]) => [{ title: "whole ticket", complexity: hardest(ls) }];
+const err = (m: string) => new Error(`classifier: ${m}`);
+export function assertClassification(a: any): asserts a is TicketClassification {
+  if (typeof a?.stack !== "boolean") throw err("stack must be true or false");
+  if (!Number.isInteger(a.lines) || a.lines < 1) throw err("lines must be a positive whole number");
+  if (!Array.isArray(a.layers) || !a.layers.length) throw err("layers must be a non-empty list");
+  for (const l of a.layers) {
+    if (typeof l?.title !== "string") throw err("each layer needs a title");
+    if (!RATINGS.includes(l.complexity)) throw err(`complexity must be one of ${RATINGS.join(", ")}`);
   }
-  if (!answer.stack && answer.layers.length !== 1)
-    throw new Error("classifier: a ticket that is not stacked has one layer");
+  if (!a.stack && a.layers.length !== 1) throw err("a ticket that is not stacked has one layer");
 }
-
-function hardestOf(layers: readonly LayerClassification[]): LayerClassification["complexity"] {
-  return RATINGS[Math.max(...layers.map((layer) => RATINGS.indexOf(layer.complexity)))];
-}
-
-function mergeLayers(layers: readonly LayerClassification[], count: number): LayerClassification[] {
-  const size = Math.ceil(layers.length / count);
-  return Array.from({ length: Math.ceil(layers.length / size) }, (_, index) => {
-    const group = layers.slice(index * size, (index + 1) * size);
-    return { title: group.map((layer) => layer.title).join("; "), complexity: hardestOf(group) };
+export function applySize(a: TicketClassification, labels: readonly Label[]): TicketClassification {
+  if (labels.some((l) => l.name === "stack")) return a;
+  if (a.lines <= STACK_ABOVE) return { ...a, stack: false, layers: wholeOf(a.layers) };
+  const most = Math.ceil(a.lines / LAYER_LINES);
+  if (a.layers.length <= most) return a;
+  const sz = Math.ceil(a.layers.length / most);
+  const layers = Array.from({ length: Math.ceil(a.layers.length / sz) }, (_, i) => {
+    const g = a.layers.slice(i * sz, (i + 1) * sz);
+    return { title: g.map((l) => l.title).join("; "), complexity: hardest(g) };
   });
+  return { ...a, layers };
 }
-
-/** The size rule over the classifier's answer. */
-export function applySize(answer: TicketClassification, labels: ReadonlyArray<{ name: string }>): TicketClassification {
-  if (labels.some((label) => label.name === "stack")) return answer;
-  if (answer.lines <= STACK_ABOVE_LINES)
-    return { ...answer, stack: false, layers: [{ title: "whole ticket", complexity: hardestOf(answer.layers) }] };
-  const most = Math.ceil(answer.lines / LAYER_LINES);
-  if (answer.layers.length <= most) return answer;
-  return { ...answer, layers: mergeLayers(answer.layers, most) };
+export function applyLabels(a: TicketClassification, labels: readonly Label[]): TicketClassification {
+  const names = new Set(labels.map((l) => l.name));
+  const res: TicketClassification = { ...a, source: a.source ?? "classifier" };
+  if (names.has("no-stack")) Object.assign(res, { stack: false, layers: wholeOf(a.layers), source: "label no-stack" });
+  if (names.has("stack")) Object.assign(res, { stack: true, source: "label stack" });
+  if (names.has("high")) res.layers = res.layers.map((l) => ({ ...l, complexity: "high" }));
+  return res;
 }
-
-/** Appends one classification to `<git common dir>/outputty-feed/classify.jsonl`. */
-export function recordClassification(
-  commonDir: string,
-  ticket: number | string,
-  result: TicketClassification,
-  at: string,
-): void {
-  const dir = join(commonDir, "outputty-feed");
-  mkdirSync(dir, { recursive: true });
-  const line = {
-    at,
-    ticket: Number(ticket),
-    stack: result.stack,
-    lines: result.lines,
-    layers: result.layers.map((layer) => layer.complexity),
-    source: result.source,
-  };
-  appendFileSync(join(dir, "classify.jsonl"), JSON.stringify(line) + "\n");
+export function recordClassification(dir: string, ticket: number | string, r: TicketClassification, at: string): void {
+  const out = join(dir, "outputty-feed");
+  mkdirSync(out, { recursive: true });
+  const layers = r.layers.map((l) => l.complexity);
+  const row = { at, ticket: Number(ticket), stack: r.stack, lines: r.lines, layers, source: r.source };
+  appendFileSync(join(out, "classify.jsonl"), JSON.stringify(row) + "\n");
 }
-
-/** The user's labels over the classifier's answer: `stack` and `no-stack` set the stack, `high` rates every layer high. */
-export function applyLabels(
-  answer: TicketClassification,
-  labels: ReadonlyArray<{ name: string }>,
-): TicketClassification {
-  const names = labels.map((label) => label.name);
-  const result: TicketClassification = { ...answer, source: "classifier" };
-  const hardest = hardestOf(answer.layers);
-  if (names.includes("no-stack"))
-    Object.assign(result, {
-      stack: false,
-      layers: [{ title: "whole ticket", complexity: hardest }],
-      source: "label no-stack",
-    });
-  if (names.includes("stack")) Object.assign(result, { stack: true, source: "label stack" });
-  if (names.includes("high")) result.layers = result.layers.map((layer) => ({ ...layer, complexity: "high" }));
-  return result;
+export function finalizeClassification(draft: unknown, ticket: number | string, labels: readonly Label[], dir: string) {
+  assertClassification(draft);
+  const res = applyLabels(applySize(draft, labels), labels);
+  assertClassification(res);
+  recordClassification(dir, ticket, res, new Date().toISOString());
+  return res;
 }
-
-/** Returns a stable digest of a ticket's title, body, and label names for classification caching. */
-export function issueDigest(issue: IssueInput): string {
-  const labels = (issue.labels ?? []).map((label) => label.name).sort();
-  return createHash("sha256")
-    .update(JSON.stringify({ title: issue.title ?? "", body: issue.body ?? "", labels }))
-    .digest("hex")
-    .slice(0, 16);
-}
-
-/** Reads a cached classification for `ticket` when its `digest` matches the recorded one. */
-export function readCachedClassification(
-  commonDir: string,
-  ticket: number | string,
-  digest: string,
-): TicketClassification | null {
-  const file = join(commonDir, "outputty-feed", "classify-cache", `${Number(ticket)}.json`);
-  if (!existsSync(file)) return null;
-  try {
-    const cached = JSON.parse(readFileSync(file, "utf8")) as { digest?: string; result?: unknown };
-    if (cached?.digest !== digest || !cached?.result) return null;
-    assertClassification(cached.result);
-    return cached.result;
-  } catch {
-    return null;
+function sectionBullets(body: string, heading: RegExp): string[] {
+  const lines = body.split(/\r?\n/);
+  const [start, items] = [lines.findIndex((l) => heading.test(l.trim())), [] as string[]];
+  for (let i = start + 1; start >= 0 && i < lines.length && !/^#{1,3}\s/.test(lines[i].trim()); i++) {
+    const m = /^(?:[-*]|\d+\.)\s+(.+)/.exec(lines[i].trim());
+    if (m) items.push(m[1].trim());
   }
+  return items;
 }
-
-function writeCachedClassification(
-  commonDir: string,
-  ticket: number | string,
-  digest: string,
-  result: TicketClassification,
-): void {
-  const dir = join(commonDir, "outputty-feed", "classify-cache");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${Number(ticket)}.json`), JSON.stringify({ digest, result }));
+type ClassifyOpts = { ticket: number | string; issue: IssueInput; commonDir: string };
+export function classifyIssue({ ticket, issue, commonDir }: ClassifyOpts): TicketClassification {
+  const [body, labels] = [issue.body ?? "", issue.labels ?? []];
+  const names = new Set(labels.map((l) => l.name));
+  const stamped = /^\s*(?:[-*]\s*)?(?:\*\*)?Complexity(?:\*\*)?:\s*`?(simple|standard|high)`?\b/im.exec(body);
+  const c = (stamped?.[1].toLowerCase() as Complexity | undefined) ?? "standard";
+  const META = /^(?:\*\*)?(?:Files|Base|Drafted against|Complexity|Gating|Estimated Lines|Lines)(?:\*\*)?:/i;
+  const next = sectionBullets(body, /^#{1,3}\s*Next\b/i).filter((l) => !META.test(l));
+  const files = Math.max(pathsIn(body).length, sectionBullets(body, /^(?:#{1,3}\s*)?Files\s*:?$/i).length);
+  const exp = /^\s*(?:[-*]\s*)?(?:Estimated\s+)?Lines:\s*`?(\d+)`?/im.exec(body);
+  const est = files ? Math.max(50, files * 120) : next.length ? Math.max(50, next.length * 150) : 200;
+  const lines = exp ? Math.max(1, Number(exp[1])) : est;
+  const stack = (names.has("stack") || lines > STACK_ABOVE) && !names.has("no-stack");
+  const n = Math.max(2, Math.ceil(lines / LAYER_LINES));
+  const titles = next.length >= 2 ? next : Array.from({ length: n }, (_, i) => `Layer ${i + 1}`);
+  const layers = (stack ? titles : ["whole ticket"]).map((title) => ({ title, complexity: c }));
+  const reason = stamped ? `ticket metadata Complexity: ${c}` : `heuristic (${files} files, ~${lines} lines)`;
+  const draft = { stack, lines, layers, reason, source: stamped ? "metadata" : "heuristic" };
+  return finalizeClassification(draft, ticket, labels, commonDir);
 }
-
-/** Classifies one already-fetched GitHub issue and caches/records the result. */
-export function classifyIssue({
-  ticket,
-  issue,
-  commonDir,
-  ask = askModel,
-}: {
-  ticket: number | string;
-  issue: IssueInput;
-  commonDir: string;
-  ask?: (prompt: string, options?: { model?: string; cwd?: string }) => unknown;
-}): TicketClassification {
-  const labels = issue.labels ?? [];
-  const labelNames = labels.map((label) => label.name);
-  if (labelNames.includes("no-stack") && labelNames.includes("high")) {
-    const deterministic: TicketClassification = {
-      stack: false,
-      lines: 1,
-      layers: [{ title: "whole ticket", complexity: "high" }],
-      reason: "labels no-stack and high determine one high-complexity PR",
-      source: "label no-stack",
-    };
-    recordClassification(commonDir, ticket, deterministic, new Date().toISOString());
-    return deterministic;
-  }
-  const digest = issueDigest(issue);
-  const cached = readCachedClassification(commonDir, ticket, digest);
-  if (cached) return { ...cached, source: "cache" };
-
-  const repoRoot = dirname(commonDir);
-  const setup = loadRepoSetup(repoRoot);
-  const classifierModel = resolveAgentConfig(setup, "classifier").model;
-  const prompt = [readFileSync(PROMPT, "utf8"), "## Ticket " + ticket + ": " + issue.title, issue.body].join("\n\n");
-  const answer = ask(prompt, { model: classifierModel, cwd: repoRoot });
-  assertClassification(answer);
-  const result = applyLabels(applySize(answer, labels), labels);
-  writeCachedClassification(commonDir, ticket, digest, result);
-  recordClassification(commonDir, ticket, result, new Date().toISOString());
-  return result;
-}
-
 if (isMain(import.meta.url)) {
-  const { values } = parseArgs({ options: { ticket: { type: "string" } } });
+  const { values } = cli("ticket");
   const issue = ghJson<IssueInput>(["issue", "view", String(values.ticket), "--json", "title,body,labels"]);
-  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  print(classifyIssue({ ticket: values.ticket ?? "", issue, commonDir: common }));
+  print(classifyIssue({ ticket: values.ticket ?? "", issue, commonDir: getCommonDir() }));
 }

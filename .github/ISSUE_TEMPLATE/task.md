@@ -6,61 +6,37 @@ labels: ready
 
 ## Problem
 
-<One short paragraph: what happens today, why it is wrong, and what needs to happen instead, then the goals as a list. Define each term at first use.>
-
-<Today, shown end to end: the call, its real input and its real output, or the test that shows it, by path and test name. For a new feature, what the user cannot do today.>
-
-```lang
-<the exact call that runs today>
-```
-
-```json
-<the real input it ran against>
-```
-
-```json
-<the real output or error it produced>
-```
+<The goal in one or two sentences: what changes for the user, and why. Only what the repo and prd.md / trd.md / glossary.md do not already say.>
 
 ## Assumptions
 
-<List only open questions here; a ticket with any carries `needs-planning` instead of `ready`, and stops after this heading.>
+<Open questions only; a ticket with any carries `needs-planning` instead of `ready`. Otherwise "None".>
 
 ## Solution
 
-<The end state, not how to build it: the inputs that change and the outputs once built; for a new feature, the inputs, the expected outputs and the call the user writes. Real values throughout. No file, symbol, seam or internal step.>
+<The user's program once this ships, run as is, with its real output.>
 
 ```lang
 <the call the user writes once this ships>
 ```
 
-```json
-<its input>
-```
+### Done when
 
-```json
-<its output once built>
-```
+<First, the Solution's program run as the user would, printing the output shown. Then every requirement as one runnable check (never prose-only) that fails on Base today and passes after. For any update, replacement, refactor, or deletion, proving the new thing works is only half the bar - existence of the old thing is an automatic failure: include runnable checks proving deleted files are gone (`test ! -e <old-path>`), old symbols, flags/configs, AND underlying mechanisms return 0 matches repo-wide (`rg -n '<old-symbols-and-mechanisms>' <src-root>`), and real callers use the replacement. This list is the builder's whole bar.>
 
-### How to validate
+- `<command>` prints `<expected output>`.
+- `<test ! -e old/path && ! rg -n 'oldSymbol|oldMechanism' src/>` exits 0 (required for any update, refactor, or deletion).
 
-<Freeform, led by the example a human would write: given these inputs or conditions, this happens, or does not. A Haiku or Sonnet session runs it in minutes.
+### Decisions
 
-- A state that breaks the app only when several parts line up: its inputs, and a flowchart of how to reach it.
-- A number such as time, memory or throughput: the exact script that measures it.>
+<Only the rulings the code and prd.md / trd.md / glossary.md do not settle: an edge case's outcome, a convention, what stays out of scope. "None" when there are none.>
 
 ## Attempted
 
-<"None", or each attempt: the PR, the code as written and the one-line reason it failed or was reverted.>
+<"None", or one line per approach ruled out and why.>
 
 ## Next
 
-### Implementation criteria
-
-<One checkable case per line, each with the case that fails before the build and passes after it, outcomes only: no file, symbol, seam, layer plan, library pick or count of call sites, files or tests; only a condition whose failure makes the ticket inadmissible.>
-
-- `<command>` prints `<expected output>`.
-- Gating: `none`, or `<FLAG_NAME>`.
-- Complexity: `simple`, `standard` or `high`.
+- Files: `<path>`, where the change lands; a hint, not a script.
 - Base: `main`, or `prototype/<name>` - the branch on GitHub the build starts from.
-- Drafted against: the `main` commit the plan read, from `git rev-parse origin/main`.
+- Drafted against: the Base commit the plan ran its checks on, from `git rev-parse origin/<base>`.

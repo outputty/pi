@@ -445,6 +445,55 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
     );
   });
 
+  test("refactor/replacement tickets are refused ready without runnable old-code deletion checks", async () => {
+    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const baseRefactor = (doneWhen: string) =>
+      `## Problem\n\nDecouple plugin engine and dissolve dual-stack splice bridge.\n\n## Assumptions\n\nNone\n\n## Solution\n\nNew classless stack.\n\n### Done when\n\n${doneWhen}\n\n## Next\n\n- Base: \`main\`\n`;
+    // Positive-only checks or prose promises cannot file a refactor ticket as ready.
+    assert.throws(
+      () => ticket.labelFor(baseRefactor("- `pnpm test` exits 0.\n- Net LOC decreases by >= 1000.")),
+      /old-code deletion \/ non-existence checks/,
+    );
+    assert.throws(
+      () =>
+        ticket.labelFor(
+          "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `rg -n 'createPluginSystem' src/` returns 1 match.\n",
+          "Replace legacy fluent API with wrapper",
+        ),
+      /old-code deletion \/ non-existence checks/,
+    );
+    // General updates/switches/deletions of existing config, flags, handlers, or code also require old-thing-is-gone checks.
+    assert.throws(
+      () =>
+        ticket.labelFor(
+          "## Problem\n\nUpdate config format from outputty.json to setup.json.\n\n## Assumptions\n\nNone\n\n## Solution\n\nsetup.json loads.\n\n### Done when\n\n- `pnpm test` exits 0.\n",
+        ),
+      /old-code deletion \/ non-existence checks/,
+    );
+    assert.equal(
+      ticket.labelFor(
+        "## Problem\n\nUpdate config format from outputty.json to setup.json.\n\n## Assumptions\n\nNone\n\n## Solution\n\nsetup.json loads.\n\n### Done when\n\n- `pnpm test` exits 0.\n- `rg -n 'outputty\\.json' src/` returns 0 matches.\n",
+      ),
+      "ready",
+    );
+    assert.equal(ticket.labelFor(baseRefactor("- `test ! -e src/plugins/old-stack.ts` exits 0.")), "ready");
+    assert.equal(
+      ticket.labelFor(baseRefactor("- `rg -n 'AsyncLocalStorage|PluginStack' src/` returns 0 matches.")),
+      "ready",
+    );
+    assert.equal(ticket.labelFor(baseRefactor("- `! rg -n 'legacyBridge' src/` exits 0.")), "ready");
+    // Open questions still file needs-planning, and non-refactor UI bugs mentioning "delete" are not falsely flagged.
+    assert.equal(
+      ticket.labelFor(baseRefactor("- `pnpm test` exits 0.").replace("None", "- Keep option A or B?")),
+      "needs-planning",
+    );
+    assert.equal(
+      ticket.labelFor(
+        "## Problem\n\nFix delete button crash in user settings.\n\n## Assumptions\n\nNone\n\n## Solution\n\nClicking delete succeeds.\n\n### Done when\n\n- `pnpm test` exits 0.\n",
+      ),
+      "ready",
+    );
+  });
   test("show me tickets lists the features with a buildable ticket now, the most buildable first", async () => {
     const order = await load(join(TRACKER, "lib/order.ts"));
     const tickets = [
@@ -622,60 +671,115 @@ describe("the build classifies a ticket", () => {
     );
   });
 
-  test("model-call parses JSON through prose and builds stateless CLI args without hardcoding models", async () => {
-    const call = await load(join(BUILD, "lib/model-call.ts"));
-    assert.deepEqual(call.parseAnswer('Sure:\n```json\n{"verdict":"PASS","findings":[]}\n```'), {
-      verdict: "PASS",
-      findings: [],
-    });
-    assert.throws(() => call.parseAnswer("not json at all"), /no JSON object/);
-    assert.equal(call.buildModelArgs({ promptFile: "/tmp/p.md" }).includes("--model"), false);
-    const withModel = call.buildModelArgs({ model: "openai/gpt-5", promptFile: "/tmp/p.md" });
-    assert.ok(withModel.includes("--model") && withModel.includes("openai/gpt-5"));
-  });
-
-  test("classifyIssue caches by ticket digest, reads .pi/setup.json models.classifier, and skips on deterministic labels", async () => {
+  test("classifyIssue deterministically classifies from metadata, labels, and file/line heuristics and logs to classify.jsonl", async () => {
     const { classifyIssue } = await load(join(BUILD, "classify.ts"));
-    const base = mkdtempSync(join(tmpdir(), "classify-cache-"));
+    const base = mkdtempSync(join(tmpdir(), "classify-det-"));
     const commonDir = join(base, ".git");
-    mkdirSync(join(base, ".pi"), { recursive: true });
-    writeFileSync(join(base, ".pi", "setup.json"), JSON.stringify({ models: { classifier: "openai/gpt-5-mini" } }));
 
-    let calls = 0;
-    let seenModel;
-    const fakeAsk = (_prompt, opts) => {
-      calls++;
-      seenModel = opts?.model;
-      return {
-        stack: true,
-        lines: 1500,
-        layers: [
-          { title: "L1", complexity: "standard" },
-          { title: "L2", complexity: "high" },
-        ],
-        reason: "two layers",
-      };
-    };
-    const issue = { title: "Refactor X", body: "Change A and B", labels: [{ name: "stack" }] };
-    const first = classifyIssue({ ticket: 99, issue, commonDir, ask: fakeAsk });
-    const second = classifyIssue({ ticket: 99, issue, commonDir, ask: fakeAsk });
-    assert.equal(calls, 1);
-    assert.equal(seenModel, "openai/gpt-5-mini");
-    assert.equal(first.stack, true);
-    assert.equal(second.source, "cache");
-    assert.deepEqual(second.layers, first.layers);
-
-    classifyIssue({ ticket: 99, issue: { ...issue, body: "Changed body" }, commonDir, ask: fakeAsk });
-    assert.equal(calls, 2);
-
-    const fast = classifyIssue({
-      ticket: 100,
-      issue: { title: "Small high", body: "...", labels: [{ name: "no-stack" }, { name: "high" }] },
+    // Ticket body Complexity metadata sets complexity with source "metadata".
+    const stamped = classifyIssue({
+      ticket: 98,
+      issue: {
+        title: "Tighten check",
+        body: "- **Complexity**: `simple`\n\n## Files\n- `src/a.ts`\n- `src/b.ts`\n",
+        labels: [],
+      },
       commonDir,
-      ask: fakeAsk,
     });
-    assert.equal(calls, 2);
-    assert.deepEqual([fast.stack, fast.layers[0].complexity], [false, "high"]);
+    assert.equal(stamped.stack, false);
+    assert.equal(stamped.lines, 240);
+    assert.equal(stamped.source, "metadata");
+    assert.deepEqual(stamped.layers, [{ title: "whole ticket", complexity: "simple" }]);
+
+    // Without metadata, file/line heuristic estimates lines and splits large tickets across Next bullets.
+    const large = classifyIssue({
+      ticket: 99,
+      issue: {
+        title: "Refactor pipeline",
+        body: [
+          "- Estimated Lines: `1500`",
+          "",
+          "## Next",
+          "- Layer one: extract parser",
+          "- Layer two: wire runtime",
+          "- Layer three: migrate callers",
+        ].join("\n"),
+        labels: [],
+      },
+      commonDir,
+    });
+    assert.equal(large.stack, true);
+    assert.equal(large.lines, 1500);
+    assert.equal(large.source, "heuristic");
+    assert.deepEqual(large.layers, [
+      { title: "Layer one: extract parser", complexity: "standard" },
+      { title: "Layer two: wire runtime", complexity: "standard" },
+      { title: "Layer three: migrate callers", complexity: "standard" },
+    ]);
+
+    // `stack` label forces stacked layers even on small tickets; `no-stack` + `high` override size and metadata.
+    const forcedStack = classifyIssue({
+      ticket: 100,
+      issue: {
+        title: "Small stacked",
+        body: "Change A and B\n\n## Next\n- Part 1\n- Part 2\n",
+        labels: [{ name: "stack" }],
+      },
+      commonDir,
+    });
+    assert.equal(forcedStack.stack, true);
+    assert.equal(forcedStack.source, "label stack");
+    assert.deepEqual(forcedStack.layers, [
+      { title: "Part 1", complexity: "standard" },
+      { title: "Part 2", complexity: "standard" },
+    ]);
+
+    // Metadata bullets under ## Next (Files/Base/Drafted against) are never mistaken for stack layer titles.
+    const metaOnlyNext = classifyIssue({
+      ticket: 102,
+      issue: {
+        title: "Collapse engines",
+        body: "- Estimated Lines: `1400`\n\n## Next\n- Files: `src/a.ts`, `src/b.ts`\n- Base: `feature/x`\n- Drafted against: `abc1234`\n",
+        labels: [{ name: "stack" }],
+      },
+      commonDir,
+    });
+    assert.deepEqual(
+      metaOnlyNext.layers.map((l) => l.title),
+      ["Layer 1", "Layer 2", "Layer 3"],
+    );
+    // `--help` on build scripts prints usage cleanly instead of crashing with ERR_PARSE_ARGS_UNKNOWN_OPTION.
+    const helpOut = execFileSync("node", [join(BUILD, "layer.ts"), "--help"], { encoding: "utf8" });
+    assert.match(helpOut, /usage: layer\.ts/);
+
+    const collapsedHigh = classifyIssue({
+      ticket: 101,
+      issue: {
+        title: "Big but single high-risk PR",
+        body: "Complexity: simple\nLines: 2000\n",
+        labels: [{ name: "no-stack" }, { name: "high" }],
+      },
+      commonDir,
+    });
+    assert.equal(collapsedHigh.stack, false);
+    assert.equal(collapsedHigh.source, "label no-stack");
+    assert.deepEqual(collapsedHigh.layers, [{ title: "whole ticket", complexity: "high" }]);
+
+    // Every deterministic classification is appended to <commonDir>/outputty-feed/classify.jsonl.
+    const logged = readFileSync(join(commonDir, "outputty-feed", "classify.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      logged.map((row) => [row.ticket, row.stack, row.source, row.layers]),
+      [
+        [98, false, "metadata", ["simple"]],
+        [99, true, "heuristic", ["standard", "standard", "standard"]],
+        [100, true, "label stack", ["standard", "standard"]],
+        [102, true, "label stack", ["standard", "standard", "standard"]],
+        [101, false, "label no-stack", ["high"]],
+      ],
+    );
   });
 
   test("unwrap stops on stale drift and otherwise classifies and creates the ticket worktree", () => {
@@ -687,6 +791,16 @@ describe("the build classifies a ticket", () => {
     git(dir, "config", "user.email", "t@example.com");
     git(dir, "config", "user.name", "t");
     git(dir, "remote", "add", "origin", origin);
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    writeFileSync(
+      join(dir, ".pi/setup.json"),
+      JSON.stringify({
+        ecosystem: "typescript",
+        sourceRoots: ["src/"],
+        worktree: { link: ["node_modules"] },
+        checks: { typecheck: ["tsc --noEmit"] },
+      }),
+    );
     mkdirSync(join(dir, "src"));
     writeFileSync(join(dir, "src/app.ts"), "export const v = 1;\n");
     git(dir, "add", "-A");
@@ -725,6 +839,8 @@ describe("the build classifies a ticket", () => {
       ),
     );
     assert.equal(unwrapped.stale, false);
+    assert.equal(unwrapped.ecosystem, "typescript");
+    assert.equal(unwrapped.configSource, "config");
     assert.equal(unwrapped.classification.stack, false);
     assert.ok(existsSync(unwrapped.worktree));
     assert.match(unwrapped.worktree, /\.worktrees\/ticket-42$/);
@@ -744,6 +860,40 @@ describe("the build classifies a ticket", () => {
   test("step-check.ts collects dirty files and affected tsconfig projects cleanly", async () => {
     const stepCheck = await load(join(BUILD, "step-check.ts"));
     const { dir, git } = tempRepo();
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    mkdirSync(join(dir, "node_modules/.bin"), { recursive: true });
+    const logFile = join(dir, ".git", "step-check.log");
+    const makeBin = (name: string, script: string) => {
+      const p = join(dir, "node_modules/.bin", name);
+      writeFileSync(p, `#!/usr/bin/env node\n${script}\n`);
+      chmodSync(p, 0o755);
+    };
+    makeBin(
+      "fake-lint",
+      `require("node:fs").appendFileSync(${JSON.stringify(logFile)}, "lint:" + process.argv.slice(2).join(",") + "\\n");`,
+    );
+    makeBin(
+      "fake-tsc",
+      `require("node:fs").appendFileSync(${JSON.stringify(logFile)}, "tsc:" + process.argv.slice(2).join(",") + "\\n");`,
+    );
+    writeFileSync(
+      join(dir, ".pi/setup.json"),
+      JSON.stringify({
+        ecosystem: "typescript",
+        env: { pathPrepend: ["node_modules/.bin"], node: true },
+        sourceRoots: ["src/"],
+        lintExtensions: [".ts", ".tsx"],
+        typecheckExtensions: [".ts", ".tsx"],
+        checks: {
+          lint: "fake-lint {files}",
+          typecheck: ["fake-tsc --noEmit"],
+        },
+      }),
+    );
+    writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+    git("add", ".pi/setup.json", ".gitignore");
+    git("commit", "-q", "-m", "setup");
+
     writeFileSync(join(dir, "tsconfig.json"), "{}");
     writeFileSync(join(dir, "tsconfig.test.json"), "{}");
     mkdirSync(join(dir, "src"), { recursive: true });
@@ -755,6 +905,7 @@ describe("the build classifies a ticket", () => {
     assert.deepEqual(stepCheck.affectedTsProjects(dir, dirty).sort(), ["tsconfig.json", "tsconfig.test.json"]);
     const summary = stepCheck.runStepCheck({ cwd: dir });
     assert.equal(summary.ok, true);
+    assert.equal(summary.linted, true);
     assert.equal(summary.typechecked, true);
     git("status", "--short");
 
@@ -771,6 +922,9 @@ describe("the build classifies a ticket", () => {
     assert.deepEqual(postCommit.files, ["src/a.ts"]);
     assert.equal(postCommit.ok, true);
     assert.equal(postCommit.rgZeroOk, true);
+    const invocations = readFileSync(logFile, "utf8");
+    assert.match(invocations, /lint:src\/a\.ts/);
+    assert.match(invocations, /tsc:--noEmit/);
     const verify = await load(join(BUILD, "lib/verify.ts"));
     const receipt = verify.readReceipt(dir);
     assert.equal(receipt.head, verify.headShaOf(dir));
@@ -818,7 +972,12 @@ describe("the build classifies a ticket", () => {
       () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }),
       /no verification receipt for HEAD/,
     );
-    verify.updateReceipt(dir, { ok: true });
+    verify.updateReceipt(dir, { ok: true, linted: true });
+    assert.throws(
+      () => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }),
+      /verification receipt incomplete/,
+    );
+    verify.updateReceipt(dir, { ok: true, typechecked: true, tested: true });
     assert.doesNotThrow(() => layer.verifyBeforeMerge(dir, { headRefName: "main", headRefOid: head }));
     // Advance HEAD without re-running step-check -> stale receipt refused.
     writeFileSync(join(dir, "a.txt"), "two\n");

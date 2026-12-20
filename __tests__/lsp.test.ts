@@ -4,22 +4,26 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
-import orchestrateLsp, {
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createDefaultOutputtyDeps } from "../extensions/index.ts";
+import type { OutputtyDeps } from "../extensions/lib/deps.ts";
+import {
+  attachLsp,
   checkedTarget,
   collectDiagnosticsWithinBudget,
+  createLspPort,
   resolveLspTarget,
   worktreeRootOf,
 } from "../extensions/lsp.ts";
-import { cdTargetOf, searchedDir, searchedSymbols } from "../extensions/symbol-searches.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const ANTIGRAVITY = join(ROOT, "node_modules/@estebanforge/pi-antigravity-bridge/extensions/index.ts");
 
 // A TypeScript 7 repo: engine.ts declares stateFor and the Store interface; layer.ts, claims.ts and a test call
-// stateFor; MemoryStore implements Store. It borrows this package's node_modules for TypeScript 7's tsc.
+// stateFor; MemoryStore implements Store; money.ts declares rounded and $formatPrice. It borrows this package's
+// node_modules for TypeScript 7's tsc.
 function makeRepo() {
   const repo = mkdtempSync(join(tmpdir(), "lsp-"));
-  const put = (path, text) => {
+  const put = (path: string, text: string) => {
     mkdirSync(join(repo, path, ".."), { recursive: true });
     writeFileSync(join(repo, path), text);
   };
@@ -45,7 +49,11 @@ function makeRepo() {
   );
   put(
     "src/money.ts",
-    "/** Rounds a price to cents. */\nexport function rounded(price: number): number {\n  return Math.round(price * 100) / 100;\n}\n",
+    "/** Rounds a price to cents. */\nexport function rounded(price: number): number {\n  return Math.round(price * 100) / 100;\n}\n\nexport function $formatPrice(price: number): string {\n  return `$${rounded(price).toFixed(2)}`;\n}\n",
+  );
+  put(
+    "src/dollars.ts",
+    'import { $formatPrice } from "./money.ts";\n\nexport const displayPrice = $formatPrice(12.5);\n',
   );
   put("src/claims.ts", 'import { stateFor } from "./engine.ts";\n\nexport const claims = stateFor("claims");\n');
   put(
@@ -59,20 +67,24 @@ function makeRepo() {
 }
 
 // pi has no way to run one tool without a model, so this stands in for pi's extension API: it keeps the tool the
-// extension registers and the shutdown handler, and the tests call the tool as pi does.
-function loadTool() {
-  const registered = {};
-  orchestrateLsp({
-    registerTool: (tool) => (registered.tool = tool),
-    on: (event, handler) => (registered[event] = handler),
-  });
-  return registered;
+// extension registers and the lifecycle handlers, wired via explicit DI with the real createLspPort().
+function loadTool(overrides: Partial<OutputtyDeps> = {}): Record<string, any> & { deps: OutputtyDeps } {
+  const registered: Record<string, any> = {};
+  const bus = overrides.bus ?? createEventBus();
+  const pi = {
+    events: bus,
+    registerTool: (tool: any) => (registered.tool = tool),
+    on: (event: string, handler: any) => (registered[event] = handler),
+  } as unknown as ExtensionAPI;
+  const deps = createDefaultOutputtyDeps(pi, { lsp: createLspPort(), ...overrides, bus });
+  attachLsp(pi, deps);
+  return { ...registered, deps };
 }
 
 describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", () => {
   const repo = makeRepo();
   const loaded = loadTool();
-  const lsp = async (input) =>
+  const lsp = async (input: Record<string, unknown>) =>
     (await loaded.tool.execute("call", input, undefined, undefined, { cwd: repo })).content[0].text;
   after(() => loaded.session_shutdown());
 
@@ -122,6 +134,16 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
     assert.match(await lsp({ action: "hover", name: "stateFor" }), /function stateFor\(name: string\): string/);
   });
 
+  test("$-prefixed identifiers resolve cleanly across def, refs, hover, and find", async () => {
+    assert.equal(await lsp({ action: "find", name: "$formatPrice" }), "src/money.ts:6:17  $formatPrice");
+    assert.equal(await lsp({ action: "def", file: "src/dollars.ts", name: "$formatPrice" }), "src/money.ts:6:17");
+    assert.equal(await lsp({ action: "refs", file: "src/money.ts", name: "$formatPrice" }), "src/dollars.ts:3:29");
+    assert.match(
+      await lsp({ action: "hover", name: "$formatPrice" }),
+      /function \$formatPrice\(price: number\): string/,
+    );
+  });
+
   test("a file outside TypeScript and JavaScript is refused, so another language goes to its own server or rg", async () => {
     await assert.rejects(
       loaded.tool.execute("call", { action: "refs", file: "scripts/build.py", name: "main" }, undefined, undefined, {
@@ -143,6 +165,7 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
       );
     } finally {
       process.env.PATH = path;
+      rmSync(bare, { recursive: true, force: true });
     }
   });
 });
@@ -152,14 +175,14 @@ describe("an edit or write ends with where TypeScript stands on the file and the
   const loaded = loadTool();
   after(() => loaded.session_shutdown());
   // pi runs tool_call before the tool and tool_result after it; the write between them stands in for the edit.
-  async function change(file, text, toolName = "edit") {
+  async function change(file: string, text: string, toolName = "edit") {
     const event = { toolName, toolCallId: "call-" + Math.random(), input: { path: file } };
     await loaded.tool_call(event, { cwd: repo });
     writeFileSync(join(repo, file), text);
     const done = { ...event, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false };
     return loaded.tool_result(done, { cwd: repo });
   }
-  const reportOf = (result) => result.content.at(-1).text;
+  const reportOf = (result: any) => result.content.at(-1).text;
 
   test(
     "a changed signature reports the callers it broke, then what remains, then that none are left",
@@ -248,65 +271,9 @@ test(
   },
 );
 
-describe("a text search for a symbol ends with where it is declared and its type", () => {
-  const repo = makeRepo();
-  const loaded = loadTool();
-  after(() => loaded.session_shutdown());
-  // pi runs tool_result after bash; the rg output stands in for the search's own result.
-  const searched = (command, isError = false) =>
-    loaded.tool_result(
-      {
-        toolName: "bash",
-        toolCallId: "call-" + Math.random(),
-        input: { command },
-        content: [{ type: "text", text: "src/layer.ts:1:..." }],
-        isError,
-      },
-      { cwd: repo },
-    );
-
-  test("an rg for stateFor gets its declaration and signature after the matches", { timeout: 60_000 }, async () => {
-    // A command the #2250 L2 builder sent, with the fixture's symbol.
-    const result = await searched("rg -n 'stateFor\\(' src | head -20");
-    assert.equal(result.content[0].text, "src/layer.ts:1:...");
-    assert.match(
-      result.content.at(-1).text,
-      /^lsp: stateFor is declared at src\/engine\.ts:1:17  function stateFor\(name: string\): string\nlsp refs, callers and hover/,
-    );
-  });
-
-  test("a declaration with a doc comment shows its signature alone", { timeout: 60_000 }, async () => {
-    const result = await searched("rg -n -w rounded src");
-    assert.match(
-      result.content.at(-1).text,
-      /^lsp: rounded is declared at src\/money\.ts:2:17  function rounded\(price: number\): number\n/,
-    );
-  });
-
-  test("a search for text, or one that failed, is left as it came back", { timeout: 60_000 }, async () => {
-    assert.equal(await searched("rg -n 'TODO|FIXME' src"), undefined);
-    assert.equal(await searched("rg -n memory src"), undefined);
-    assert.equal(await searched("rg -n stateFor src", true), undefined);
-  });
-
-  test(
-    "a multi-symbol identifier alternation gets lsp declaration hints while TODO|FIXME stays skipped",
-    { timeout: 60_000 },
-    async () => {
-      assert.deepEqual(searchedSymbols("rg -n 'stateFor|rounded' src"), ["stateFor", "rounded"]);
-      assert.deepEqual(searchedSymbols("rg -n '\\b(stateFor|rounded)\\b' src"), ["stateFor", "rounded"]);
-      assert.deepEqual(searchedSymbols("rg -n 'TODO|FIXME' src"), []);
-      const result = await searched("rg -n 'stateFor|rounded' src");
-      assert.ok(result);
-      assert.match(result.content.at(-1).text, /lsp: stateFor is declared at src\/engine\.ts:1:17/);
-      assert.match(result.content.at(-1).text, /lsp: rounded is declared at src\/money\.ts:2:17/);
-    },
-  );
-});
-
-describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search hints from their own worktree", () => {
+describe("sibling ticket worktrees get edit diagnostics and lsp queries from their own worktree", () => {
   const mainRepo = makeRepo();
-  const git = (args, cwd = mainRepo) => {
+  const git = (args: string[], cwd = mainRepo) => {
     const res = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
       cwd,
       encoding: "utf8",
@@ -334,7 +301,7 @@ describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search
   const loaded = loadTool();
   after(() => loaded.session_shutdown());
 
-  test("checkedTarget, resolveLspTarget, worktreeRootOf, and searchedDir resolve sibling worktrees", () => {
+  test("checkedTarget, resolveLspTarget, and worktreeRootOf resolve sibling worktrees", () => {
     const absFile = join(ticketWt, "src/ticket-only.ts");
     assert.equal(worktreeRootOf(absFile), ticketWt);
     assert.deepEqual(checkedTarget(buildLoop, "edit", { path: absFile }), {
@@ -350,10 +317,6 @@ describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search
       repo: ticketWt,
       input: { action: "find", name: "ticketOnlyHelper", worktree: ticketWt },
     });
-    assert.equal(searchedDir(`cd ${ticketWt} && rg -n 'ticketOnlyHelper' src`, buildLoop), join(ticketWt, "src"));
-    assert.equal(searchedDir(`git -C ${ticketWt} grep -n ticketOnlyHelper`, buildLoop), ticketWt);
-    assert.equal(cdTargetOf(`cd ${ticketWt} && pnpm vitest run`, buildLoop), ticketWt);
-    assert.deepEqual(searchedSymbols(`git -C ${ticketWt} grep -n ticketOnlyHelper`), ["ticketOnlyHelper"]);
   });
 
   test(
@@ -416,44 +379,6 @@ describe("sibling ticket worktrees get edit diagnostics, lsp queries, and search
     );
     assert.equal(found.content[0].text, "src/ticket-only.ts:3:17  ticketOnlyHelper");
   });
-
-  test(
-    "bash cd <worktree> && rg and git -C <worktree> grep resolve symbols in that worktree",
-    { timeout: 60_000 },
-    async () => {
-      const rgResult = await loaded.tool_result(
-        {
-          toolName: "bash",
-          toolCallId: "wt-rg-1",
-          input: { command: `cd ${ticketWt} && rg -n 'ticketOnlyHelper\\(' src` },
-          content: [{ type: "text", text: "src/ticket-caller.ts:3:..." }],
-          isError: false,
-        },
-        { cwd: buildLoop },
-      );
-      assert.ok(rgResult, "expected lsp declaration hint for cd <worktree> && rg");
-      assert.match(
-        rgResult.content.at(-1).text,
-        /^lsp: ticketOnlyHelper is declared at src\/ticket-only\.ts:3:17  function ticketOnlyHelper\(id: number\): string/,
-      );
-
-      const gitGrepResult = await loaded.tool_result(
-        {
-          toolName: "bash",
-          toolCallId: "wt-gg-1",
-          input: { command: `git -C ${ticketWt} grep -n ticketOnlyHelper` },
-          content: [{ type: "text", text: "src/ticket-caller.ts:3:..." }],
-          isError: false,
-        },
-        { cwd: buildLoop },
-      );
-      assert.ok(gitGrepResult, "expected lsp declaration hint for git -C <worktree> grep");
-      assert.match(
-        gitGrepResult.content.at(-1).text,
-        /^lsp: ticketOnlyHelper is declared at src\/ticket-only\.ts:3:17/,
-      );
-    },
-  );
 });
 
 describe("a session reaches for lsp to navigate code", () => {
@@ -468,7 +393,7 @@ describe("a session reaches for lsp to navigate code", () => {
           "-p",
           "--no-session",
           "-e",
-          join(ROOT, "extensions/lsp.ts"),
+          join(ROOT, "extensions/index.ts"),
           "--no-skills",
           "--mode",
           "json",
@@ -490,7 +415,7 @@ describe("a session reaches for lsp to navigate code", () => {
 test("collectDiagnosticsWithinBudget runs concurrently and stops cleanly at budgetMs", async () => {
   const repo = makeRepo();
   try {
-    const started = Date.now();
+    const started = performance.now();
     const { errors, timedOut } = await collectDiagnosticsWithinBudget(
       repo,
       ["src/engine.ts", "src/layer.ts"],
@@ -501,7 +426,7 @@ test("collectDiagnosticsWithinBudget runs concurrently and stops cleanly at budg
       },
       60,
     );
-    const elapsed = Date.now() - started;
+    const elapsed = Math.round(performance.now() - started);
     assert.equal(timedOut, true);
     assert.equal(errors.has("src/engine.ts"), true);
     assert.equal(errors.has("src/layer.ts"), false);

@@ -1,55 +1,26 @@
-/** What a ticket's body says about where its plan was read: the commit it was drafted against and the paths it names. */
-
-export function baseOf(body: string): string {
-  const match = /^- Base: `([^`]+)`/m.exec(body);
-  return match ? match[1] : "main";
-}
-
-export function draftedAgainst(body: string): string {
-  const match = /Drafted against:\s*`([0-9a-f]{7,40})`/i.exec(body);
-  return match ? match[1] : "";
-}
-
-const KNOWN_FILE_EXTENSION =
+const EXT =
   /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|json|md|yml|yaml|toml|sql|css|scss|html|sh|bash|zsh|py|go|rs|rb|java|kt|swift|c|h|cpp|hpp|txt|env|lock|xml|svg|csv|ini|cfg)$/i;
-const BRANCH_PREFIX = /^(feature|prototype|spike|origin|refs)\//;
-const SCOPED_PACKAGE = /^@[\w-]+\/[\w.-]+$/;
-const BASE_LINE = /^-\s+Base:\s*`[^`]+`/gm;
-
-function isLikelyRepoPath(candidate: string): boolean {
-  if (candidate.includes("/")) {
-    if (!/^[\w.@-]+(\/[\w.@-]+)+$/.test(candidate)) return false;
-    if (!KNOWN_FILE_EXTENSION.test(candidate) && (BRANCH_PREFIX.test(candidate) || SCOPED_PACKAGE.test(candidate))) {
-      return false;
-    }
-    return true;
+export const baseOf = (body: string) => /^- Base: `([^`]+)`/m.exec(body)?.[1] ?? "main";
+export const draftedAgainst = (body: string) => /Drafted against:\s*`([0-9a-f]{7,40})`/i.exec(body)?.[1] ?? "";
+const isRepoPath = (s: string) => {
+  if (!s.includes("/")) return /^[\w.-]+\.[a-z0-9]{1,5}$/i.test(s) && EXT.test(s);
+  if (!/^[\w.@-]+(\/[\w.@-]+)+$/.test(s)) return false;
+  return EXT.test(s) || (!/^(feature|prototype|spike|origin|refs)\//.test(s) && !/^@[\w-]+\/[\w.-]+$/.test(s));
+};
+export const pathsIn = (body: string): string[] => {
+  const out = new Set<string>();
+  for (const [, tok] of body.replace(/^-\s+Base:\s*`[^`]+`/gm, "").matchAll(/`([^`\s]+)`/g)) {
+    const p = tok.replace(/:\d+(-\d+)?$/, "");
+    if (isRepoPath(p)) out.add(p);
   }
-  return /^[\w.-]+\.[a-z0-9]{1,5}$/i.test(candidate) && KNOWN_FILE_EXTENSION.test(candidate);
-}
-
-/** Returns the file paths a ticket body names in backticks, without trailing `:line`, in the order first named. */
-export function pathsIn(body: string): string[] {
-  const found: string[] = [];
-  const withoutBase = body.replace(BASE_LINE, "");
-  for (const [, token] of withoutBase.matchAll(/`([^`\s]+)`/g)) {
-    const path = token.replace(/:\d+(-\d+)?$/, "");
-    if (!isLikelyRepoPath(path)) continue;
-    if (!found.includes(path)) found.push(path);
-  }
-  return found;
-}
-
-/** What happened to a path since the draft: "gone" when it is absent now, "changed" when its diff is not empty. */
-export function classifyPath(existsNow: boolean, diffText: string): "gone" | "changed" | "unchanged" {
-  if (!existsNow) return "gone";
-  if (diffText.trim()) return "changed";
-  return "unchanged";
-}
-
-/** Why a ticket must be planned again before it is built; returns `[]` when the plan still holds. */
-export function staleReasons(onBase: boolean, paths: ReadonlyArray<{ path: string; state: string }>): string[] {
-  const reasons: string[] = [];
-  if (!onBase) reasons.push("drafted against a commit that is not on its Base");
-  for (const path of paths.filter((item) => item.state === "gone")) reasons.push(path.path + " is gone");
-  return reasons;
-}
+  return [...out];
+};
+export const classifyPath = (existsNow: boolean, diffText: string): "gone" | "changed" | "unchanged" =>
+  !existsNow ? "gone" : diffText.trim() ? "changed" : "unchanged";
+export const staleReasons = (onBase: boolean, paths: ReadonlyArray<{ path: string; state: string }>): string[] => [
+  ...(onBase ? [] : ["drafted against a commit that is not on its Base"]),
+  ...paths.filter((p) => p.state === "gone").map((p) => `${p.path} is gone`),
+];
+export const closingTickets = (body = ""): number[] => [
+  ...new Set([...body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)].map((m) => Number(m[1]))),
+];

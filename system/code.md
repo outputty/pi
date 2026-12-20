@@ -23,14 +23,14 @@ Shared coding bar read by all coding, planning, prototyping, research, and revie
 
 Ask yourself: "Would a senior engineer say this invents a pattern, adds an unjustified abstraction, or overcomplicates the solution?" If yes, simplify.
 
-## 3. Surgical changes
+## 3. Surgical changes & aggressive deletion on updates
 
-**Touch only what you must. Clean up only your own mess.**
+**Touch only what you must. For any update, refactor, or deletion, prove the old thing is gone - never leave it alive.**
 
-- Don't "improve" adjacent code, comments, or formatting; don't refactor unbroken code; match existing style even if you would write it differently.
-- Remove imports, variables, and functions that _your_ changes made unused; leave pre-existing dead code alone (mention it rather than deleting it unless asked).
+- Don't "improve" unrelated code, comments, or formatting; match existing style; remove imports, variables, and functions your changes made unused.
+- **Aggressive deletion on any update or deletion**: updating, changing, replacing, refactoring, migrating, or deleting implies **aggressive deletion**. Proving the new thing works is never enough - delete every replaced file, symbol, behavior, compat shim, adapter bridge, and legacy mechanism, never rename or move old code aside to dodge a grep, and never leave old and new implementations coexisting. **If the old thing still exists, it is an automatic failure** even if the new code is sound.
 
-The test: Every changed line traces directly to the request or the ticket's **Done when** checks.
+The test: Every changed line traces directly to the request or the ticket's **Done when** checks, the new behavior works, and zero replaced/deleted old code survives.
 
 ## 4. Goal-driven craft
 

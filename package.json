@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.57.4",
+  "version": "0.58.0",
   "type": "module",
   "description": "outputty for pi: the plan, build, init and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
   "keywords": [
@@ -33,12 +33,17 @@
     "release": "changeset publish"
   },
   "dependencies": {
+    "@estebanforge/pi-antigravity-bridge": "^1.23.4",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
     "@tintinweb/pi-subagents": "^0.27.0",
-    "@estebanforge/pi-antigravity-bridge": "^1.23.4",
+    "eventsource": "^5.1.7",
     "pi-background-tasks": "^2.6.10",
     "pi-claude-bridge": "^0.13.2",
-    "pi-web-access": "^0.48.0"
+    "pi-web-access": "^0.48.0",
+    "semver": "^7.8.6",
+    "shell-quote": "^1.12.0",
+    "vscode-jsonrpc": "^10.0.2",
+    "write-file-atomic": "^8.0.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
@@ -47,21 +52,16 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",
+    "@types/semver": "^7.8.0",
+    "@types/shell-quote": "^1.7.5",
+    "@types/write-file-atomic": "^4.0.3",
     "prettier": "^3.9.4",
     "typebox": "^1.4.8",
     "typescript": "^7.0.2"
   },
   "pi": {
     "extensions": [
-      "./extensions/links.ts",
-      "./extensions/builder-runs.ts",
-      "./extensions/context-cap.ts",
-      "./extensions/lsp.ts",
-      "./extensions/file-changes.ts",
-      "./extensions/bash-output.ts",
-      "./extensions/tool-activity.ts",
-      "./extensions/respond.ts",
-      "./extensions/outputty/index.ts",
+      "./extensions/index.ts",
       "../../@tigorhutasuhut/pi-rules/dist/index.js",
       "node_modules/@tigorhutasuhut/pi-rules/dist/index.js",
       "../../@tintinweb/pi-subagents/src/index.ts",

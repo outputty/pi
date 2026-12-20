@@ -1,234 +1,105 @@
 #!/usr/bin/env node
-/**
- * Lists, reads, claims and sends back tickets.
- *
- * Usage:
- *   node tickets.ts features | list [--feature <branch>] [--parked] | park <n> | unpark <n> | read <n> | claim <n>
- *   node tickets.ts file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack]
- *   node tickets.ts tag <n> --feature <branch>
- *   node tickets.ts send-back <n> --why <text> --what <text>
- */
+/** Lists, reads, claims, files, tags, batches, and sends back tickets via `gh`. */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { isBuildable, orderTickets, renderFeatures, renderList, unblockedFeatures } from "./lib/order.ts";
-import { print, run, runAsync } from "./lib/shell.ts";
-import { baseOf, featureLabel, hasDoneWhen, labelFor, planPrompt, sendBackComment } from "./lib/ticket.ts";
+import * as ord from "./lib/order.ts";
+import { print, runAsync } from "./lib/shell.ts";
+import * as tk from "./lib/ticket.ts";
 
-const gh = (...args: string[]) => run("gh", args).trim();
-const ghAsync = async (...args: string[]) => (await runAsync("gh", args)).trim();
-const json = <T = any>(...args: string[]) => JSON.parse(gh(...args)) as T;
-const jsonAsync = async <T = any>(...args: string[]) => JSON.parse(await ghAsync(...args)) as T;
-
-function openBlockers(number: number | string): number[] {
-  return gh(
-    "api",
-    "repos/{owner}/{repo}/issues/" + number + "/dependencies/blocked_by",
-    "--jq",
-    '.[] | select(.state == "open") | .number',
-  )
-    .split("\n")
-    .filter(Boolean)
-    .map(Number);
-}
-
-async function openBlockersAsync(number: number | string): Promise<number[]> {
-  const out = await ghAsync(
-    "api",
-    "repos/{owner}/{repo}/issues/" + number + "/dependencies/blocked_by",
-    "--jq",
-    '.[] | select(.state == "open") | .number',
+const gh = async (cmd: string, ...a: string[]) => (await runAsync("gh", [...cmd.split(" "), ...a])).trim();
+const ghJson = async <T = any>(cmd: string, ...a: string[]) => JSON.parse(await gh(cmd, ...a)) as T;
+const mkLbl = (name: string, color: string) => gh("label create", name, "--color", color, "--force");
+const pick = (a: any[], k: string) => a.map((x) => x[k]);
+const JQ = '.[] | select(.state == "open") | .number';
+const openBlockers = (n: number | string) =>
+  gh(`api repos/{owner}/{repo}/issues/${n}/dependencies/blocked_by --jq`, JQ).then((s) =>
+    s.split("\n").filter(Boolean).map(Number),
   );
-  return out.split("\n").filter(Boolean).map(Number);
-}
-
 async function openTickets(onlyParked: boolean, feature?: string) {
-  const byFeature = feature ? ["--label", featureLabel(feature)] : [];
-  const [issues, prs] = await Promise.all([
-    jsonAsync<
-      Array<{
-        number: number;
-        title: string;
-        labels: Array<{ name: string }>;
-        assignees: Array<{ login: string }>;
-        createdAt: string;
-      }>
-    >(
-      "issue",
-      "list",
-      "--state",
-      "open",
-      "--limit",
-      "200",
-      ...byFeature,
-      "--json",
-      "number,title,labels,assignees,createdAt",
-    ),
-    jsonAsync<Array<{ number: number; title: string; state: string }>>(
-      "pr",
-      "list",
-      "--state",
-      "all",
-      "--limit",
-      "200",
-      "--json",
-      "number,title,state",
-    ),
-  ]);
-  const isParked = (issue: { labels: Array<{ name: string }> }) =>
-    issue.labels.some((label) => label.name === "parked");
-  const parkedCount = issues.filter(isParked).length;
-  const shown = issues.filter((issue) => isParked(issue) === onlyParked);
-  const blockersList = onlyParked
-    ? shown.map(() => [] as number[])
-    : await Promise.all(shown.map((issue) => openBlockersAsync(issue.number)));
-  const tickets = shown.map((issue, idx) => ({
-    number: issue.number,
-    title: issue.title,
-    createdAt: issue.createdAt,
-    labels: issue.labels.map((label) => label.name),
-    assignees: issue.assignees.map((person) => person.login),
-    openBlockers: blockersList[idx],
-    prs: prs.filter((pr) => pr.title.includes("#" + issue.number)),
-  }));
-  return { tickets, parkedCount };
+  const f = feature ? ["--label", tk.featureLabel(feature)] : [];
+  const q1 = ghJson<any[]>("issue list --state open --limit 200 --json number,title,labels,assignees,createdAt", ...f);
+  const q2 = ghJson<any[]>("pr list --state all --limit 200 --json number,title,state");
+  const [issues, prs] = await Promise.all([q1, q2]);
+  const isP = (i: any) => i.labels.some((l: any) => l.name === "parked");
+  const shown = issues.filter((i) => isP(i) === onlyParked);
+  const bl = onlyParked ? shown.map(() => []) : await Promise.all(shown.map((i) => openBlockers(i.number)));
+  const tickets = shown.map((i, idx) => {
+    const [labels, assignees] = [pick(i.labels, "name"), pick(i.assignees, "login")];
+    const h = { number: i.number, title: i.title, createdAt: i.createdAt, labels, assignees, openBlockers: bl[idx] };
+    return { ...h, prs: prs.filter((p) => p.title.includes(`#${i.number}`)) };
+  });
+  return { tickets, parkedCount: issues.filter(isP).length };
 }
-
-async function list(onlyParked: boolean, feature?: string) {
-  const { tickets, parkedCount } = await openTickets(onlyParked, feature);
-  const ordered = orderTickets(tickets);
-  const buildable = ordered.filter(isBuildable).map((ticket) => ticket.number);
-  const parked = parkedCount + " parked: ask for them with `tickets.ts list --parked`";
-  return { list: renderList(ordered), buildable, ...(onlyParked ? {} : { parked }) };
-}
-
-async function features() {
-  const { features, waiting } = unblockedFeatures((await openTickets(false)).tickets);
-  return { features: renderFeatures(features), waiting: "features with no buildable ticket: " + waiting };
-}
-
-function park(number: string) {
-  gh("label", "create", "parked", "--color", "d4c5f9", "--force");
-  gh("issue", "edit", number, "--add-label", "parked");
-  return { ticket: Number(number), parked: true };
-}
-
-function unpark(number: string) {
-  gh("issue", "edit", number, "--remove-label", "parked");
-  return { ticket: Number(number), parked: false };
-}
-
-function read(number: string) {
-  const issue = json<{
-    number: number;
-    title: string;
-    body: string;
-    labels: Array<{ name: string }>;
-    assignees: Array<{ login: string }>;
-    comments: Array<{ body: string }>;
-  }>("issue", "view", number, "--json", "number,title,body,labels,assignees,comments");
-  return {
-    number: issue.number,
-    title: issue.title,
-    labels: issue.labels.map((label) => label.name),
-    assignees: issue.assignees.map((person) => person.login),
-    openBlockers: openBlockers(number),
-    base: baseOf(issue.body),
-    hasDoneWhen: hasDoneWhen(issue.body),
-    stack: issue.labels.some((label) => label.name === "stack"),
-    body: issue.body,
-    comments: issue.comments.map((comment) => comment.body),
-  };
-}
-
-function sendBack(number: string, why: string, what: string) {
-  const body = sendBackComment(why, what);
-  const comments = json<{ comments: Array<{ body: string }> }>("issue", "view", number, "--json", "comments").comments;
-  const posted = comments.some((comment) => comment.body === body);
-  if (!posted) gh("issue", "comment", number, "--body", body);
-  gh("issue", "edit", number, "--add-label", "needs-planning", "--remove-label", "ready", "--remove-assignee", "@me");
-  return { ticket: Number(number), commented: !posted, prompt: planPrompt(number, why, what) };
-}
-
-function ensureFeatureLabel(feature?: string): string {
-  const label = featureLabel(feature);
-  gh("label", "create", label, "--color", "1d76db", "--force");
-  return label;
-}
-
-function tag(number: string, feature: string) {
-  const label = ensureFeatureLabel(feature);
-  gh("issue", "edit", number, "--add-label", label);
-  return { ticket: Number(number), label };
-}
-
-function fileTicket(title: string, bodyFile: string, feature: string, blockedBy: string | undefined, isStack: boolean) {
-  const label = labelFor(readFileSync(bodyFile, "utf8"));
-  const status = isStack && label === "ready" ? "ready,stack" : label;
-  const labels = status + "," + ensureFeatureLabel(feature);
-  const args = ["issue", "create", "--title", title, "--body-file", bodyFile, "--label", labels];
-  if (blockedBy) args.push("--blocked-by", blockedBy);
-  const url = gh(...args);
+const ensureLabel = async (f?: string, l = tk.featureLabel(f)) => (await mkLbl(l, "1d76db"), l);
+async function fileTicket(o: Record<string, any>) {
+  const label = tk.labelFor(readFileSync(o.bodyFile, "utf8"), o.title);
+  const labels = `${o.stack && label === "ready" ? "ready,stack" : label},${await ensureLabel(o.feature)}`;
+  const extra = o.blockedBy ? ["--blocked-by", o.blockedBy] : [];
+  const url = await gh("issue create --title", o.title, "--body-file", o.bodyFile, "--label", labels, ...extra);
   return { ticket: Number(url.split("/").at(-1)), label: labels, url };
 }
-
+const EF: [string, string][] = JSON.parse(
+  '[["title","--title"],["bodyFile","--body-file"],["addLabel","--add-label"],["removeLabel","--remove-label"],["addBlockedBy","--add-blocked-by"],["removeBlockedBy","--remove-blocked-by"]]',
+);
 async function batch(opsFile: string) {
-  const ops = JSON.parse(readFileSync(opsFile, "utf8")) as any[];
+  const ops = JSON.parse(readFileSync(opsFile, "utf8"));
   if (!Array.isArray(ops)) throw new Error("batch file must be a JSON array of operations");
-  const results: Array<Record<string, any>> = [];
+  const results: any[] = [];
   for (const op of ops) {
-    if (op.action === "file") {
-      results.push(fileTicket(op.title, op.bodyFile, op.feature, op.blockedBy, Boolean(op.stack)));
-    } else if (op.action === "edit") {
-      const args = ["issue", "edit", String(op.ticket)];
-      if (op.title) args.push("--title", op.title);
-      if (op.bodyFile) args.push("--body-file", op.bodyFile);
-      if (op.addLabel) args.push("--add-label", op.addLabel);
-      if (op.removeLabel) args.push("--remove-label", op.removeLabel);
-      if (op.addBlockedBy) args.push("--add-blocked-by", String(op.addBlockedBy));
-      if (op.removeBlockedBy) args.push("--remove-blocked-by", String(op.removeBlockedBy));
-      gh(...args);
-      results.push({ ticket: Number(op.ticket), edited: true });
+    const [id, t] = [String(op.ticket), Number(op.ticket)];
+    if (op.action === "file") results.push(await fileTicket({ ...op, stack: Boolean(op.stack) }));
+    else if (op.action === "edit") {
+      const a = EF.flatMap(([k, f]) => (op[k] ? [f, String(op[k])] : []));
+      results.push((await gh("issue edit", id, ...a), { ticket: t, edited: true }));
     } else if (op.action === "close") {
-      const args = ["issue", "close", String(op.ticket), "--reason", op.reason || "completed"];
-      if (op.comment) args.push("--comment", op.comment);
-      gh(...args);
-      results.push({ ticket: Number(op.ticket), closed: true });
-    } else {
-      throw new Error("unknown batch action: " + op.action);
-    }
+      const [r, c] = [op.reason || "completed", op.comment ? ["--comment", op.comment] : []];
+      results.push((await gh("issue close", id, "--reason", r, ...c), { ticket: t, closed: true }));
+    } else throw new Error(`unknown batch action: ${op.action}`);
   }
   return { count: results.length, results };
 }
-
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    why: { type: "string" },
-    what: { type: "string" },
-    parked: { type: "boolean" },
-    title: { type: "string" },
-    "body-file": { type: "string" },
-    "blocked-by": { type: "string" },
-    stack: { type: "boolean" },
-    feature: { type: "string" },
-    file: { type: "string" },
+const o = (s: string, type: "string" | "boolean") => Object.fromEntries(s.split(" ").map((k) => [k, { type }]));
+const opts = { ...o("why what title body-file blocked-by feature file", "string"), ...o("parked stack", "boolean") };
+const p = parseArgs({ allowPositionals: true, options: opts as any });
+const [[command, num], v] = [p.positionals, p.values as Record<string, any>];
+const edit = async (f: string, a: string, o: any) => (await gh("issue edit", num, f, a), { ticket: +num, ...o });
+const USAGE =
+  "usage: tickets.ts features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack] | batch --file <ops.json>";
+const CMDS: Record<string, () => Promise<unknown>> = {
+  features: async () => {
+    const r = ord.unblockedFeatures((await openTickets(false)).tickets);
+    return { features: ord.renderFeatures(r.features), waiting: `features with no buildable ticket: ${r.waiting}` };
   },
-});
-const [command, number] = positionals;
-if (command === "features") print(await features());
-else if (command === "list") print(await list(values.parked === true, values.feature));
-else if (command === "park" && number) print(park(number));
-else if (command === "unpark" && number) print(unpark(number));
-else if (command === "read" && number) print(read(number));
-else if (command === "claim" && number) {
-  gh("issue", "edit", number, "--add-assignee", "@me");
-  print({ ticket: Number(number), claimed: true });
-} else if (command === "send-back" && number) print(sendBack(number, values.why ?? "", values.what ?? ""));
-else if (command === "tag" && number && values.feature) print(tag(number, values.feature));
-else if (command === "file" && values.title && values["body-file"] && values.feature)
-  print(fileTicket(values.title, values["body-file"], values.feature, values["blocked-by"], values.stack === true));
-else if (command === "batch" && values.file) print(await batch(values.file));
-else
-  throw new Error(
-    "usage: tickets.ts features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack] | batch --file <ops.json>",
-  );
+  list: async () => {
+    const { tickets, parkedCount } = await openTickets(v.parked === true, v.feature);
+    const ordT = ord.orderTickets(tickets);
+    const pk = v.parked ? {} : { parked: `${parkedCount} parked: ask for them with \`tickets.ts list --parked\`` };
+    return { list: ord.renderList(ordT), buildable: ordT.filter(ord.isBuildable).map((t) => t.number), ...pk };
+  },
+  park: async () => (await mkLbl("parked", "d4c5f9"), edit("--add-label", "parked", { parked: true })),
+  unpark: () => edit("--remove-label", "parked", { parked: false }),
+  claim: () => edit("--add-assignee", "@me", { claimed: true }),
+  read: async () => {
+    const view = ghJson<any>("issue view", num, "--json", "number,title,body,labels,assignees,comments");
+    const [i, open] = await Promise.all([view, openBlockers(num)]);
+    const labels = pick(i.labels, "name");
+    const a = { number: i.number, title: i.title, labels, assignees: pick(i.assignees, "login"), openBlockers: open };
+    const b = { base: tk.baseOf(i.body), hasDoneWhen: tk.hasDoneWhen(i.body), stack: labels.includes("stack") };
+    return { ...a, ...b, body: i.body, comments: pick(i.comments, "body") };
+  },
+  "send-back": async () => {
+    const body = tk.sendBackComment(v.why ?? "", v.what ?? "");
+    const { comments } = await ghJson<any>("issue view", num, "--json", "comments");
+    const posted = comments.some((c: any) => c.body === body);
+    if (!posted) await gh("issue comment", num, "--body", body);
+    await gh("issue edit", num, ..."--add-label needs-planning --remove-label ready --remove-assignee @me".split(" "));
+    return { ticket: +num, commented: !posted, prompt: tk.planPrompt(num, v.why ?? "", v.what ?? "") };
+  },
+  tag: () => ensureLabel(v.feature).then((label) => edit("--add-label", label, { label })),
+  file: () => fileTicket({ ...v, bodyFile: v["body-file"], blockedBy: v["blocked-by"], stack: v.stack === true }),
+  batch: () => batch(v.file),
+};
+const ok: Record<string, boolean> = { features: true, list: true, batch: !!v.file, tag: !!(num && v.feature) };
+const numOk = ["park", "unpark", "read", "claim", "send-back"].includes(command) && !!num;
+if (!(ok[command] || numOk || (command === "file" && v.title && v["body-file"] && v.feature))) throw new Error(USAGE);
+print(await CMDS[command]());

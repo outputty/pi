@@ -1,98 +1,43 @@
 /** Which tickets are buildable, and in what order they are listed. */
-
-export interface TrackerTicket {
-  number: number;
-  title: string;
-  createdAt: string;
-  labels: string[];
-  assignees: string[];
-  openBlockers: number[];
-  prs: Array<{ number?: number; title?: string; state: string }>;
-}
-
-const TIER: Record<string, number> = { "priority:high": 0, "priority:low": 2 };
-
-const hasLabel = (ticket: Pick<TrackerTicket, "labels">, name: string) => ticket.labels.includes(name);
-
-/** Labelled `ready` and not `parked`, with no assignee and every blocker closed. */
-export function isBuildable(ticket: TrackerTicket): boolean {
-  if (hasLabel(ticket, "parked")) return false;
-  if (!hasLabel(ticket, "ready")) return false;
-  if (ticket.assignees.length > 0) return false;
-  return ticket.openBlockers.length === 0;
-}
-
-function tierOf(ticket: TrackerTicket): number {
-  if (isBuildable(ticket) === false) return 3;
-  const labelled = Object.keys(TIER).find((label) => hasLabel(ticket, label));
-  return labelled ? TIER[labelled] : 1;
-}
-
-/** Buildable tickets first, then `priority:high`, unlabelled and `priority:low`, newest first within a tier. */
-export function orderTickets(tickets: readonly TrackerTicket[]): TrackerTicket[] {
-  return [...tickets].sort((a, b) => tierOf(a) - tierOf(b) || b.createdAt.localeCompare(a.createdAt));
-}
-
-/** The status words after a ticket's title in the list. */
-export function statusOf(ticket: TrackerTicket): string {
-  if (hasLabel(ticket, "parked")) return "parked";
-  if (hasLabel(ticket, "needs-planning")) return "needs-planning";
-  if (ticket.openBlockers.length) return "blocked by " + ticket.openBlockers.map((n) => "#" + n).join(", ");
-  if (ticket.assignees.length) {
-    const open = ticket.prs.filter((pr) => pr.state === "OPEN").length;
-    const merged = ticket.prs.filter((pr) => pr.state === "MERGED").length;
-    return "In Progress · " + open + " open PRs, " + merged + " merged";
+type Pr = { number?: number; title?: string; state: string };
+type Base = { number: number; title: string; createdAt: string; openBlockers: number[]; prs: Pr[] };
+export type TrackerTicket = Base & Record<"labels" | "assignees", string[]>;
+export const isBuildable = (t: TrackerTicket): boolean =>
+  !t.labels.includes("parked") && t.labels.includes("ready") && !t.assignees.length && !t.openBlockers.length;
+const tierOf = (t: TrackerTicket): number =>
+  !isBuildable(t) ? 3 : t.labels.includes("priority:high") ? 0 : t.labels.includes("priority:low") ? 2 : 1;
+export const orderTickets = (tickets: readonly TrackerTicket[]): TrackerTicket[] =>
+  [...tickets].sort((a, b) => tierOf(a) - tierOf(b) || b.createdAt.localeCompare(a.createdAt));
+export function statusOf(t: TrackerTicket): string {
+  const has = (l: string) => t.labels.includes(l);
+  if (has("parked") || has("needs-planning")) return has("parked") ? "parked" : "needs-planning";
+  if (t.openBlockers.length) return `blocked by ${t.openBlockers.map((n) => `#${n}`).join(", ")}`;
+  if (t.assignees.length) {
+    const n = (s: string) => t.prs.filter((p) => p.state === s).length;
+    return `In Progress · ${n("OPEN")} open PRs, ${n("MERGED")} merged`;
   }
-  const priority = ["priority:high", "priority:low"].find((label) => hasLabel(ticket, label));
-  return ["buildable", priority].filter(Boolean).join(" · ");
+  return ["buildable", ["priority:high", "priority:low"].find(has)].filter(Boolean).join(" · ");
 }
-
-/** One line per ticket, numbered, with a blank line between, in the shape of references/list.md. */
-export function renderList(ordered: readonly TrackerTicket[]): string {
-  return ordered
-    .map((ticket, index) => index + 1 + ". #" + ticket.number + " " + ticket.title + "   " + statusOf(ticket))
-    .join("\n\n");
-}
-
-const FEATURE = "feature:";
-
-function featureOf(ticket: Pick<TrackerTicket, "labels">): string | null {
-  const label = ticket.labels.find((name) => name.startsWith(FEATURE));
-  return label ? label.slice(FEATURE.length) : null;
-}
-
-/** The features with a buildable ticket now, the most buildable first, and how many features have none. */
+export const renderList = (ordered: readonly TrackerTicket[]): string =>
+  ordered.map((t, i) => `${i + 1}. #${t.number} ${t.title}   ${statusOf(t)}`).join("\n\n");
 export function unblockedFeatures(tickets: readonly TrackerTicket[]) {
-  const groups = [...Map.groupBy<string | null, TrackerTicket>(tickets, featureOf)].map(([feature, group]) => ({
-    feature,
-    buildable: group.filter(isBuildable).map((ticket) => ticket.number),
-    blocked: group.filter((ticket) => ticket.openBlockers.length > 0).length,
-    planning: group.filter((ticket) => hasLabel(ticket, "needs-planning")).length,
-    open: group.length,
-  }));
-  const shown = groups
-    .filter((group) => group.buildable.length > 0)
-    .sort((a, b) => b.buildable.length - a.buildable.length || String(a.feature).localeCompare(String(b.feature)));
-  return { features: shown, waiting: groups.length - shown.length };
+  const byF = Map.groupBy(tickets, (t) => t.labels.find((l) => l.startsWith("feature:"))?.slice(8) ?? null);
+  const groups = [...byF].map(([feature, g]) => {
+    const buildable = g.filter(isBuildable).map((t) => t.number);
+    const blocked = g.filter((t) => t.openBlockers.length > 0).length;
+    const planning = g.filter((t) => t.labels.includes("needs-planning")).length;
+    return { feature, buildable, blocked, planning, open: g.length };
+  });
+  const cmp = (a: (typeof groups)[0], b: (typeof groups)[0]) =>
+    b.buildable.length - a.buildable.length || String(a.feature).localeCompare(String(b.feature));
+  const features = groups.filter((g) => g.buildable.length > 0).sort(cmp);
+  return { features, waiting: groups.length - features.length };
 }
-
-/** One line per feature, numbered, with a blank line between, in the shape of references/list.md. */
-export function renderFeatures(
-  features: ReadonlyArray<{
-    feature: string | null;
-    buildable: number[];
-    blocked: number;
-    planning: number;
-    open: number;
-  }>,
-): string {
-  return features
-    .map((group, index) => {
-      const name = group.feature === null ? "no feature label" : "feature/" + group.feature;
-      const counts = [group.buildable.length + " buildable of " + group.open + " open"];
-      if (group.blocked) counts.push(group.blocked + " blocked");
-      if (group.planning) counts.push(group.planning + " needs-planning");
-      return index + 1 + ". " + name + "   " + counts.join(" · ");
+export const renderFeatures = (fs: ReturnType<typeof unblockedFeatures>["features"]): string =>
+  fs
+    .map((g, i) => {
+      const c = [`${g.buildable.length} buildable of ${g.open} open`, g.blocked && `${g.blocked} blocked`];
+      const tail = [...c, g.planning && `${g.planning} needs-planning`].filter(Boolean).join(" · ");
+      return `${i + 1}. ${g.feature === null ? "no feature label" : `feature/${g.feature}`}   ${tail}`;
     })
     .join("\n\n");
-}

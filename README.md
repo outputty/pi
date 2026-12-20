@@ -28,7 +28,7 @@ Authenticate with your preferred provider via `/login` in `pi`, and configure re
 - **`pi-background-tasks`** - background shell task runner (`bg_run`, `bg_status`, `bg_logs`, `bg_kill`)
 - **`pi-web-access`** - web search and fetch (`web_search`, `fetch_content`)
 - **`@tigorhutasuhut/pi-rules`** - scoped path rules from `~/.pi/agent/rules/` and `.pi/rules/`
-- **Bundled `outputty` extensions (`extensions/`)** - 9 pure TypeScript runtime extensions (no build step on Node 24+ / `.nvmrc` `26`)
+- **Bundled `outputty` extension (`extensions/index.ts`)** - 1 pure TypeScript DI composition root assembling event-driven modules over `pi.events` (no build step on Node 24+ / `.nvmrc` `26`)
 
 ## Quick Start
 
@@ -41,14 +41,14 @@ pi
 /skill:init                                        # once per repo: templates, .pi/setup.json, hook, labels, docs, review skills
 /skill:herdr plan CSV export on the reports page   # opens a plan tab; files ticket #12
 /skill:tracker                                     # lists buildable tickets (e.g. #12)
-/skill:herdr build #12                             # opens a build session and runs /skill:build 12
+/skill:herdr build --ticket 12 --feature feature/csv-export  # opens a build session and runs /skill:build 12
 ```
 
 Verify skill discovery from the CLI:
 
 ```bash
 pi -p "List the skills available to you"
-# build, charts, documentation, herdr, plan, prototype, research, steer, typescript
+# build, charts, documentation, herdr, init, plan, prototype, research, steer, typescript
 ```
 
 ## Architecture
@@ -58,7 +58,7 @@ Every shipped module in `@outputty/pi` uses erasable TypeScript (`"type": "modul
 ```mermaid
 flowchart LR
   pi([pi runtime]) --> manifest[package.json pi manifest]
-  manifest --> ext[9 extensions/*.ts]
+  manifest --> ext[extensions/index.ts DI root]
   manifest --> skills[10 skills/*/SKILL.md]
   manifest --> agents[4 agents/*.md]
   manifest --> rules[system/rules.md & system/code.md]
@@ -66,89 +66,74 @@ flowchart LR
   repo --> skills
   repo --> tracker[.agents/skills/tracker/]
   ext --> piqado[(piqado daemon + MCP 2.0)]
-  ext --> lsp[(Repo LSP stdio server)]
+  ext --> lsp[(Repo LSP via vscode-jsonrpc)]
 ```
 
-### Onion Architecture and Strict CQRS
+### Event-Driven Architecture & Dependency Injection
 
-Extensions follow a class-free Onion + CQRS design split cleanly into **queries** (side-effect-free reads) and **commands** (`void` / `Promise<void>` mutations with no domain return values):
+`@outputty/pi` ships as **one** Pi extension entrypoint (`extensions/index.ts`) that constructs a single explicit `OutputtyDeps` DI container (`bus`, `respondBus`, `subagents`, `config`, `piqado`, `steering`, `lsp`, `env`, `getAgentDir`, `now`) and attaches decoupled event-driven feature modules over Pi's native `pi.events` bus and lifecycle hooks — with zero `globalThis` singletons and zero class declarations:
 
 ```
 extensions/
-  lib/shared.ts                       # Shared helpers outside pi.extensions (agent dir, subagent detection, UTF-8 slicing, atomic JSON)
-  outputty/                           # Unified workspace UI, piqado sync, guard, and persistent steering
-    domain/                           # Pure functions, state invariants, layout geometry, addressing helpers
-      types.ts questions.ts todos.ts steering.ts panel.ts
-    adapters/                         # External I/O boundaries (HTTP/SSE/MCP daemon client, disk/git steering store)
-      piqado-client.ts steering-store.ts
-    services/                         # Class-free { queries, commands } factories + slash-command router
-      questions-service.ts todos-service.ts steering-service.ts panel-service.ts commands.ts
-    index.ts                          # Composition root wiring pi hooks, tools, shortcuts, and TUI widgets
-  *.ts                                # Single-concern root extensions built on { queries, commands } factories
+  index.ts                 # Single DI composition root (createDefaultOutputtyDeps + registerOutputty)
+  lib/
+    deps.ts                # Explicit DI port contracts, typed event channels, pi.events subagent tracker
+    shared.ts              # Minimal path/subagent/unwrap helpers (delegating agentDir/truncation to Pi)
+  outputty/
+    piqado.ts              # PiqadoPort: eventsource SSE streams + async HTTP RPCs returning values directly
+    steering.ts            # SteeringPort: single repo-scoped JSON store + fs.watch + write-file-atomic
+    status.ts              # Pure state reducer -> 1-line Pi footer status, /piqado, MCP registration, @Q<n>
+  builder-runs.ts          # Build guards (shell-quote), atomic-step gate, pi.events auto-continue, .pi/setup.json
+  context-cap.ts           # compact_session + auto-compact using serializeConversation + truncateHead/Tail
+  lsp.ts                   # LspPort over vscode-jsonrpc/node + lsp tool + edit/write post-change diagnostics
+  file-changes.ts          # Pure tool_result listener for read line numbers + single-file lintOne
+  bash-output.ts           # Pure tool_result byte cap (truncateHead/Tail) + cumulative read-budget warning
+  respond.ts               # Live progress bridge over injected respondBus + pi-tui Text/TruncatedText
+  links.ts                 # Missing/dangling symlink bootstrapper for AGENTS.md and rules.json
 ```
-
-- **Domain (`domain/`)**: pure TypeScript with zero filesystem, network, process, or `ExtensionAPI` dependencies.
-- **Adapters (`adapters/`)**: isolate HTTP/SSE/MCP calls (`piqado-client.ts`), git common-dir resolution and steering persistence (`steering-store.ts`), and JSON-RPC LSP stdio (`typescript-server.ts`). Mutations under `commands` return `Promise<void>` and record receipts exposed under `queries`.
-- **Services (`services/`) & root extension factories**: return `{ queries, commands }` plain objects (zero `class` declarations). Callers dispatch a command, then read updated state from `queries`.
-- **Composition roots (`index.ts` and root `export default` factories)**: register `pi.on(...)` event handlers, tools, commands, and shortcuts and hold no domain logic.
 
 ### Repo- and Model-Agnostic Setup (`.pi/setup.json`)
 
-`skills/build/scripts/lib/setup.ts` loads `<repo>/.pi/setup.json` (deep-merged with optional gitignored `.pi/setup.local.json`) and falls back to marker detection when unconfigured. Everything repo-specific is configured there:
+`/skill:init` runs `skills/init/scripts/detect.ts` once to generate `<repo>/.pi/setup.json` (optionally overridden by gitignored `.pi/setup.local.json`). At runtime, `skills/build/scripts/lib/setup.ts` (`createRepoConfigPort()`) loads and caches `.pi/setup.json` without speculative runtime ecosystem guessing:
 
 - **`ecosystem`, `worktree.link`, `env`**: runtime binaries, `PATH` prepends, and symlinked worktree caches (such as `node_modules`).
 - **`sourceRoots`, `docsRoots`, `codingBar`, `skills`**: source/doc roots, coding standards (`code.md`, `prd.md`, `trd.md`, `glossary.md`), and review playbook pointers.
-- **`test`, `checks`, `lintExtensions`, `typecheckExtensions`**: `format`, `formatCheck`, `lintOne`, `typecheck`, `testTargeted`, `testRelated`, and `bootstrapHint` command templates.
-- **`lsp`**: language server command (defaulting to TypeScript 7 `tsc --lsp --stdio`) and served extensions.
-- **`models` and `agents`**: optional overrides per session role (`build`, `plan`, `research`, `prototype`, `orchestrator`, `classify`, `autoReplan`) and subagent role (`reviewer`, `reviewer-neon`, `oracle`, `scout`), plus shared `agents.rules` and `agents.oracleMaxRulings`. When omitted, sessions and subagents inherit your active `pi` model.
-- **`limits`**: `compactAtTokens`, `compactPromptMaxBytes`, and `toolOutputMaxBytes`.
+- **`test`, `checks`, `lintExtensions`, `typecheckExtensions`**: `format`, `formatCheck`, `lint`, `lintOne`, `typecheck`, `testTargeted`, `testRelated`, and `bootstrapHint` command templates.
+- **`lsp`**: language server command (defaulting to TypeScript 7 `tsc --lsp --stdio`), served `extensions`, and `languageIds`.
+- **`models` and `agents`**: optional overrides per session role (`builder`, `builderFast`, `planner`, `researcher`, `proto`, `orchestrator`, plus aliases) and subagent role (`reviewer`, `reviewer-neon`, `oracle`, `scout`), plus shared `agents.rules` and `agents.oracleMaxRulings`. When omitted, sessions and subagents inherit your active `pi` model.
 
-## Extensions
+## Runtime Modules (Attached by `extensions/index.ts`)
 
-All 9 extensions listed under `package.json` `pi.extensions` (plus helper modules kept out of `pi.extensions` so `pi` never tries to load them as entrypoints):
+1. **`extensions/outputty/{piqado,steering,status}.ts`** - Event-driven Piqado + Steering integration:
+   - Registers `piqado` as a direct MCP 2.0 server (`timeout: 86400s`) exposing `mcp__piqado__todo_manage` and `mcp__piqado__ask`.
+   - Subscribes to Piqado board and v2 SSE streams via `eventsource`, reduces events into a live 1-line Pi footer status (`Q: N · T: A/B · S: K`), answers daemon `context_request` events, supports inline `@Q<n>` replies, and registers `/piqado` (`status`, `open`, `archive`, `context`).
+   - Registers `steer_session` and `/steer` backed by a single atomic repo-scoped JSON file (`<agentDir>/steering/<repo-hash>.json`) watched via `fs.watch`, automatically injecting rules into every session, compaction, builder, and subagent.
 
-1. **`extensions/outputty/index.ts`** - Unified Questions / Todos / Steering workspace extension backed by `piqado` over HTTP, SSE, and MCP 2.0 (`86400s` tool timeout):
-   - Renders one tabbed above-editor widget (`Questions`, `Todos`, `Steering`) with orange attention indicators, clickable question answer checkboxes, inline `#Q<n>` replies, `Ctrl+Shift+E` (toggle runtime steps), and `Ctrl+Shift+H` (toggle finished todos).
-   - Registers the `steer_session` tool and `/steer` command, persisting steering rules outside the repo (`~/.pi/agent/steering/`) and propagating orchestrator/worktree rules across compactions, child worktrees, and `PI_SUBAGENT_CHILD` subagents.
-   - Registers `/piqado` (`status`, `open`, `task`, `todo`, `sync`, `skills`, `archive`, `context`) and `/todos`.
-   - Surfaces open `piqado` questions in the UI and as advisory context in `before_agent_start` without blocking tool execution, letting the agent decide how to resolve or answer them with the user.
+2. **`extensions/builder-runs.ts`** - Build guardrails, atomic-step enforcement, automated loop continuation, and repo setup injection:
+   - Blocks inline `read` of `skills/plan/SKILL.md` once a build session starts, suppresses `ask_advisor`, caps `oracle` ruling calls (`agents.oracleMaxRulings`, default `1`), and enforces shell hygiene via `shell-quote` (blocking root `find`, `bg_run` tests/checks, masked exit codes, and reviewer whole-suite/diff commands).
+   - Mechanically enforces atomic `kind: "step"` decomposition under `kind: "layer"` todos (blocking `edit`/`write` on undecomposed layers, missing step Definitions of Done, and bundled comma-list step subjects).
+   - Subscribes to `pi-subagents` events on `pi.events` and `outputty:compact:*` to auto-continue incomplete builds via `agent_before_settle` (bounded at 6 continuations between user inputs, `unwrap.ts`, or compactions).
+   - Injects repo `.pi/setup.json` `models`, `thinking`, `agents.<role>.rules`, `<build_automation>`, and repo `PATH` prepends.
 
-2. **`extensions/builder-runs.ts`** - Build guardrails and repo setup injection:
-   - Blocks inline `read` of `skills/plan/SKILL.md` once a build session starts, pointing straight at `skills/herdr/scripts/session.ts plan`.
-   - Suppresses `pi-advisor-flow` review prompts and blocks `ask_advisor` inside build sessions.
-   - Caps `oracle` ruling calls per ticket (`agents.oracleMaxRulings` or `OUTPUTTY_MAX_ORACLE_RULINGS`, default `1`; never counts headless `auto` re-planning).
-   - Refuses running tests, typechecks, linters, or formatters through `bg_run` and blocks exit-code masking (`|| true`, `; true`, `| grep -v`).
-   - Injects repo `.pi/setup.json` `models`, `thinking`, and `agents.<role>.rules` on `Agent` calls and `agents.rules` into `before_agent_start`.
+3. **`extensions/context-cap.ts`** - Session compaction controller (`compact_session` + token ceiling):
+   - Subscribes to `pi.events` active subagents and emits `outputty:compact:scheduled|done`.
+   - Auto-compacts settled parent sessions past `limits.compactAtTokens` (`OUTPUTTY_CONTEXT_CAP`, default `750000`) with 120s failure/completion cooldown, clamps `compact_session` against `contextWindow`, and bounds compaction payloads with Pi's `serializeConversation` + `truncateHead`/`truncateTail`.
 
-3. **`extensions/context-cap.ts`** - Context-cap compaction manager:
-   - Registers `compact_session` to compact context before starting a distinct ticket (skipping compaction between stack layers of the same ticket) with automatic wake-up resume messages.
-   - Auto-compacts settled turns past `.pi/setup.json` `limits.compactAtTokens` / `OUTPUTTY_CONTEXT_CAP` (default `750000`) with a `120000` ms cooldown, deferring while background subagents are running.
-   - Bounds oversized compaction payloads via pure `buildCompactionPreparation` + void `applyCompactionPreparation` when `provider === "antigravity"` (default `155000` bytes) or `limits.compactPromptMaxBytes` is set.
+4. **`extensions/lsp.ts`** - Repo-configured LSP navigation and post-edit diagnostics over `vscode-jsonrpc/node`:
+   - Registers the `lsp` tool (`find`, `symbols`, `def`, `refs`, `impls`, `hover`, `callers`, `callees`) by symbol name using `.pi/setup.json` `lsp` (defaulting to TypeScript 7 `tsc --lsp --stdio`).
+   - Appends newly introduced or remaining LSP diagnostics to `edit` and `write` results within a 4s wall-clock budget.
 
-4. **`extensions/lsp.ts`** - Repo-configured LSP navigation and post-edit diagnostics (backed by `extensions/typescript-server.ts` and `extensions/symbol-searches.ts`):
-   - Registers the `lsp` tool (`find`, `symbols`, `def`, `refs`, `impls`, `hover`, `callers`, `callees`) by symbol name using `.pi/setup.json` `lsp` (defaulting to TypeScript 7 `tsc --lsp`).
-   - Syncs edited/written files and appends newly introduced or remaining LSP diagnostics directly to `edit` and `write` results.
-   - Enriches `bash` symbol searches (`rg` / `grep`) with `lsp` declaration hints.
+5. **`extensions/file-changes.ts`** - Pure `tool_result` read numbering and single-file lint listener:
+   - Adds 1-based line numbers to text `read` results (skipping images and preserving Pi footers + `structuredContent`) and runs `.pi/setup.json` `checks.lintOne` after `edit`/`write` without overriding Pi's built-in file tools.
 
-5. **`extensions/file-changes.ts`** - Extended file read/write/edit tools:
-   - Adds 1-based line numbers to `read` output and strips built-in `read` / `write` / `edit` prompt guidelines.
-   - Extends `edit` with `startLine`/`endLine`, `from`/`to` range blocks, and `replaceAll` on top of exact `oldText`.
-   - Runs the repo's `.pi/setup.json` `checks.lintOne` command after `edit` / `write` when the file extension matches `lintExtensions`.
+6. **`extensions/bash-output.ts`** - Pure `tool_result` output cap and read-budget tracker:
+   - Caps overflowing `bash`, `codemode`, and `read` outputs within `limits.toolOutputMaxBytes` (default `8500` bytes) using Pi's `truncateHead`/`truncateTail`, saves full logs to `<tmpdir>/pi-bash-output/`, preserves `structuredContent` on unchanged outputs, and emits cumulative read-budget warnings past `350000` bytes.
 
-6. **`extensions/bash-output.ts`** - Tool output cap and read-budget tracker:
-   - Keeps `bash`, `codemode`, and `read` outputs inline within `.pi/setup.json` `limits.toolOutputMaxBytes` (default `8500` bytes).
-   - Preserves failure lines inline and writes full overflowing `bash`/`codemode` logs to `<tmpdir>/pi-bash-output/`.
-   - Emits non-blocking cumulative read-budget warnings starting at `350000` bytes (`READ_BUDGET_WARN_BYTES`).
+7. **`extensions/respond.ts`** - Live mid-work progress bridge (`respond` tool):
+   - Emits `outputty:respond` over an injected `respondBus` so main agents and in-process background subagents post live progress updates rendered safely via `@earendil-works/pi-tui` `Text`/`TruncatedText`.
 
-7. **`extensions/tool-activity.ts`** - Opt-in hidden tool activity display:
-   - Toggled via `Ctrl+Shift+O` or `/tool-activity` (`toggle`, `hide`, `show`, `status`) and persisted in `~/.pi/agent/settings.json` (`hideToolActivity`).
-   - Hides model-initiated tool calls, streaming arguments, tool results, errors, and tool images while keeping assistant text visible, revealing collapsed entries when toggled back on.
-
-8. **`extensions/respond.ts`** - Live mid-work progress bridge (`respond` tool):
-   - Registers `respond` and the `outputty-agent-update` renderer so main agents and in-process background subagents (`reviewer`, `reviewer-neon`, `oracle`, `scout`) can emit live status updates without ending their turn.
-
-9. **`extensions/links.ts`** - Global rule link bootstrapper:
-   - Symlinks `~/.pi/agent/AGENTS.md` -> `system/rules.md` and `~/.pi/agent/rules.json` -> `templates/rules.json` before context loading if those paths are unoccupied.
+8. **`extensions/links.ts`** - Global rule link bootstrapper:
+   - Symlinks `<agentDir>/AGENTS.md` -> `system/rules.md` and `<agentDir>/rules.json` -> `templates/rules.json` on load if missing or dangling.
 
 ## Core Workflow
 

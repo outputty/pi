@@ -1,381 +1,163 @@
 #!/usr/bin/env node
-/**
- * Prepares a review bundle in one command: diff.patch, hunks.txt, numstat, todos.md, preflight.md, and brief.md.
- *
- * Usage: node review-prep.ts --pr <n> --ticket <n> --base <branch> [--cwd <dir>] [--todos-file <file>] [--rg-zero <pattern> ...]
- */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { parseArgs } from "node:util";
-import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveNodeBin } from "./lib/env.ts";
-import { loadRepoSetup, matchesExtensions, type RepoSetup } from "./lib/setup.ts";
-import { isMain, print, run } from "./lib/shell.ts";
-import { headShaOf, readReceipt, runChecks, runRgZeroChecks, updateReceipt } from "./lib/verify.ts";
-
-const execCmd = (
-  cmd: string,
-  args: readonly string[],
-  cwd: string,
-  env: Record<string, string | undefined>,
-  input?: string,
-) => run(cmd, args, { cwd, env, ...(input !== undefined ? { input } : {}) });
-
-/** Computes per-file changed line counts from `git diff --numstat`. */
-export function parseNumstat(text: string): Array<{ file: string; lines: number }> {
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [add, del, file] = line.split("\t");
-      const added = add === "-" ? 0 : Number(add);
-      const deleted = del === "-" ? 0 : Number(del);
-      return { file, lines: added + deleted };
-    });
-}
-
-const MAX_CHUNK_BYTES = 7_000;
-
-/** Splits `diff` into <= 7 KB chunk files under `<dir>/diffs/` so `tools.read` never truncates them. */
-export function splitDiffChunks(diff: string, dir: string): Array<{ path: string; files: string[]; bytes: number }> {
+import { basename, join, resolve } from "node:path";
+import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
+import { loadRepoSetup, matchesExtensions } from "./lib/setup.ts";
+import { cli, commonDir, findScript, git, isMain, print, run } from "./lib/shell.ts";
+import { rgPatch, runChecks, runRgZeroChecks, updateReceipt } from "./lib/verify.ts";
+const MAX_BYTES = 7_000;
+type S = string;
+type Env = Record<S, S | undefined>;
+const bLen = (s: S) => Buffer.byteLength(s, "utf8");
+export const parseNumstat = (text: S) =>
+  text.split("\n").flatMap((l) => {
+    const [a, d, f] = l ? l.split("\t") : [];
+    return f ? [{ file: f.replace(/^"|"$/g, ""), lines: (a === "-" ? 0 : +a) + (d === "-" ? 0 : +d) }] : [];
+  });
+export function splitDiffChunks(diff: S, dir: S): Array<{ path: S; files: S[]; bytes: number }> {
   if (!diff.trim()) return [];
   const diffsDir = join(dir, "diffs");
   mkdirSync(diffsDir, { recursive: true });
-  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
-  const rawChunks: Array<{ text: string; files: string[] }> = [];
-  let current = "";
-  let currentFiles: string[] = [];
-
-  const fileOf = (section: string) => /^diff --git a\/.+ b\/(.+)$/m.exec(section)?.[1] ?? "patch";
-  const flush = () => {
-    if (!current) return;
-    rawChunks.push({ text: current, files: currentFiles });
-    current = "";
-    currentFiles = [];
+  const out: Array<{ path: S; files: S[]; bytes: number }> = [];
+  let [cur, curFiles] = ["", [] as S[]];
+  const emit = (text: S, files: S[]) => {
+    const path = join(diffsDir, `${String(out.length + 1).padStart(2, "0")}.patch`);
+    writeFileSync(path, text);
+    out.push({ path, files, bytes: bLen(text) });
   };
-
-  for (const section of sections) {
-    const file = fileOf(section);
-    if (Buffer.byteLength(section, "utf8") > MAX_CHUNK_BYTES) {
+  const flush = () => (cur && emit(cur, curFiles), (cur = ""), (curFiles = []));
+  for (const sec of diff.split(/(?=^diff --git )/m).filter(Boolean)) {
+    const m = /^diff --git (?:"a\/.+" "b\/(.+)"|a\/.+ b\/(.+))$/m.exec(sec);
+    const file = m?.[1] ?? m?.[2] ?? "patch";
+    if (bLen(sec) > MAX_BYTES) {
       flush();
       let part = "";
-      for (const line of section.split("\n")) {
-        const next = part ? `${part}\n${line}` : line;
-        if (Buffer.byteLength(next, "utf8") > MAX_CHUNK_BYTES && part) {
-          rawChunks.push({ text: part, files: [file] });
-          part = line;
-        } else {
-          part = next;
+      for (const line of sec.split("\n")) {
+        const buf = Buffer.from(line, "utf8");
+        for (let i = 0; i < buf.length || (!buf.length && i === 0);) {
+          let end = Math.min(i + MAX_BYTES, buf.length);
+          while (end > i && end < buf.length && (buf[end] & 0xc0) === 0x80) end--;
+          const p = buf.subarray(i, end).toString("utf8");
+          const next = part ? `${part}\n${p}` : p;
+          i = end || 1;
+          part = part && bLen(next) > MAX_BYTES ? (emit(part, [file]), p) : next;
         }
       }
-      if (part) rawChunks.push({ text: part, files: [file] });
+      if (part) emit(part, [file]);
       continue;
     }
-    const candidate = current + section;
-    if (current && Buffer.byteLength(candidate, "utf8") > MAX_CHUNK_BYTES) flush();
-    current += section;
-    if (!currentFiles.includes(file)) currentFiles.push(file);
+    if (cur && bLen(cur + sec) > MAX_BYTES) flush();
+    cur += sec;
+    if (!curFiles.includes(file)) curFiles.push(file);
   }
   flush();
-
-  return rawChunks.map((chunk, idx) => {
-    const path = join(diffsDir, `${String(idx + 1).padStart(2, "0")}.patch`);
-    writeFileSync(path, chunk.text);
-    return { path, files: chunk.files, bytes: Buffer.byteLength(chunk.text, "utf8") };
-  });
+  return out;
 }
-
-function buildPreflightChecks(
-  root: string,
-  changedFiles: readonly string[],
-  env: Record<string, string | undefined>,
-  rgZero: readonly string[],
-  config: RepoSetup,
-) {
-  const lines: string[] = [];
-  let ok = true;
-  let typechecked = true;
-  let linted = true;
-
-  const rgResult = runRgZeroChecks(root, rgZero, config.sourceRoots);
-  if (!rgResult.ok) ok = false;
-  const scopeLabel = config.sourceRoots.join(", ") || ".";
-  for (const pat of rgResult.passed) lines.push(`- rg -n '${pat}' ${scopeLabel} -> 0 matches (PASS)`);
-  for (const fail of rgResult.failed)
-    lines.push(`- rg -n '${fail.pattern}' ${scopeLabel} -> MATCHES FOUND:\n${fail.output}`);
-
-  const typecheckFiles = changedFiles.filter((file) => matchesExtensions(file, config.typecheckExtensions));
-  const tc = runChecks(config.checks.typecheck, { files: typecheckFiles, changedFiles }, root, env);
-  for (const res of tc.results) {
-    if (!res.ok) {
-      ok = false;
-      typechecked = false;
-    }
-    lines.push(`- ${res.command} -> ${res.ok ? "PASS (0 errors)" : `FAIL:\n${res.output.slice(0, 1500)}`}`);
-  }
-
-  const lintFiles = changedFiles.filter(
-    (file) => matchesExtensions(file, config.lintExtensions) && existsSync(join(root, file)),
-  );
-  if (lintFiles.length > 0 && config.checks.lint) {
-    const lint = runChecks(config.checks.lint, { files: lintFiles, changedFiles }, root, env);
-    for (const res of lint.results) {
-      const warnCount = res.output.split("\n").filter((line) => /\bwarning\b/.test(line)).length;
-      if (!res.ok) {
-        ok = false;
-        linted = false;
+function loadBaseFailures(root: S, base: S, env: Env): S[] {
+  try {
+    const feed = join(commonDir({ cwd: root, env }), "outputty-feed");
+    if (!existsSync(feed)) return [];
+    const sha = base ? git(["rev-parse", `origin/${base}`], { cwd: root, env }).slice(0, 12) : "";
+    const ok = (n: S) => n.startsWith("base-failures-") && n.endsWith(".json") && (!sha || n.includes(sha));
+    const out: S[] = [];
+    for (const n of readdirSync(feed).filter(ok).slice(-2)) {
+      const arr = JSON.parse(readFileSync(join(feed, n), "utf8"));
+      for (const x of Array.isArray(arr) ? arr : []) {
+        if (typeof x === "string" && x.trim()) out.push(x.trim());
+        else if (x && typeof x === "object" && "summary" in x) out.push(String(x.summary ?? JSON.stringify(x)));
       }
-      lines.push(
-        `- ${res.command} (${lintFiles.length} changed files) -> ${res.ok ? `PASS (${warnCount} warning(s))` : `FAIL:\n${res.output.slice(0, 1500)}`}`,
-      );
     }
+    return out;
+  } catch {
+    return [];
   }
-
-  return { lines, ok, typechecked, linted, rgResult };
 }
-
-/** Bundles diff, <=7 KB diff chunks, hunks, todos.md, preflight.md, and brief.md into a temp directory. */
-export function prepareReview({
-  pr,
-  ticket,
-  base,
-  cwd = process.cwd(),
-  todosFile,
-  rgZero = [],
-}: {
-  pr: number | string;
-  ticket: number | string;
-  base: string;
-  cwd?: string;
-  todosFile?: string;
-  rgZero?: readonly string[];
-}) {
-  const root = resolve(cwd);
-  const config = loadRepoSetup(root);
-  const env = buildChildEnv(root, process.env, undefined, config);
-  const nodeBin = config.env.node === false ? null : resolveNodeBin(root);
-  const runtimeBin = config.env.pathPrepend.map((dir) => join(root, dir)).find((dir) => existsSync(dir)) ?? nodeBin;
-  const repo = basename(root);
-  const dir = mkdtempSync(join(tmpdir(), `${repo}-review-pr-${pr}-`));
-  const diff = pr
-    ? execCmd("gh", ["pr", "diff", String(pr)], root, env)
-    : execCmd("git", ["diff", `origin/${base}...HEAD`], root, env);
-  const diffFile = join(dir, "diff.patch");
+const sec = (title: S, items: readonly S[]) => (items.length ? `\n\n## ${title}\n${items.join("\n")}` : "");
+const JQ =
+  '"# " + .title + "\\n\\n" + .body + (if (.comments | length) > 0 then "\\n\\n## Ticket Comments\\n\\n" + ([.comments[].body] | join("\\n\\n---\\n\\n")) else "" end)';
+type PrepOpts = { pr: number | S; ticket: number | S; base: S; cwd?: S; todosFile?: S; rgZero?: readonly S[] };
+export function prepareReview({ pr, ticket, base, cwd = process.cwd(), todosFile, rgZero = [] }: PrepOpts) {
+  const [root, cfg] = [resolve(cwd), loadRepoSetup(cwd)];
+  const env = buildChildEnv(root, process.env, undefined, cfg);
+  const opts = { cwd: root, env };
+  const g = (a: S[]) => git(a, opts);
+  const { nodeBin, runtimeBin } = resolveRuntimeBins(root, cfg);
+  const prNum = Number(pr) > 0 ? String(pr) : "";
+  const dir = mkdtempSync(join(tmpdir(), `${basename(root)}-review-pr-${prNum || "branch"}-`));
+  const diff = prNum ? run("gh", ["pr", "diff", prNum], opts) : run("git", ["diff", `origin/${base}...HEAD`], opts);
+  const [diffFile, hunksFile, outTodos, preflightFile, briefFile] =
+    "diff.patch hunks.txt todos.md preflight.md brief.md".split(" ").map((f) => join(dir, f));
   writeFileSync(diffFile, diff);
   const chunks = splitDiffChunks(diff, dir);
-
-  const hunksTs = join(root, ".pi", "skills", "review", "scripts", "hunks.ts");
-  const hunksMjs = join(root, ".pi", "skills", "review", "scripts", "hunks.ts");
-  const hunksScript = existsSync(hunksTs) ? hunksTs : hunksMjs;
-  const hunksFile = join(dir, "hunks.txt");
-  if (existsSync(hunksScript)) {
-    writeFileSync(hunksFile, execCmd("node", [hunksScript], root, env, diff));
-  }
-
-  const numstatText = base ? execCmd("git", ["diff", "--numstat", `origin/${base}...HEAD`], root, env) : "";
-  const files = parseNumstat(numstatText);
-  const totalLines = files.reduce((sum, entry) => sum + entry.lines, 0);
-
-  const ticketFile = join(root, "tmp", `ticket-${ticket}.md`);
-  const ticketBody = existsSync(ticketFile)
-    ? readFileSync(ticketFile, "utf8")
-    : execCmd(
-        "gh",
-        [
-          "issue",
-          "view",
-          String(ticket),
-          "--json",
-          "title,body,comments",
-          "--jq",
-          '"# " + .title + "\\n\\n" + .body + (if (.comments | length) > 0 then "\\n\\n## Ticket Comments\\n\\n" + ([.comments[].body] | join("\\n\\n---\\n\\n")) else "" end)',
-        ],
-        root,
-        env,
-      );
-  const headSha = execCmd("git", ["rev-parse", "--short", "HEAD"], root, env).trim();
-  const branch = execCmd("git", ["branch", "--show-current"], root, env).trim();
-
-  let knownBaseFailures: string[] = [];
-  try {
-    const commonDir = execCmd("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], root, env).trim();
-    const feedDir = join(commonDir, "outputty-feed");
-    if (existsSync(feedDir)) {
-      const baseSha = base
-        ? execCmd("git", ["rev-parse", `origin/${base}`], root, env)
-            .trim()
-            .slice(0, 12)
-        : "";
-      const candidates = readdirSync(feedDir)
-        .filter((name) => name.startsWith("base-failures-") && name.endsWith(".json"))
-        .filter((name) => !baseSha || name.includes(baseSha));
-      for (const name of candidates.slice(-2)) {
-        const parsed = JSON.parse(readFileSync(join(feedDir, name), "utf8")) as unknown;
-        if (Array.isArray(parsed)) {
-          for (const item of parsed) {
-            if (typeof item === "string" && item.trim()) knownBaseFailures.push(item.trim());
-            else if (item && typeof item === "object" && "summary" in item) {
-              knownBaseFailures.push(String((item as { summary?: unknown }).summary ?? JSON.stringify(item)));
-            }
-          }
-        }
-      }
-    }
-  } catch {
-    // Missing git-common-dir or base-failures cache is optional.
-  }
-
-  const outTodos = join(dir, "todos.md");
-  const todosContent =
-    todosFile && existsSync(todosFile)
-      ? readFileSync(todosFile, "utf8")
-      : "# Session Todos\n\nNo exported todos file was provided; verify diff against `## Ticket` Done when checks below.\n";
-  writeFileSync(outTodos, todosContent);
-
-  const codingBar = detectCodingBar(root, config);
-  const testLayout = discoverTestLayout(root, config);
-  const preflight = buildPreflightChecks(
-    root,
-    files.map((entry) => entry.file),
-    env,
-    rgZero,
-    config,
-  );
-  const preflightFile = join(dir, "preflight.md");
-  writeFileSync(
-    preflightFile,
-    [
-      "# Deterministic Preflight Results",
-      "",
-      ...(preflight.lines.length ? preflight.lines : ["- (no local checks ran)"]),
-      ...(knownBaseFailures.length
-        ? [
-            "",
-            "## Known Base Failures (verified pre-existing on base — do not blame PR)",
-            ...knownBaseFailures.map((f) => `- ${f}`),
-          ]
-        : []),
-    ].join("\n") + "\n",
-  );
-
-  const headFull = headShaOf(root);
-  const existingReceipt = readReceipt(root);
-  const priorTestedFailed = existingReceipt?.head === headFull && existingReceipt?.tested === false;
-  updateReceipt(root, {
-    ok: preflight.ok && !priorTestedFailed,
-    typechecked: preflight.typechecked,
-    linted: preflight.linted,
-    ...(rgZero.length > 0
-      ? {
-          rgZeroOk: preflight.rgResult.ok,
-          rgZeroPassed: preflight.rgResult.passed,
-          rgZeroFailed: preflight.rgResult.failed,
-        }
-      : {}),
-  });
-
-  const briefFile = join(dir, "brief.md");
-  const bundleReadPaths = [
-    briefFile,
-    preflightFile,
-    outTodos,
-    ...(existsSync(hunksFile) ? [hunksFile] : []),
-    ...chunks.map((c) => c.path),
-  ];
-  const codemodeSnippet = `return await Promise.all(${JSON.stringify(bundleReadPaths)}.map((path) => tools.read({ path })));`;
-  const brief = [
-    `# Review PR #${pr}, ticket #${ticket}`,
-    `Worktree: ${root}`,
-    `Branch: ${branch} -> origin/${base} | HEAD: ${headSha} | Changed: ${files.length} files, ${totalLines} lines`,
-    "",
-    "## One-Turn Bundle Load (paste into 1 codemode call)",
-    "```js",
-    codemodeSnippet,
-    "```",
-    "",
-    "## Coding Bar & Specs (read only these existing paths)",
-    ...(codingBar.length ? codingBar.map((file) => `- ${join(root, file)}`) : ["- (none present in repo root)"]),
-    ...(config.skills.coding.length
-      ? ["", "## Repo Language / Coding Skills", ...config.skills.coding.map((skill) => `- ${join(root, skill)}`)]
-      : []),
-    "",
-    "## Environment & Test Paths",
-    `- Ecosystem: ${config.ecosystem} (${config.source})`,
-    `- Runtime bin: ${runtimeBin ?? "system PATH"}`,
-    ...(nodeBin && nodeBin !== runtimeBin ? [`- Node bin: ${nodeBin}`] : []),
-    `- Test projects: ${testLayout.projects.length ? testLayout.projects.join(", ") : "(default)"}`,
-    `- Test roots: ${testLayout.dirs.slice(0, 12).join(", ") || "(none)"}`,
-    ...(config.checks.testTargeted ? [`- Targeted test runner: ${config.checks.testTargeted}`] : []),
-    `- Preflight file: ${preflightFile}`,
-    `- Todos file: ${outTodos}`,
-    "",
-    "## Changed files",
-    ...files.map((f) => `- ${f.file}: ${f.lines} lines`),
-    ...(chunks.length
-      ? [
-          "",
-          "## Diff Chunks (< 7 KB each, read all via Promise.all)",
-          ...chunks.map((c) => `- ${c.path} (${c.bytes} B): ${c.files.join(", ")}`),
-        ]
-      : []),
-    ...(preflight.lines.length ? ["", "## Deterministic Preflight", ...preflight.lines] : []),
-    ...(knownBaseFailures.length
-      ? [
-          "",
-          "## Known Base Failures (pre-existing on base — do not blame PR)",
-          ...knownBaseFailures.map((f) => `- ${f}`),
-        ]
-      : []),
-    "",
-    "## Ticket",
-    ticketBody,
-  ].join("\n");
-  writeFileSync(briefFile, brief);
-
-  return {
-    tmpDir: dir,
-    pr: Number(pr),
-    ticket: Number(ticket),
-    totalLines,
-    files,
-    chunks,
-    codingBar,
-    testLayout,
-    ...(runtimeBin ? { runtimeBin } : {}),
-    ...(nodeBin ? { nodeBin } : {}),
-    preflightOk: preflight.ok,
-    preflightFile,
-    todosFile: outTodos,
-    diffFile,
-    briefFile,
+  const hScript = findScript(root, ".pi/skills/review/scripts/hunks");
+  if (hScript) writeFileSync(hunksFile, run("node", [hScript], { ...opts, input: diff }));
+  const files = parseNumstat(base ? g(["diff", "--no-renames", "--numstat", `origin/${base}...HEAD`]) : "");
+  const totalLines = files.reduce((s, e) => s + e.lines, 0);
+  const tFile = join(root, "tmp", `ticket-${ticket}.md`);
+  const ghArgs = ["issue", "view", String(ticket), "--json", "title,body,comments", "--jq", JQ];
+  const ticketBody = existsSync(tFile) ? readFileSync(tFile, "utf8") : run("gh", ghArgs, opts);
+  const [headSha, branch] = [g(["rev-parse", "--short", "HEAD"]), g(["branch", "--show-current"])];
+  const baseFails = loadBaseFailures(root, base, env).map((f) => `- ${f}`);
+  const noTodos =
+    "# Session Todos\n\nNo exported todos file was provided; verify diff against `## Ticket` Done when checks below.\n";
+  writeFileSync(outTodos, todosFile && existsSync(todosFile) ? readFileSync(todosFile, "utf8") : noTodos);
+  const [codingBar, testLayout] = [detectCodingBar(root, cfg), discoverTestLayout(root, cfg)];
+  const changed = files.map((e) => e.file);
+  const rg = runRgZeroChecks(root, rgZero, cfg.sourceRoots);
+  const scope = cfg.sourceRoots.join(", ") || ".";
+  const chk = (tpl: any, f: S[]) => runChecks(tpl, { files: f, changedFiles: changed }, root, env);
+  const tcFiles = changed.filter((f) => matchesExtensions(f, cfg.typecheckExtensions));
+  const tc = chk(cfg.checks.typecheck, tcFiles);
+  const lFiles = changed.filter((f) => matchesExtensions(f, cfg.lintExtensions) && existsSync(join(root, f)));
+  const lint = lFiles.length && cfg.checks.lint ? chk(cfg.checks.lint, lFiles) : { ok: true, results: [] };
+  const failClip = (out: S) => {
+    if (out.length <= 1500) return out;
+    const errs = out.split("\n").filter((l) => /\berror\b|✖|FAIL/i.test(l));
+    return (errs.length ? errs.join("\n") : out.slice(-1500)).slice(0, 1500);
   };
+  const fmt = (ok: boolean, pass: S, out: S) => (ok ? pass : `FAIL:\n${failClip(out)}`);
+  const warns = (out: S) => out.split("\n").filter((l) => /\bwarning\b/.test(l)).length;
+  const lintLine = (r: any) =>
+    `- ${r.command} (${lFiles.length} changed files) -> ${fmt(r.ok, `PASS (${warns(r.output)} warning(s))`, r.output)}`;
+  const pfLines = [
+    ...rg.passed.map((p) => `- rg -n '${p}' ${scope} -> 0 matches (PASS)`),
+    ...rg.failed.map((f) => `- rg -n '${f.pattern}' ${scope} -> MATCHES FOUND:\n${f.output}`),
+    ...tc.results.map((r) => `- ${r.command} -> ${fmt(r.ok, "PASS (0 errors)", r.output)}`),
+    ...lint.results.map(lintLine),
+  ];
+  const pfOk = rg.ok && tc.ok && lint.ok;
+  const pfBody = (pfLines.length ? pfLines : ["- (no local checks ran)"]).join("\n");
+  const bfHead = "Known Base Failures (verified pre-existing on base — do not blame PR)";
+  writeFileSync(preflightFile, `# Deterministic Preflight Results\n\n${pfBody}${sec(bfHead, baseFails)}\n`);
+  updateReceipt(root, { ok: pfOk, typechecked: tc.ok, linted: lint.ok, ...rgPatch(rgZero.length > 0, rg) }, true);
+  const h = existsSync(hunksFile) ? [hunksFile] : [];
+  const bundle = [briefFile, preflightFile, outTodos, ...h, ...chunks.map((c) => c.path)];
+  const nodeLine = nodeBin && nodeBin !== runtimeBin ? `\n- Node bin: ${nodeBin}` : "";
+  const testLine = cfg.checks.testTargeted ? `\n- Targeted test runner: ${cfg.checks.testTargeted}` : "";
+  const barLines = codingBar.length ? codingBar.map((f) => `- ${join(root, f)}`) : ["- (none present in repo root)"];
+  const skills = cfg.skills.coding.map((s) => `- ${join(root, s)}`);
+  const chunkLines = chunks.map((c) => `- ${c.path} (${c.bytes} B): ${c.files.join(", ")}`);
+  const brief =
+    `# Review ${prNum ? `PR #${prNum}` : `branch ${branch}`}, ticket #${ticket}\nWorktree: ${root}\nBranch: ${branch} -> origin/${base} | HEAD: ${headSha} | Changed: ${files.length} files, ${totalLines} lines\n\n` +
+    `## One-Turn Bundle Load (paste into 1 codemode call)\n\`\`\`js\nreturn await Promise.all(${JSON.stringify(bundle)}.map((path) => tools.read({ path })));\n\`\`\`\n\n` +
+    `## Coding Bar & Specs (read only these existing paths)\n${barLines.join("\n")}` +
+    sec("Repo Language / Coding Skills", skills) +
+    `\n\n## Environment & Test Paths\n- Ecosystem: ${cfg.ecosystem} (${cfg.source})\n- Runtime bin: ${runtimeBin ?? "system PATH"}${nodeLine}\n- Test projects: ${testLayout.projects.join(", ") || "(default)"}\n- Test roots: ${testLayout.dirs.slice(0, 12).join(", ") || "(none)"}${testLine}\n- Preflight file: ${preflightFile}\n- Todos file: ${outTodos}` +
+    `\n\n## Changed files\n${files.map((f) => `- ${f.file}: ${f.lines} lines`).join("\n")}` +
+    sec("Diff Chunks (< 7 KB each, read all via Promise.all)", chunkLines) +
+    sec("Deterministic Preflight", pfLines) +
+    sec("Known Base Failures (pre-existing on base — do not blame PR)", baseFails) +
+    `\n\n## Ticket\n${ticketBody}`;
+  writeFileSync(briefFile, brief);
+  const res = { tmpDir: dir, pr: Number(pr), ticket: Number(ticket), totalLines, files, chunks, codingBar, testLayout };
+  const tail = { preflightOk: pfOk, preflightFile, todosFile: outTodos, diffFile, briefFile };
+  return Object.assign(res, tail, runtimeBin && { runtimeBin }, nodeBin && { nodeBin });
 }
-
 if (isMain(import.meta.url)) {
-  const { values } = parseArgs({
-    allowPositionals: true,
-    options: {
-      pr: { type: "string" },
-      ticket: { type: "string" },
-      base: { type: "string" },
-      cwd: { type: "string" },
-      "todos-file": { type: "string" },
-      "rg-zero": { type: "string", multiple: true },
-    },
-  });
-  if (!values.ticket || !values.base) {
-    throw new Error(
-      "usage: review-prep.ts --pr <n> --ticket <n> --base <branch> [--cwd <dir>] [--todos-file <file>] [--rg-zero <pattern>]",
-    );
-  }
-  print(
-    prepareReview({
-      pr: values.pr || "0",
-      ticket: values.ticket,
-      base: values.base,
-      cwd: values.cwd || process.cwd(),
-      todosFile: values["todos-file"],
-      rgZero: values["rg-zero"] || [],
-    }),
-  );
+  const { values: v } = cli("pr ticket base cwd todos-file", "", "rg-zero");
+  if (!v.ticket || !v.base) throw new Error("usage: review-prep.ts --pr <n> --ticket <n> --base <branch>");
+  const pr = v.pr && Number(v.pr) > 0 ? v.pr : "";
+  const o = { pr, ticket: v.ticket, base: v.base, cwd: v.cwd || process.cwd(), todosFile: v["todos-file"] };
+  print(prepareReview({ ...o, rgZero: v["rg-zero"] || [] }));
 }

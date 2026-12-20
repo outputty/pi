@@ -15,6 +15,10 @@ Start: <the request and Base commit>
 
 - Q1 <title>: <pick> - "<user's words or spec line>"
 
+## Deletions
+
+- <old file, symbol, compat shim, or underlying mechanism being deleted + runnable non-existence check; "None" only for pure greenfield additions>
+
 ## Spikes
 
 - spike/<slug>-<name>: <what it proved + command/output summary>

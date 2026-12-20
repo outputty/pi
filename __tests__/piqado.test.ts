@@ -1,1107 +1,702 @@
+import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { createDefaultOutputtyDeps } from "../extensions/index.ts";
+import { OUTPUTTY_EVENTS, type OutputtyDeps, type PiqadoEvent } from "../extensions/lib/deps.ts";
 import {
-  createPiqadoClient,
+  INSTALL_INSTRUCTIONS,
   canonicalWorkspace,
+  createPiqadoConnection,
+  createPiqadoPort,
   defaultDataDir,
-  ensureDaemon,
-  parseSseChunk,
-} from "../extensions/outputty/adapters/piqado-client.ts";
-import outputtyExtension, { normalizeTodoStatus } from "../extensions/outputty/index.ts";
-import { readAddressed, readOptionAnswer } from "../extensions/outputty/domain/questions.ts";
+  readBearerToken,
+  resolveBaseUrl,
+} from "../extensions/outputty/piqado.ts";
 import {
-  footerStatus,
-  layoutQuestionsPanel,
-  outputtyTabBadges,
-  renderOutputtyHeader,
-  renderTodoTreeLines,
-  todoFilterBadges,
-} from "../extensions/outputty/domain/panel.ts";
+  INITIAL_OUTPUTTY_STATE,
+  attachOutputtyStatus,
+  extractSessionContext,
+  formatFooterStatus,
+  formatOpenQuestionsSystemPrompt,
+  readAddressed,
+  readOptionAnswer,
+  reduceOutputtyState,
+} from "../extensions/outputty/status.ts";
 
-const plainStyle = {
-  fg: (_color, text) => text,
-  bold: (text) => text,
-};
-
-function jsonResponse(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-  });
+interface MockDaemonState {
+  boardStatus: { open: number; blocking: number };
+  boardQuestions: Array<Record<string, unknown>>;
+  boardSummary?: string;
+  v2SessionStatus: string;
+  v2ActiveTaskId: string | null;
+  v2ActiveTaskTitle?: string;
+  v2Todos: Array<Record<string, unknown>>;
+  healthy: boolean;
+  v2Healthy: boolean;
+  rpcLog: Array<{ method: string; params: Record<string, unknown>; headers: IncomingMessage["headers"] }>;
+  v2RpcLog: Array<{ method: string; params: Record<string, unknown>; headers: IncomingMessage["headers"] }>;
+  sseRequests: Array<{ url: string; headers: IncomingMessage["headers"] }>;
 }
 
-function sseResponse(payload, headers = {}) {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(encoder.encode(payload));
-      controller.close();
+async function startMockPiqadoServer(overrides: Partial<MockDaemonState> = {}) {
+  const state: MockDaemonState = {
+    boardStatus: { open: 0, blocking: 0 },
+    boardQuestions: [],
+    v2SessionStatus: "live",
+    v2ActiveTaskId: "task-1",
+    v2ActiveTaskTitle: "Ticket #1",
+    v2Todos: [],
+    healthy: true,
+    v2Healthy: true,
+    rpcLog: [],
+    v2RpcLog: [],
+    sseRequests: [],
+    ...overrides,
+  };
+
+  const boardStreams = new Set<ServerResponse>();
+  const v2Streams = new Set<ServerResponse>();
+  const waitForBoardStream: Array<() => void> = [];
+  const waitForV2Stream: Array<() => void> = [];
+
+  const readJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
+    new Promise((resolve) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          resolve({});
+        }
+      });
+    });
+
+  const sendJson = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      if (!state.healthy) return sendJson(res, 503, { ok: false });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === "GET" && url.pathname === "/v2/health") {
+      if (!state.v2Healthy) return sendJson(res, 503, { ok: false });
+      return sendJson(res, 200, { ok: true, version: "v2", latest_seq: 42 });
+    }
+
+    if (req.method === "GET" && url.pathname === "/events") {
+      state.sseRequests.push({ url: req.url ?? "", headers: req.headers });
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+      res.write(": connected\n\n");
+      boardStreams.add(res);
+      req.on("close", () => boardStreams.delete(res));
+      while (waitForBoardStream.length > 0) waitForBoardStream.shift()?.();
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/v2/events") {
+      state.sseRequests.push({ url: req.url ?? "", headers: req.headers });
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+      res.write(": connected\n\n");
+      v2Streams.add(res);
+      req.on("close", () => v2Streams.delete(res));
+      while (waitForV2Stream.length > 0) waitForV2Stream.shift()?.();
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/rpc") {
+      const body = await readJson(req);
+      const method = String(body.method ?? "");
+      const params = (body.params as Record<string, unknown>) ?? {};
+      state.rpcLog.push({ method, params, headers: req.headers });
+
+      if (method === "board.status") return sendJson(res, 200, state.boardStatus);
+      if (method === "board.get") {
+        return sendJson(res, 200, {
+          ...(state.boardSummary ? { summary: state.boardSummary } : {}),
+          questions: state.boardQuestions,
+        });
+      }
+      if (method === "board.answer") {
+        const code = String(params.code ?? "");
+        const target = state.boardQuestions.find((q) => q.code === code);
+        if (target) {
+          target.status = "answered";
+          target.answer = params.answer;
+        }
+        state.boardStatus = {
+          open: state.boardQuestions.filter((q) => q.status === "open").length,
+          blocking: state.boardQuestions.filter((q) => q.status === "open" && q.blocking === true).length,
+        };
+        return sendJson(res, 200, { result: { ok: true, code } });
+      }
+      if (method === "board.archive") {
+        state.boardQuestions = [];
+        state.boardStatus = { open: 0, blocking: 0 };
+        return sendJson(res, 200, { ok: true });
+      }
+      if (method === "board.fail") {
+        return sendJson(res, 400, { error: { message: "bad board request" } });
+      }
+      return sendJson(res, 200, { result: { ok: true, method } });
+    }
+
+    if (req.method === "POST" && url.pathname === "/v2/rpc") {
+      const body = await readJson(req);
+      const method = String(body.method ?? "");
+      const params = (body.params as Record<string, unknown>) ?? {};
+      state.v2RpcLog.push({ method, params, headers: req.headers });
+
+      if (method === "project.upsert") {
+        return sendJson(res, 200, { ok: true, data: { id: params.id, name: params.name } });
+      }
+      if (method === "session.attach") {
+        return sendJson(res, 200, { ok: true, data: { id: params.session_id, status: state.v2SessionStatus } });
+      }
+      if (method === "session.detach") {
+        return sendJson(res, 200, { ok: true, data: { id: params.session_id, status: "disconnected" } });
+      }
+      if (method === "session.snapshot") {
+        return sendJson(res, 200, {
+          ok: true,
+          data: {
+            session: { status: state.v2SessionStatus, active_task_id: state.v2ActiveTaskId },
+            active_task: state.v2ActiveTaskId ? { title: state.v2ActiveTaskTitle ?? "Active Task" } : null,
+          },
+        });
+      }
+      if (method === "task.snapshot") {
+        return sendJson(res, 200, { ok: true, data: { todos: state.v2Todos } });
+      }
+      if (method === "todo.list") {
+        return sendJson(res, 200, { ok: true, data: state.v2Todos });
+      }
+      if (method === "task.create_conflict") {
+        return sendJson(res, 409, { ok: false, error: "Conflict", message: "task already exists" });
+      }
+      return sendJson(res, 200, { ok: true, data: { method } });
+    }
+
+    sendJson(res, 404, { ok: false, error: "NotFound" });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === "object");
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const pushSse = (streams: Set<ServerResponse>, event: string, data: unknown, id?: string) => {
+    const lines = [...(id ? [`id: ${id}`] : []), `event: ${event}`, `data: ${JSON.stringify(data)}`, "", ""].join("\n");
+    for (const stream of streams) stream.write(lines);
+  };
+
+  return {
+    baseUrl,
+    state,
+    boardStreams,
+    v2Streams,
+    waitBoardConnected: () =>
+      boardStreams.size > 0 ? Promise.resolve() : new Promise<void>((resolve) => waitForBoardStream.push(resolve)),
+    waitV2Connected: () =>
+      v2Streams.size > 0 ? Promise.resolve() : new Promise<void>((resolve) => waitForV2Stream.push(resolve)),
+    emitBoard: (event: string, data: unknown, id?: string) => pushSse(boardStreams, event, data, id),
+    emitV2: (event: string, data: unknown, id?: string) => pushSse(v2Streams, event, data, id),
+    close: async () => {
+      for (const stream of [...boardStreams, ...v2Streams]) {
+        try {
+          stream.end();
+        } catch {}
+      }
+      boardStreams.clear();
+      v2Streams.clear();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { "content-type": "text/event-stream", ...headers },
-  });
+  };
 }
 
-describe("piqado bridge v2 RPC, MCP 2.0 skills, and scoped SSE", () => {
-  test("dispatches v2 session, task, todo, and sync RPCs with Bearer auth", async () => {
-    const calls = [];
-    const fetchImpl = async (url, init = {}) => {
-      const parsed = init.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ url: String(url), method: init.method, headers: init.headers, body: parsed });
+async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
 
-      if (String(url).endsWith("/v2/health")) {
-        return jsonResponse({ ok: true, version: "v2", latest_seq: 12 });
-      }
-      if (String(url).endsWith("/v2/rpc")) {
-        switch (parsed.method) {
-          case "project.upsert":
-            return jsonResponse({ ok: true, data: { id: parsed.params.id, name: parsed.params.name } });
-          case "session.attach":
-          case "session.heartbeat":
-          case "session.set_active_task":
-            return jsonResponse({
-              ok: true,
-              data: {
-                id: parsed.params.session_id,
-                project_id: "demo",
-                status: "live",
-                active_task_id: parsed.params.task_id ?? null,
-              },
-            });
-          case "session.detach":
-            return jsonResponse({ ok: true, data: { id: parsed.params.session_id, status: "disconnected" } });
-          case "task.create":
-            return jsonResponse(
-              {
-                ok: false,
-                error: "Conflict",
-                message: "task 't1' already exists",
-              },
-              409,
-            );
-          case "task.list":
-            return jsonResponse({
-              ok: true,
-              data: [{ id: "t1", project_id: "demo", title: "Task One", status: "in_progress" }],
-            });
-          case "task.update_status":
-            return jsonResponse({
-              ok: true,
-              data: { id: parsed.params.task_id, project_id: "demo", title: "Task One", status: parsed.params.status },
-            });
-          case "todo.create":
-            return jsonResponse({
-              ok: true,
-              data: {
-                id: "td-1",
-                project_id: "demo",
-                task_id: parsed.params.task_id,
-                kind: "step",
-                subject: parsed.params.subject,
-                status: "pending",
-              },
-            });
-          case "todo.list":
-            return jsonResponse({
-              ok: true,
-              data: [
-                { id: "td-1", project_id: "demo", task_id: "t1", kind: "step", subject: "Ship v2", status: "pending" },
-              ],
-            });
-          case "todo.update":
-            return jsonResponse({
-              ok: true,
-              data: {
-                id: parsed.params.todo_id,
-                project_id: "demo",
-                task_id: "t1",
-                kind: "step",
-                subject: "Ship v2",
-                status: parsed.params.status,
-              },
-            });
-          case "todo.delete":
-            return jsonResponse({ ok: true, data: { deleted: true, todo_id: parsed.params.todo_id } });
-          case "sync.providers":
-            return jsonResponse({ ok: true, data: { providers: ["github", "linear"] } });
-          case "sync.run":
-            return jsonResponse({
-              ok: true,
-              data: {
-                provider: parsed.params.provider,
-                project_id: parsed.params.project_id,
-                pulled: 2,
-                pushed: 1,
-                conflicts: 0,
-              },
-            });
-        }
-      }
-      return jsonResponse({ ok: false, error: "NotFound" }, 404);
-    };
+function createStatusHarness(depsOverrides: Partial<OutputtyDeps> = {}) {
+  const handlers = new Map<string, Array<(...args: any[]) => any>>();
+  const commands = new Map<string, any>();
+  const mcpServers: Array<{ name: string; config: Record<string, unknown> }> = [];
+  const sentMessages: Array<{ message: Record<string, unknown>; options?: Record<string, unknown> }> = [];
+  const statuses: Array<{ key: string; text: string | undefined }> = [];
+  const notifications: Array<{ message: string; level: string }> = [];
+  const editorTexts: string[] = [];
+  const bus = depsOverrides.bus ?? createEventBus();
 
-    const client = createPiqadoClient({
-      baseUrl: "http://127.0.0.1:4191",
-      workspace: "/tmp/demo",
-      token: "secret-tok",
-      fetchImpl,
-    });
+  const pi = {
+    events: bus,
+    on: (event: string, fn: (...args: any[]) => any) => {
+      const list = handlers.get(event) ?? [];
+      list.push(fn);
+      handlers.set(event, list);
+    },
+    registerCommand: (name: string, def: any) => commands.set(name, def),
+    registerMcpServer: (name: string, config: Record<string, unknown>) => mcpServers.push({ name, config }),
+    sendMessage: (message: Record<string, unknown>, options?: Record<string, unknown>) =>
+      sentMessages.push({ message, options }),
+  } as unknown as ExtensionAPI;
 
-    const health = await client.queries.v2Health();
-    assert.deepEqual(health, { ok: true, version: "v2", latest_seq: 12 });
+  const deps = createDefaultOutputtyDeps(pi, { ...depsOverrides, bus });
+  attachOutputtyStatus(pi, deps);
 
-    await client.commands.attachSession("demo", "s1", "pi (demo)", "/tmp/demo");
-    await client.commands.heartbeatSession("s1");
-    const hb = client.queries.lastAttachedSession();
-    assert.equal(hb.status, "live");
+  const emitLifecycle = async (event: string, payload: unknown, ctx: ExtensionContext) => {
+    let last: any;
+    for (const fn of handlers.get(event) ?? []) {
+      const res = await fn(payload, ctx);
+      if (res !== undefined) last = res;
+    }
+    return last;
+  };
 
-    // activateTask tolerates "already exists" on task.create and sets active task
-    await client.commands.activateTask("demo", "s1", "t1", "Task One");
-    const activated = client.queries.lastAttachedSession();
-    assert.equal(activated.active_task_id, "t1");
-
-    const tasks = await client.queries.tasks("demo");
-    assert.equal(tasks.length, 1);
-
-    await client.commands.updateTaskStatus("s1", "t1", "done");
-    const updatedTask = client.queries.lastUpdatedTask();
-    assert.equal(updatedTask.status, "done");
-
-    await client.commands.createTodo({ task_id: "t1", subject: "Ship v2" });
-    const createdTodo = client.queries.lastCreatedTodo();
-    assert.equal(createdTodo.id, "td-1");
-
-    const todos = await client.queries.todos({ taskId: "t1", filter: "active" });
-    assert.equal(todos.length, 1);
-
-    await client.commands.updateTodo("td-1", { status: "completed" });
-    const doneTodo = client.queries.lastUpdatedTodo();
-    assert.equal(doneTodo.status, "completed");
-
-    await client.commands.deleteTodo("td-1");
-    const deleted = client.queries.lastDeletedTodo();
-    assert.equal(deleted.deleted, true);
-
-    const providers = await client.queries.syncProviders();
-    assert.deepEqual(providers, ["github", "linear"]);
-
-    await client.commands.runSync("demo", "github", "t1");
-    const report = client.queries.lastSyncReport();
-    assert.equal(report.pulled, 2);
-    assert.equal(report.pushed, 1);
-
-    await client.commands.detachSession("s1");
-    assert.equal(calls[1].headers.Authorization, "Bearer secret-tok");
-  });
-
-  test("lists and fetches MCP 2.0 SEP-2640 skills over Streamable HTTP SSE", async () => {
-    const fetchImpl = async (_url, init = {}) => {
-      const body = JSON.parse(String(init.body));
-      if (body.method === "initialize") {
-        return jsonResponse({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2026-07-28" } }, 200, {
-          "mcp-session-id": "mcp-sess-1",
-        });
-      }
-      if (body.method === "notifications/initialized") {
-        assert.equal(init.headers["Mcp-Session-Id"], "mcp-sess-1");
-        return new Response(null, { status: 202 });
-      }
-      if (body.method === "skills/list") {
-        assert.equal(init.headers["Mcp-Session-Id"], "mcp-sess-1");
-        return sseResponse(
-          `event: message\ndata: ${JSON.stringify({
-            jsonrpc: "2.0",
-            id: 2,
-            result: {
-              skills: [
-                {
-                  uri: "skill://questions/SKILL.md",
-                  frontmatter: { name: "questions", description: "Ask structured questions" },
-                  resources: [{ uri: "skill://questions/SKILL.md", digest: "sha256:q1", size: 100 }],
-                },
-                {
-                  uri: "skill://tasks/SKILL.md",
-                  frontmatter: { name: "tasks", description: "Manage tasks and todos" },
-                  resources: [{ uri: "skill://tasks/SKILL.md", digest: "sha256:t1", size: 200 }],
-                },
-              ],
-            },
-          })}\n\n`,
-        );
-      }
-      if (body.method === "skills/get") {
-        assert.equal(body.params.uri, "skill://tasks/SKILL.md");
-        return jsonResponse({
-          jsonrpc: "2.0",
-          id: 2,
-          result: {
-            skill: {
-              uri: body.params.uri,
-              frontmatter: { name: "tasks", description: "Manage tasks and todos" },
-              resources: [{ uri: body.params.uri, digest: "sha256:abc123", size: 200 }],
-            },
-          },
-        });
-      }
-      return jsonResponse({}, 404);
-    };
-
-    const client = createPiqadoClient({
-      baseUrl: "http://127.0.0.1:4191",
-      workspace: "/tmp/demo",
-      fetchImpl,
-    });
-
-    const skills = await client.queries.mcpSkills();
-    assert.deepEqual(
-      skills.map((s) => s.name),
-      ["questions", "tasks"],
-    );
-
-    const detail = await client.queries.mcpSkill("tasks");
-    assert.equal(detail?.name, "tasks");
-    assert.equal(detail?.digest, "sha256:abc123");
-  });
-
-  test("parseSseChunk preserves SSE id and connectV2Events handles resync_required", async () => {
-    const parsed = [];
-    parseSseChunk('id: 42\nevent: todo.upserted\ndata: {"seq":42,"event":{"todo_id":"td-1"}}\n\n', (ev) =>
-      parsed.push(ev),
-    );
-    assert.equal(parsed.length, 1);
-    assert.equal(parsed[0].id, "42");
-    assert.equal(parsed[0].type, "todo.upserted");
-
-    const received = [];
-    let resynced = false;
-    let seenLastEventId;
-    let close;
-    const fetchImpl = async (_url, init = {}) => {
-      seenLastEventId = init.headers?.["Last-Event-ID"];
-      return sseResponse(
-        'event: resync_required\ndata: {"reason":"cursor_expired"}\n\n' +
-          'id: 50\nevent: session.state\ndata: {"seq":50,"event":{"status":"readonly"}}\n\n',
-      );
-    };
-
-    const client = createPiqadoClient({
-      baseUrl: "http://127.0.0.1:4191",
-      workspace: "/tmp/demo",
-      fetchImpl,
-      reconnectDelayMs: 5000,
-    });
-
-    await new Promise((resolve) => {
-      close = client.events.connectV2(
-        { project: "demo", session: "s1" },
-        (ev) => {
-          received.push(ev);
-          close?.();
-          resolve();
-        },
-        undefined,
-        {
-          lastEventId: "10",
-          onResyncRequired: () => {
-            resynced = true;
-          },
-        },
-      );
-    });
-
-    assert.equal(seenLastEventId, "10");
-    assert.equal(resynced, true);
-    assert.equal(received[0].id, "50");
-    assert.equal(received[0].type, "session.state");
-  });
-});
-
-describe("outputty unified panel status, tabs, and trees", () => {
-  test("renders 3-tab header with orange ● attention circle and no duplicate footer status when connected", () => {
-    const taggedStyle = {
-      fg: (color, text) => `<${color}>${text}</${color}>`,
-      bold: (text) => `<b>${text}</b>`,
-    };
-    const header = renderOutputtyHeader(
-      {
-        activePanel: null,
-        counts: { open: 3, blocking: 1 },
-        questionsAttention: true,
-        todos: [{ id: "1", project_id: "p", task_id: "t", kind: "plan", subject: "Plan", status: "completed" }],
-        todosAttention: true,
-        rules: [{ text: "Keep concise", enabled: true }],
-        daemon: "connected",
-        v2: { sessionStatus: "readonly" },
+  const makeCtx = (overrides: Record<string, unknown> = {}): ExtensionContext =>
+    ({
+      cwd: "/tmp/demo-repo",
+      hasUI: true,
+      model: { provider: "anthropic", id: "claude-sonnet" },
+      modelRegistry: {
+        getAvailable: () => [
+          { provider: "anthropic", id: "claude-sonnet" },
+          { provider: "openai", id: "gpt-5" },
+        ],
       },
-      taggedStyle,
-    );
-    assert.match(header, /<warning>● Questions \(3, 1 blocking\)<\/warning>/);
-    assert.match(header, /<warning>● Todos \(1\/1\)<\/warning>/);
-    assert.match(header, /<dim>○ Steering \(1 · \d+ tok\)<\/dim>|<muted>○ Steering \(1 · \d+ tok\)<\/muted>/);
-    assert.match(header, /<warning>READ-ONLY<\/warning>/);
-
-    assert.equal(footerStatus({ open: 13, blocking: 2 }, "connected", plainStyle), undefined);
-    assert.match(footerStatus({ open: 0, blocking: 0 }, { error: "down" }, plainStyle) ?? "", /piqado: offline/);
-
-    const badges = outputtyTabBadges({
-      activePanel: "questions",
-      counts: { open: 2, blocking: 0 },
-      todos: [{ id: "1", project_id: "p", task_id: "t", kind: "step", subject: "S1", status: "pending" }],
-      rules: [],
-    });
-    const plainBar = `${badges.questionsText} · ${badges.todosText} · ${badges.steeringText}`;
-    assert.equal(plainBar.slice(...badges.questionsRange), "▾ Questions (2)");
-    assert.equal(plainBar.slice(...badges.todosRange), "○ Todos (0/1)");
-    assert.equal(plainBar.slice(...badges.steeringRange), "○ Steering (0)");
-
-    const todos = [
-      {
-        id: "1",
-        project_id: "p",
-        task_id: "t",
-        kind: "ticket",
-        subject: "Migrate todos",
-        status: "in_progress",
-        active_form: "Migrating",
-        steered_by_user: true,
+      sessionManager: {
+        getBranch: () => [
+          { type: "message", message: { role: "user", content: "Ship the refactor" } },
+          { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Started layer 1." }] } },
+        ],
       },
-      {
-        id: "2",
-        project_id: "p",
-        task_id: "t",
-        parent_id: "1",
-        kind: "step",
-        subject: "Add parity columns",
-        status: "completed",
-      },
-    ];
-    const expanded = renderTodoTreeLines(todos, plainStyle, { collapseSteps: false });
-    assert.match(expanded[0], /\[▾ steps\] \[▾ done\]/);
-    assert.match(expanded[1], /^  ▸ Migrate todos \[ticket\] \(1\/1\) \(Migrating\) ✎$/);
-    assert.match(expanded[2], /^  └─ ✓ Add parity columns \[step\]$/);
-
-    const collapsed = renderTodoTreeLines(todos, plainStyle, { collapseSteps: true });
-    assert.match(collapsed[0], /\[▸ 1 steps\]/);
-    assert.match(collapsed[1], /Migrate todos \[ticket\] \(1\/1 steps ▸\)/);
-    assert.equal(collapsed.length, 2);
-
-    const qPanel = layoutQuestionsPanel(
-      [
-        {
-          code: "Q1",
-          question: "Keep fluent API?",
-          blocking: true,
-          status: "open",
-          options: [{ label: "Single builder" }, { label: "Drop fluent" }],
-        },
-        { code: "Q2", question: "Done", blocking: false, status: "final" },
-      ],
-      { open: 1, blocking: 1 },
-      plainStyle,
-    );
-    assert.match(qPanel.lines[0], /● Q1 \[blocking\] Keep fluent API\?/);
-    assert.match(qPanel.lines[1], /^ {4}\[ \] A\. Single builder$/);
-    assert.match(qPanel.lines[2], /^ {4}\[ \] B\. Drop fluent$/);
-    assert.deepEqual(qPanel.lineActions[1], { kind: "option", code: "Q1", optionIndex: 0, multiple: false });
-    assert.deepEqual(qPanel.lineActions[2], { kind: "option", code: "Q1", optionIndex: 1, multiple: false });
-    assert.equal(
-      qPanel.lines.some((l) => l.includes("Q2")),
-      false,
-    );
-  });
-
-  test("hides finished todos and scrolls with scrollOffset", () => {
-    const todos = Array.from({ length: 15 }, (_, i) => ({
-      id: String(i + 1),
-      parent_id: null,
-      kind: "step",
-      subject: `Task ${i + 1}`,
-      status: i < 2 ? "completed" : "pending",
-    }));
-
-    const hidden = renderTodoTreeLines(todos, plainStyle, { hideFinished: true, maxRows: 5, scrollOffset: 2 });
-    assert.match(hidden[0], /\[▸ 2 done\]/);
-    assert.match(hidden[1], /▲ 2 above/);
-    assert.match(hidden[2], /^  ○ Task 5 \[step\]$/);
-    assert.match(hidden[hidden.length - 1], /▼ 6 more/);
-    assert.equal(
-      hidden.some((l) => l.includes("Task 1")),
-      false,
-    );
-    assert.equal(
-      hidden.some((l) => l.includes("Task 2")),
-      false,
-    );
-  });
-
-  test("todoFilterBadges computes exact clickable ranges for steps and done toggles", () => {
-    const todos = [
-      { id: "1", parent_id: null, kind: "ticket", subject: "Root", status: "in_progress" },
-      { id: "2", parent_id: "1", kind: "step", subject: "Done step", status: "completed" },
-      { id: "3", parent_id: "1", kind: "step", subject: "Open step", status: "pending" },
-    ];
-    const badges = todoFilterBadges(todos, { collapseSteps: false, hideFinished: false });
-    const toolbar = `  ${badges.stepsText} ${badges.doneText}`;
-    assert.equal(toolbar.slice(...badges.stepsRange), "[▾ steps]");
-    assert.equal(toolbar.slice(...badges.doneRange), "[▾ done]");
-
-    const collapsed = todoFilterBadges(todos, { collapseSteps: true, hideFinished: true });
-    const collapsedToolbar = `  ${collapsed.stepsText} ${collapsed.doneText}`;
-    assert.equal(collapsedToolbar.slice(...collapsed.stepsRange), "[▸ 1 steps]");
-    assert.equal(collapsedToolbar.slice(...collapsed.doneRange), "[▸ 1 done]");
-  });
-
-  test("highlights active in green, unblocked in yellow, and blocked/done in gray", () => {
-    const taggedStyle = {
-      fg: (color, text) => `<${color}>${text}</${color}>`,
-      bold: (text) => `<b>${text}</b>`,
-    };
-    const todos = [
-      {
-        id: "1",
-        parent_id: null,
-        kind: "ticket",
-        subject: "Active item",
-        status: "in_progress",
-        active_form: "Working",
-      },
-      { id: "2", parent_id: null, kind: "ticket", subject: "Next item", status: "pending" },
-      { id: "3", parent_id: null, kind: "ticket", subject: "Blocked item", status: "pending", blocked_by: ["1"] },
-      { id: "4", parent_id: null, kind: "ticket", subject: "Done item", status: "completed" },
-    ];
-    const lines = renderTodoTreeLines(todos, taggedStyle, {});
-    assert.match(
-      lines[1],
-      /<success>▸<\/success>.*<success><b>Active item<\/b><\/success>.* <success>\(Working\)<\/success>/,
-    );
-    assert.match(lines[2], /<warning>○<\/warning>.*<warning>Next item<\/warning>/);
-    assert.match(lines[3], /<dim>⊘<\/dim>.*<dim>Blocked item<\/dim>.*<dim>⛓ Active item<\/dim>/);
-    assert.match(lines[4], /<dim>✓<\/dim>.*<dim>Done item<\/dim>/);
-  });
-
-  test("omits raw piqado UUIDs, draws tree connectors, and formats PR/blocker/multiline cleanly", () => {
-    const todos = [
-      {
-        id: "todo-6944bcc88bb24e088a0f20fcefe41932",
-        parent_id: null,
-        kind: "plan",
-        subject: "Plan Track 1/5:\nCorrectness, Tests & CI audit tickets",
-        status: "pending",
-        pr_url: "https://github.com/outputty/pi/pull/124",
-      },
-      {
-        id: "todo-ee5fa66f0dc94864933b6a30de96f074",
-        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
-        kind: "step",
-        subject: "Load specs, audit report, and existing tickets",
-        status: "completed",
-      },
-      {
-        id: "todo-3b820b81b74d45888d21db28ffac742b",
-        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
-        kind: "step",
-        subject: "Verify all Track 1/5 findings against code",
-        status: "in_progress",
-        active_form: "Checking\tfiles",
-      },
-      {
-        id: "todo-32676171a7834401a870628204205c2a",
-        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
-        kind: "step",
-        subject: "Settle open decisions and draft ticket breakdown",
-        status: "pending",
-        blocked_by: ["todo-3b820b81b74d45888d21db28ffac742b"],
-      },
-      {
-        id: "todo-80a6a3be871f4a3abe22b0f57df85772",
-        parent_id: "todo-6944bcc88bb24e088a0f20fcefe41932",
-        kind: "step",
-        subject: "File tickets and archive plan",
-        status: "pending",
-        blocked_reason: "awaiting review",
-      },
-    ];
-
-    const lines = renderTodoTreeLines(todos, plainStyle, {});
-    assert.equal(
-      lines.some((l) => /todo-[0-9a-f]{8,}|#todo-/i.test(l)),
-      false,
-      "must not render raw UUID ids in the todo widget",
-    );
-    assert.equal(lines[1], "  ○ Plan Track 1/5: Correctness, Tests & CI audit tickets [plan] (1/4) PR #124");
-    assert.equal(lines[2], "  ├─ ✓ Load specs, audit report, and existing tickets [step]");
-    assert.equal(lines[3], "  ├─ ▸ Verify all Track 1/5 findings against code [step] (Checking files)");
-    assert.equal(
-      lines[4],
-      "  ├─ ⊘ Settle open decisions and draft ticket breakdown [step] ⛓ Verify all Track 1/5 findin…",
-    );
-    assert.equal(lines[5], "  └─ ⊘ File tickets and archive plan [step] (blocked: awaiting review)");
-  });
-});
-
-describe("piqado extension v2 commands", () => {
-  test("handles /piqado status, task, todo, sync, and skills end-to-end", async () => {
-    const handlers = new Map();
-    const commands = new Map();
-    const tools = new Map();
-    const notifications = [];
-
-    const registeredMcp = [];
-    const pi = {
-      on: (event, fn) => handlers.set(event, fn),
-      registerCommand: (name, def) => commands.set(name, def),
-      registerTool: (def) => tools.set(def.name, def),
-      registerMcpServer: (name, config) => registeredMcp.push({ name, config }),
-      sendMessage: () => {},
-    };
-
-    const fetchImpl = async (url, init = {}) => {
-      const u = String(url);
-      if (u.endsWith("/v2/health")) return jsonResponse({ ok: true, version: "v2", latest_seq: 7 });
-      if (u.endsWith("/health")) return jsonResponse({ ok: true, workspaces: 1, open: 0 });
-      if (u.includes("/events")) return sseResponse("");
-      if (u.endsWith("/mcp")) {
-        const body = JSON.parse(String(init.body));
-        if (body.method === "initialize") return jsonResponse({ jsonrpc: "2.0", id: 1, result: {} });
-        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
-        if (body.method === "skills/list") {
-          return jsonResponse({
-            jsonrpc: "2.0",
-            id: 2,
-            result: { skills: [{ name: "questions", description: "Ask questions" }] },
-          });
-        }
-      }
-      if (u.endsWith("/v2/rpc")) {
-        const body = JSON.parse(String(init.body));
-        switch (body.method) {
-          case "project.upsert":
-            return jsonResponse({ ok: true, data: { id: body.params.id, name: body.params.name } });
-          case "session.attach":
-          case "session.set_active_task":
-            return jsonResponse({
-              ok: true,
-              data: {
-                id: body.params.session_id,
-                project_id: "demo",
-                status: "live",
-                active_task_id: body.params.task_id ?? null,
-              },
-            });
-          case "session.snapshot":
-            return jsonResponse({
-              ok: true,
-              data: {
-                last_seq: 7,
-                project: { id: "demo", name: "demo" },
-                session: { id: body.params.session_id, project_id: "demo", status: "live", active_task_id: "t1" },
-                active_task: { id: "t1", project_id: "demo", title: "Demo Task", status: "open" },
-                tasks: [{ id: "t1", project_id: "demo", title: "Demo Task", status: "open" }],
-              },
-            });
-          case "task.snapshot":
-            return jsonResponse({
-              ok: true,
-              data: {
-                last_seq: 7,
-                task: { id: "t1", project_id: "demo", title: "Demo Task", status: "open" },
-                todos: [
-                  {
-                    id: "td-1",
-                    project_id: "demo",
-                    task_id: "t1",
-                    kind: "step",
-                    subject: "Wire v2",
-                    status: "pending",
-                  },
-                ],
-              },
-            });
-          case "task.create":
-            return jsonResponse({
-              ok: true,
-              data: { id: body.params.task_id, project_id: "demo", title: body.params.title, status: "open" },
-            });
-          case "task.list":
-            return jsonResponse({
-              ok: true,
-              data: [{ id: "t1", project_id: "demo", title: "Demo Task", status: "open" }],
-            });
-          case "todo.list":
-            return jsonResponse({
-              ok: true,
-              data: [
-                { id: "td-1", project_id: "demo", task_id: "t1", kind: "step", subject: "Wire v2", status: "pending" },
-              ],
-            });
-          case "todo.create":
-            return jsonResponse({
-              ok: true,
-              data: {
-                id: "td-2",
-                project_id: "demo",
-                task_id: "t1",
-                kind: "step",
-                subject: body.params.subject,
-                status: "pending",
-              },
-            });
-          case "todo.update":
-            return jsonResponse({
-              ok: true,
-              data: {
-                id: body.params.todo_id,
-                project_id: "demo",
-                task_id: "t1",
-                kind: "step",
-                subject: "Wire v2",
-                status: body.params.status ?? "completed",
-              },
-            });
-          case "sync.providers":
-            return jsonResponse({ ok: true, data: { providers: ["github"] } });
-          case "sync.run":
-            return jsonResponse({
-              ok: true,
-              data: { provider: "github", project_id: "demo", pulled: 1, pushed: 0, conflicts: 0 },
-            });
-          case "session.detach":
-            return jsonResponse({ ok: true, data: { id: body.params.session_id, status: "disconnected" } });
-        }
-      }
-      if (u.endsWith("/rpc")) return jsonResponse({ result: { total: 0, open: 0, blocking: 0 } });
-      return jsonResponse({ ok: true, data: {} });
-    };
-
-    outputtyExtension(pi, {
-      baseUrl: "http://127.0.0.1:4191",
-      fetchImpl,
-      ensureDaemon: async () => ({ ok: true, started: false }),
-      readToken: () => "tok",
-      reconnectDelayMs: 60000,
-    });
-
-    const statuses = [];
-    let widgetFactory;
-    const ctx = {
-      cwd: "/tmp/demo",
       ui: {
-        theme: plainStyle,
-        notify: (msg, level) => notifications.push({ msg, level }),
-        setStatus: (key, val) => statuses.push({ key, val }),
-        setWidget: (_key, factory) => {
-          if (typeof factory === "function") widgetFactory = factory;
+        theme: {
+          fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
         },
-        setEditorText: () => {},
+        setStatus: (key: string, text: string | undefined) => statuses.push({ key, text }),
+        notify: (message: string, level: string) => notifications.push({ message, level }),
+        setEditorText: (text: string) => editorTexts.push(text),
       },
-      sessionManager: { getBranch: () => [] },
-    };
+      ...overrides,
+    }) as unknown as ExtensionContext;
 
-    await handlers.get("session_start")({}, ctx);
+  return {
+    pi,
+    deps,
+    bus,
+    handlers,
+    commands,
+    mcpServers,
+    sentMessages,
+    statuses,
+    notifications,
+    editorTexts,
+    emitLifecycle,
+    makeCtx,
+  };
+}
+
+describe("piqado adapter: plain async RPC, health, daemon port, and real EventSource SSE", () => {
+  test("executes rpc, v2Rpc, health, v2Health, and real EventSource SSE against a local HTTP server", async () => {
+    const srv = await startMockPiqadoServer({
+      boardStatus: { open: 1, blocking: 1 },
+      boardQuestions: [{ code: "Q1", question: "Format?", status: "open", blocking: true }],
+      v2Todos: [{ id: "td-1", status: "pending" }],
+    });
+    const receivedBoard: PiqadoEvent[] = [];
+    const receivedV2: PiqadoEvent[] = [];
+    let closeBoard: (() => void) | undefined;
+    let closeV2: (() => void) | undefined;
+
     try {
-      const cmd = commands.get("piqado");
-      assert.ok(cmd);
-      const completions = cmd.getArgumentCompletions("");
+      const conn = createPiqadoConnection({
+        baseUrl: `${srv.baseUrl}/`,
+        workspace: "/tmp/demo-workspace",
+        token: "secret-tok",
+      });
+
+      assert.deepEqual(await conn.health(), { ok: true });
+      assert.deepEqual(await conn.v2Health(), { ok: true, version: "v2", latest_seq: 42 });
+
+      // rpc returns values directly and injects workspace vs workspace_dir by method.
+      const status = await conn.rpc<{ open: number; blocking: number }>("board.status");
+      assert.deepEqual(status, { open: 1, blocking: 1 });
+      assert.equal(srv.state.rpcLog[0].params.workspace, "/tmp/demo-workspace");
+      assert.equal(srv.state.rpcLog[0].headers.authorization, "Bearer secret-tok");
+      assert.equal(srv.state.rpcLog[0].headers["x-piqado-workspace"], "/tmp/demo-workspace");
+
+      const answerRes = await conn.rpc<{ ok: boolean; code: string }>("board.answer", { code: "Q1", answer: "JSON" });
+      assert.deepEqual(answerRes, { ok: true, code: "Q1" });
+      assert.equal(srv.state.rpcLog[1].params.workspace_dir, "/tmp/demo-workspace");
+
+      await assert.rejects(() => conn.rpc("board.fail"), /bad board request/);
+
+      // v2Rpc returns body.data directly and throws on non-ok.
+      const todos = await conn.v2Rpc<Array<{ id: string }>>("todo.list", { project_id: "demo", filter: "all" });
+      assert.deepEqual(todos, [{ id: "td-1", status: "pending" }]);
+      await assert.rejects(() => conn.v2Rpc("task.create_conflict"), /task already exists/);
+
+      // Real EventSource SSE subscriptions over live HTTP streams.
+      closeBoard = conn.subscribeBoard((ev) => receivedBoard.push(ev));
+      closeV2 = conn.subscribeV2({ project: "demo", session: "s1", task: "t1" }, (ev) => receivedV2.push(ev));
+
+      await Promise.all([srv.waitBoardConnected(), srv.waitV2Connected()]);
+      assert.ok(
+        srv.state.sseRequests.some(
+          (r) =>
+            r.url === `/events?workspace=${encodeURIComponent("/tmp/demo-workspace")}` &&
+            r.headers.authorization === "Bearer secret-tok" &&
+            r.headers["x-piqado-workspace"] === "/tmp/demo-workspace",
+        ),
+      );
+      assert.ok(srv.state.sseRequests.some((r) => r.url === "/v2/events?project=demo&session=s1&task=t1"));
+
+      srv.emitBoard("question_asked", { code: "Q2", question: "Pick DB?" }, "ev-1");
+      srv.emitBoard("question_final", { code: "Q1", answer: "JSON" }, "ev-2");
+      srv.emitBoard("context_request", { request_id: "req-7" }, "ev-3");
+      srv.emitV2("todo.upserted", { todo_id: "td-2", status: "in_progress" }, "v2-1");
+
+      await waitFor(() => receivedBoard.length === 3 && receivedV2.length === 1);
+
       assert.deepEqual(
-        completions.map((c) => c.value),
-        ["open", "status", "task", "todo", "sync", "skills", "archive", "context"],
+        receivedBoard.map((e) => ({ type: e.type, id: e.id, data: e.data })),
+        [
+          { type: "question_asked", id: "ev-1", data: { code: "Q2", question: "Pick DB?" } },
+          { type: "question_final", id: "ev-2", data: { code: "Q1", answer: "JSON" } },
+          { type: "context_request", id: "ev-3", data: { request_id: "req-7" } },
+        ],
+      );
+      assert.deepEqual(receivedV2[0], {
+        type: "todo.upserted",
+        id: "v2-1",
+        data: { todo_id: "td-2", status: "in_progress" },
+      });
+
+      // Unhealthy responses return null.
+      srv.state.healthy = false;
+      srv.state.v2Healthy = false;
+      assert.equal(await conn.health(), null);
+      assert.equal(await conn.v2Health(), null);
+    } finally {
+      closeBoard?.();
+      closeV2?.();
+      await srv.close();
+    }
+  });
+
+  test("createPiqadoPort connects, spawns daemon when unhealthy, surfaces missing binary, and reads tokens", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "piqado-port-"));
+    const srv = await startMockPiqadoServer({ healthy: false });
+    try {
+      writeFileSync(join(dir, "token"), "  disk-token  \n", "utf8");
+      assert.equal(readBearerToken(dir, {}), "disk-token");
+      assert.equal(readBearerToken(dir, { PIQADO_TOKEN: "env-token" }), "env-token");
+      assert.equal(resolveBaseUrl({ PIQADO_URL: "http://127.0.0.1:9999///" }), "http://127.0.0.1:9999");
+      assert.equal(defaultDataDir("darwin", {}, "/Users/dev"), "/Users/dev/Library/Application Support/piqado");
+      assert.equal(defaultDataDir("linux", { XDG_DATA_HOME: "/xdg" }, "/home/dev"), "/xdg/piqado");
+      assert.equal(canonicalWorkspace(dir).length > 0, true);
+
+      // Spawns daemon and waits until /health turns healthy.
+      let spawnedPort: string | undefined;
+      const port = createPiqadoPort({
+        baseUrl: srv.baseUrl,
+        dataDir: dir,
+        env: {},
+        timeoutMs: 1000,
+        pollIntervalMs: 20,
+        spawnDaemon: async (p) => {
+          spawnedPort = p;
+          srv.state.healthy = true;
+          return { ok: true };
+        },
+      });
+      const connected = await port.connect(dir);
+      assert.equal(connected.ok, true);
+      if (connected.ok) {
+        assert.equal(connected.connection.token, "disk-token");
+        assert.equal(spawnedPort, new URL(srv.baseUrl).port);
+      }
+
+      // Missing binary propagates install instructions.
+      srv.state.healthy = false;
+      const missingPort = createPiqadoPort({
+        baseUrl: srv.baseUrl,
+        dataDir: dir,
+        env: {},
+        spawnDaemon: async () => ({ ok: false, missing: INSTALL_INSTRUCTIONS }),
+      });
+      const missingRes = await missingPort.connect(dir);
+      assert.deepEqual(missingRes, { ok: false, missing: INSTALL_INSTRUCTIONS });
+    } finally {
+      await srv.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("outputty status reducers, footer formatting, inline parsing, and context extraction", () => {
+  test("reduceOutputtyState and formatFooterStatus handle connecting, offline, connected, and reset", () => {
+    const theme = { fg: (color: "warning" | "dim", text: string) => `[${color}:${text}]` };
+
+    assert.equal(formatFooterStatus(INITIAL_OUTPUTTY_STATE, theme), undefined);
+
+    const withSteer = reduceOutputtyState(INITIAL_OUTPUTTY_STATE, { type: "steering", count: 2 });
+    assert.equal(formatFooterStatus(withSteer, theme), "[dim:S: 2]");
+
+    const offline = reduceOutputtyState(withSteer, { type: "daemon", status: { missing: "install" } });
+    assert.equal(formatFooterStatus(offline, theme), "[warning:piqado: offline · S: 2]");
+
+    let st = reduceOutputtyState(withSteer, { type: "daemon", status: "connected" });
+    assert.equal(formatFooterStatus(st, theme), "[dim:S: 2]");
+
+    st = reduceOutputtyState(st, {
+      type: "board",
+      counts: { open: 2, blocking: 1 },
+      questions: [{ code: "Q1", question: "Choice?", status: "open" }],
+    });
+    st = reduceOutputtyState(st, { type: "todos", summary: { total: 4, open: 1 } });
+    assert.equal(formatFooterStatus(st, theme), "[warning:Q: 2 · T: 3/4 · S: 2]");
+
+    // Updating board with open=0 clears cached questions; reset preserves steeringCount.
+    const cleared = reduceOutputtyState(st, { type: "board", counts: { open: 0, blocking: 0 } });
+    assert.deepEqual(cleared.questions, []);
+    assert.equal(formatFooterStatus(cleared, theme), "[dim:T: 3/4 · S: 2]");
+
+    const reset = reduceOutputtyState(st, { type: "reset" });
+    assert.equal(reset.daemon, "connecting");
+    assert.equal(reset.steeringCount, 2);
+    assert.equal(reset.counts.open, 0);
+
+    const emptyConnected = reduceOutputtyState(INITIAL_OUTPUTTY_STATE, { type: "daemon", status: "connected" });
+    assert.equal(formatFooterStatus(emptyConnected), "Q: 0");
+  });
+
+  test("readAddressed, readOptionAnswer, formatOpenQuestionsSystemPrompt, and extractSessionContext", () => {
+    assert.deepEqual(readAddressed("@q1a = JSON lines"), { code: "Q1a", rest: "= JSON lines" });
+    assert.deepEqual(readAddressed("  @Q3 B keep it fast "), { code: "Q3", rest: "B keep it fast" });
+    assert.equal(readAddressed("normal user message"), undefined);
+
+    assert.deepEqual(readOptionAnswer(3, "a"), { option: 0, notes: "" });
+    assert.deepEqual(readOptionAnswer(3, "C with caveats"), { option: 2, notes: "with caveats" });
+    assert.equal(readOptionAnswer(2, "C out of range"), undefined);
+    assert.equal(readOptionAnswer(0, "A"), undefined);
+    assert.equal(readOptionAnswer(4, "follow-up question"), undefined);
+
+    assert.match(formatOpenQuestionsSystemPrompt(2, "Q1, Q2"), /2 open question\(s\) \(Q1, Q2\)/);
+
+    const ctxPayload = extractSessionContext({
+      entries: [
+        { type: "message", message: { role: "user", content: "First prompt" } },
+        { type: "message", message: { role: "assistant", content: "Reply 1" } },
+        { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Reply 2" }] } },
+        { type: "message", message: { role: "assistant", content: "Reply 3" } },
+        { type: "message", message: { role: "assistant", content: "Reply 4" } },
+      ],
+      model: { provider: "anthropic", id: "claude-sonnet" },
+      availableModels: [{ provider: "anthropic", id: "claude-sonnet" }],
+    });
+    assert.equal(ctxPayload.firstUserMessage, "First prompt");
+    assert.deepEqual(ctxPayload.recentReplies, ["Reply 2", "Reply 3", "Reply 4"]);
+    assert.equal(ctxPayload.activeModel, "anthropic/claude-sonnet");
+    assert.deepEqual(ctxPayload.availableModels, ["anthropic/claude-sonnet"]);
+    assert.match(ctxPayload.text, /user: First prompt/);
+    assert.match(ctxPayload.text, /assistant: Reply 4/);
+  });
+});
+
+describe("attachOutputtyStatus end-to-end DI behavior", () => {
+  test("registers direct MCP (timeout 86400), updates 1-line footer, handles @Q1 input, answers context_request, steers on question_final/todo.upserted, and runs /piqado", async () => {
+    const srv = await startMockPiqadoServer({
+      boardStatus: { open: 2, blocking: 1 },
+      boardSummary: "Design choices",
+      boardQuestions: [
+        { code: "Q1", question: "Output format?", status: "open", blocking: true, options: ["JSON", "YAML"] },
+        { code: "Q2", question: "Caching?", status: "open", blocking: false, options: ["Memory", "Disk"] },
+      ],
+      v2Todos: [
+        { id: "t1", status: "completed" },
+        { id: "t2", status: "in_progress" },
+        { id: "t3", status: "pending" },
+      ],
+    });
+
+    const h = createStatusHarness({
+      piqado: createPiqadoPort({
+        baseUrl: srv.baseUrl,
+        readToken: () => "tok-live",
+      }),
+    });
+    const ctx = h.makeCtx();
+
+    try {
+      await h.emitLifecycle("session_start", {}, ctx);
+      await Promise.all([srv.waitBoardConnected(), srv.waitV2Connected()]);
+
+      // Registers direct piqado MCP server with timeout 86400.
+      assert.equal(h.mcpServers.length, 1);
+      assert.equal(h.mcpServers[0].name, "piqado");
+      assert.equal(h.mcpServers[0].config.url, `${srv.baseUrl}/mcp`);
+      assert.equal(h.mcpServers[0].config.exposure, "direct");
+      assert.equal(h.mcpServers[0].config.protocol, "2026-07-28");
+      assert.equal(h.mcpServers[0].config.timeout, 86400);
+      assert.deepEqual(h.mcpServers[0].config.headers, {
+        "X-Piqado-Workspace": "/tmp/demo-repo",
+        Authorization: "Bearer tok-live",
+      });
+
+      // Footer reflects Q + T, then updates reactively when steering changes.
+      assert.equal(h.statuses.at(-1)?.key, "outputty");
+      assert.equal(h.statuses.at(-1)?.text, "<warning>Q: 2 · T: 1/3</warning>");
+
+      h.bus.emit(OUTPUTTY_EVENTS.STEERING_CHANGED, { activeCount: 3 });
+      assert.equal(h.statuses.at(-1)?.text, "<warning>Q: 2 · T: 1/3 · S: 3</warning>");
+
+      // before_agent_start injects Piqado MCP/codemode guidance and open question codes.
+      const before = await h.emitLifecycle("before_agent_start", { systemPrompt: "Base." }, ctx);
+      assert.match(before.systemPrompt, /## Piqado MCP & Codemode/);
+      assert.match(before.systemPrompt, /## Open Board Questions/);
+      assert.match(before.systemPrompt, /Q1, Q2/);
+
+      // SSE context_request triggers context.respond RPC.
+      srv.emitBoard("context_request", { request_id: "req-42" });
+      await waitFor(() => srv.state.rpcLog.some((c) => c.method === "context.respond"));
+      const ctxReply = srv.state.rpcLog.find((c) => c.method === "context.respond")!;
+      assert.equal(ctxReply.params.requestId, "req-42");
+      assert.equal(ctxReply.params.firstUserMessage, "Ship the refactor");
+      assert.deepEqual(ctxReply.params.recentReplies, ["Started layer 1."]);
+      assert.equal(ctxReply.params.activeModel, "anthropic/claude-sonnet");
+
+      // SSE question_final steers the session.
+      srv.emitBoard("question_final", { code: "Q1", question: "Output format?", answer: "JSON" });
+      await waitFor(() => h.sentMessages.some((m) => m.message.customType === "question-final"));
+      const steerMsg = h.sentMessages.find((m) => m.message.customType === "question-final")!;
+      assert.deepEqual(steerMsg.options, { deliverAs: "steer", triggerTurn: true });
+      assert.match(String(steerMsg.message.content), /Q1.*JSON/);
+
+      // SSE todo.upserted with steered_by_user updates footer count and steers.
+      srv.state.v2Todos.push({ id: "t4", status: "completed" });
+      srv.emitV2("todo.upserted", {
+        todo_id: "t4",
+        title: "Add tests",
+        status: "completed",
+        steered_by_user: true,
+        plan: "Cover SSE",
+      });
+      await waitFor(() => h.sentMessages.some((m) => m.message.customType === "todo-steered"));
+      assert.equal(h.statuses.at(-1)?.text, "<warning>Q: 2 · T: 2/4 · S: 3</warning>");
+
+      // Input handling: non-addressed continues, @Q1 = ..., @Q2 A, @Q2 follow-up, and empty @Q1 = error.
+      assert.deepEqual(await h.emitLifecycle("input", { text: "hello world" }, ctx), { action: "continue" });
+
+      assert.deepEqual(await h.emitLifecycle("input", { text: "@Q2 follow-up details" }, ctx), { action: "handled" });
+      const msgRpc = srv.state.rpcLog.find((c) => c.method === "board.add_message")!;
+      assert.equal(msgRpc.params.code, "Q2");
+      assert.equal(msgRpc.params.from, "user");
+      assert.equal(msgRpc.params.text, "follow-up details");
+
+      assert.deepEqual(await h.emitLifecycle("input", { text: "@Q1 = JSON lines" }, ctx), { action: "handled" });
+      const ans1 = srv.state.rpcLog.filter((c) => c.method === "board.answer").at(-1)!;
+      assert.equal(ans1.params.code, "Q1");
+      assert.equal(ans1.params.answer, "JSON lines");
+
+      assert.deepEqual(await h.emitLifecycle("input", { text: "@Q2 A prefer fast" }, ctx), { action: "handled" });
+      const ans2 = srv.state.rpcLog.filter((c) => c.method === "board.answer").at(-1)!;
+      assert.equal(ans2.params.code, "Q2");
+      assert.equal(ans2.params.answer, "A");
+      assert.equal(ans2.params.notes, "prefer fast");
+      // Answering the last open question sends board.send_plan and clears Q count in footer.
+      assert.ok(srv.state.rpcLog.some((c) => c.method === "board.send_plan"));
+      assert.equal(h.statuses.at(-1)?.text, "<dim>T: 2/4 · S: 3</dim>");
+
+      // Empty answer after `=` notifies error and restores editor text.
+      assert.deepEqual(await h.emitLifecycle("input", { text: "@Q1 =   " }, ctx), { action: "handled" });
+      assert.equal(h.notifications.at(-1)?.level, "error");
+      assert.equal(h.editorTexts.at(-1), "@Q1 =   ");
+
+      // /piqado command completions and subcommands: status, open, context, archive.
+      const cmd = h.commands.get("piqado");
+      assert.ok(cmd);
+      assert.deepEqual(
+        cmd.getArgumentCompletions("").map((c: { value: string }) => c.value),
+        ["status", "open", "archive", "context"],
       );
 
       await cmd.handler("status", ctx);
-      assert.match(notifications.at(-1).msg, /v2 seq=7/);
-      assert.match(notifications.at(-1).msg, /task t1 \(Demo Task\)/);
-      assert.match(notifications.at(-1).msg, /1 open todo/);
+      assert.match(h.notifications.at(-1)?.message ?? "", /piqado daemon running.*2\/4 open todos/);
 
-      await cmd.handler("task list", ctx);
-      assert.match(notifications.at(-1).msg, /● t1 \[open\] Demo Task/);
+      await cmd.handler("open Q1", ctx);
+      assert.deepEqual(srv.state.rpcLog.at(-1)?.params, { workspace: "/tmp/demo-repo", code: "Q1" });
 
-      await cmd.handler("todo add Ship extension", ctx);
-      assert.match(notifications.at(-1).msg, /Created todo 'td-2': Ship extension/);
+      await cmd.handler("context", ctx);
+      const ctxMsg = h.sentMessages.find((m) => m.message.customType === "piqado-context")!;
+      assert.deepEqual(ctxMsg.options, { triggerTurn: false });
+      assert.match(String(ctxMsg.message.content), /Design choices/);
+      assert.match(String(ctxMsg.message.content), /\[answered\] Q1: Output format\? -> JSON lines/);
 
-      await cmd.handler("todo done td-1", ctx);
-      assert.match(notifications.at(-1).msg, /Marked todo 'td-1' completed/);
-
-      await cmd.handler("sync providers", ctx);
-      assert.match(notifications.at(-1).msg, /piqado sync providers: github/);
-
-      await cmd.handler("sync github", ctx);
-      assert.match(notifications.at(-1).msg, /Synced 'github'.*pulled 1/);
-
-      assert.equal(
-        tools.get("todo"),
-        undefined,
-        "only mcp__piqado__todo_manage handles todos (local todo tool removed)",
-      );
-      assert.equal(normalizeTodoStatus("done"), "completed");
-      assert.equal(normalizeTodoStatus("doing"), "in_progress");
-      assert.equal(normalizeTodoStatus("todo"), "pending");
-
-      await cmd.handler("skills", ctx);
-      assert.match(notifications.at(-1).msg, /questions \(Ask questions\)/);
-
-      assert.ok(widgetFactory, "registers outputty widget factory");
-      assert.equal(registeredMcp.length, 1);
-      assert.equal(registeredMcp[0].name, "piqado");
-      assert.equal(registeredMcp[0].config.timeout, 86400);
-      assert.equal(statuses.at(-1)?.val, undefined, "no duplicate footer status when widget is active");
-      const widget = widgetFactory({ requestRender: () => {} }, plainStyle);
-      const tabBadges = outputtyTabBadges({
-        activePanel: null,
-        counts: { open: 0, blocking: 0 },
-        todos: [{ id: "td-1", project_id: "demo", task_id: "t1", kind: "step", subject: "Wire v2", status: "pending" }],
-        rules: [],
-      });
-      assert.equal(
-        widget.handleMouse({
-          type: "click",
-          button: "left",
-          x: tabBadges.todosRange[0] + 1,
-          y: 0,
-          shift: false,
-          alt: false,
-          ctrl: false,
-        }).handled,
-        true,
-      );
-      const narrowLines = widget.render(42);
-      assert.ok(narrowLines.length >= 2);
-      for (const line of narrowLines) {
-        assert.ok(visibleWidth(line) <= 42, `expected visible width <= 42, got ${visibleWidth(line)}: ${line}`);
-      }
-      // Clicking the selected Todos tab again collapses it back to 1 header line
-      const openBadges = outputtyTabBadges({
-        activePanel: "todos",
-        counts: { open: 0, blocking: 0 },
-        todos: [{ id: "td-1", project_id: "demo", task_id: "t1", kind: "step", subject: "Wire v2", status: "pending" }],
-        rules: [],
-      });
-      assert.equal(
-        widget.handleMouse({
-          type: "click",
-          button: "left",
-          x: openBadges.todosRange[0] + 1,
-          y: 0,
-          shift: false,
-          alt: false,
-          ctrl: false,
-        }).handled,
-        true,
-      );
-      assert.equal(widget.render(90).length, 1);
-
-      await cmd.handler("todo hide-done", ctx);
-      assert.match(notifications.at(-1).msg, /Hiding finished todos in Todos panel/);
+      await cmd.handler("archive", ctx);
+      assert.ok(srv.state.rpcLog.some((c) => c.method === "board.archive"));
+      assert.match(h.notifications.at(-1)?.message ?? "", /Archived current piqado workspace board/);
     } finally {
-      await handlers.get("session_shutdown")({}, ctx);
+      await h.emitLifecycle("session_shutdown", {}, ctx);
+      assert.ok(srv.state.v2RpcLog.some((c) => c.method === "session.detach"));
+      assert.equal(h.statuses.at(-1)?.text, undefined);
+      await srv.close();
     }
   });
 
-  test("surfaces new open questions immediately in UI and prompt without blocking any tool calls", async () => {
-    const handlers = new Map();
-    const widgets = new Map();
-    const rpcCalls = [];
-    const sentMessages = [];
-    let openCount = 0;
-    let blockingCount = 0;
-    let boardQuestions = [];
-
-    const pi = {
-      on: (event, fn) => handlers.set(event, fn),
-      registerCommand: () => {},
-      registerTool: () => {},
-      registerMcpServer: () => {},
-      sendMessage: (msg, opts) => sentMessages.push({ msg, opts }),
-    };
-
-    const fetchImpl = async (url, init = {}) => {
-      const u = String(url);
-      if (u.endsWith("/v2/health")) return jsonResponse({ ok: false });
-      if (u.endsWith("/health")) return jsonResponse({ ok: true, workspaces: 1, open: openCount });
-      if (u.includes("/events")) return sseResponse("");
-      if (u.endsWith("/rpc")) {
-        const body = JSON.parse(String(init.body));
-        rpcCalls.push(body);
-        if (body.method === "board.status") {
-          const questions = {};
-          for (const q of boardQuestions) questions[q.code] = { code: q.code, optionCount: q.options?.length ?? 0 };
-          return jsonResponse({
-            result: { total: boardQuestions.length, open: openCount, blocking: blockingCount, questions },
-          });
-        }
-        if (body.method === "board.get") {
-          return jsonResponse({ result: { questions: boardQuestions } });
-        }
-        if (body.method === "board.answer") {
-          boardQuestions = boardQuestions.filter((q) => q.code !== body.params.code);
-          openCount = boardQuestions.length;
-          blockingCount = boardQuestions.filter((q) => q.blocking).length;
-          return jsonResponse({ ok: true, result: { ok: true } });
-        }
-      }
-      return jsonResponse({ ok: true, data: {} });
-    };
-
-    outputtyExtension(pi, {
-      baseUrl: "http://127.0.0.1:4191",
-      fetchImpl,
-      ensureDaemon: async () => ({ ok: true, started: false }),
-      readToken: () => "tok",
-      reconnectDelayMs: 60000,
-    });
-
-    const ctx = {
-      cwd: "/tmp/demo-blocking",
-      ui: {
-        theme: {
-          fg: (color, text) => (color === "warning" ? `<orange>${text}</orange>` : text),
-          bold: (text) => text,
-        },
-        notify: () => {},
-        setStatus: () => {},
-        setWidget: (key, factory) => {
-          if (!factory) widgets.delete(key);
-          else widgets.set(key, factory({ requestRender: () => {} }, plainStyle));
-        },
-        setEditorText: () => {},
+  test("skips UI, MCP, and /piqado registration for subagent children", async () => {
+    let connectCalls = 0;
+    const piqadoPort = {
+      connect: async () => {
+        connectCalls++;
+        return { ok: false as const, error: "should not connect" };
       },
-      sessionManager: { getBranch: () => [] },
     };
 
-    await handlers.get("session_start")({}, ctx);
-    try {
-      const widget = widgets.get("outputty");
-      assert.ok(widget);
-
-      // 1. Non-blocking question surfaces in UI and leaves tools unblocked.
-      openCount = 1;
-      blockingCount = 0;
-      boardQuestions = [
-        {
-          code: "Q1",
-          question: "Optional note?",
-          blocking: false,
-          status: "open",
-          options: [{ label: "Alpha" }, { label: "Beta" }],
-        },
-      ];
-      await handlers.get("tool_result")({ toolName: "mcp__piqado__ask" }, ctx);
-      assert.match(widget.render(120)[0], /<orange>● Questions \(1\)<\/orange>/);
-      assert.equal(
-        await handlers.get("tool_call")({ toolName: "bash", input: { command: "echo ok" } }, ctx),
-        undefined,
-      );
-
-      // 2. Open questions flagged `blocking: true` surface in UI & advisory prompt, while keeping ALL tools unblocked.
-      openCount = 1;
-      blockingCount = 1;
-      boardQuestions[0].blocking = true;
-      await handlers.get("tool_result")({ toolName: "mcp__piqado__ask" }, ctx);
-      assert.match(widget.render(120)[0], /<orange>● Questions \(1, 1 blocking\)<\/orange>/);
-
-      for (const toolCall of [
-        { toolName: "bash", input: { command: "gh issue create" } },
-        { toolName: "edit", input: { path: "a.ts" } },
-        { toolName: "write", input: { path: "a.ts" } },
-        { toolName: "Agent", input: { subagent_type: "scout", prompt: "x" } },
-        { toolName: "bg_run", input: { command: "npm run dev" } },
-        { toolName: "compact_session", input: {} },
-        { toolName: "codemode", input: { code: "await tools.bash({ command: 'ls' });" } },
-        { toolName: "mcp__piqado__todo_manage", input: { action: "update", id: "td-1", status: "completed" } },
-        { toolName: "read", input: { path: "README.md" } },
-        { toolName: "mcp__piqado__ask", input: { question: "follow-up" } },
-      ]) {
-        assert.equal(
-          await handlers.get("tool_call")(toolCall, ctx),
-          undefined,
-          `${toolCall.toolName} stays unblocked even with open blocking questions`,
-        );
-      }
-
-      const promptStart = await handlers.get("before_agent_start")({ systemPrompt: "Base" }, ctx);
-      assert.match(promptStart.systemPrompt, /Open Board Questions/);
-      assert.match(promptStart.systemPrompt, /open questions never block tools/);
-
-      // 3. @Q1 input routing answers via board.answer cleanly.
-      assert.deepEqual(readAddressed("@Q1a = Done via cli"), { code: "Q1a", rest: "= Done via cli" });
-      assert.deepEqual(readOptionAnswer(3, "B keep old"), { option: 1, notes: "keep old" });
-      await handlers.get("input")({ text: "@Q1 A keep it" }, ctx);
-      const ans = rpcCalls.find((c) => c.method === "board.answer" && c.params.code === "Q1");
-      assert.equal(ans?.params.answer, "A");
-      assert.equal(ans?.params.notes, "keep it");
-      assert.equal(
-        await handlers.get("tool_call")({ toolName: "bash", input: { command: "pnpm test" } }, ctx),
-        undefined,
-      );
-    } finally {
-      await handlers.get("session_shutdown")({}, ctx);
+    for (const envVar of ["PI_SUBAGENT_CHILD", "PIQADO_CHILD_AGENT"] as const) {
+      const h = createStatusHarness({ env: { [envVar]: "1" }, piqado: piqadoPort });
+      assert.equal(h.commands.has("piqado"), false);
+      const ctx = h.makeCtx();
+      await h.emitLifecycle("session_start", {}, ctx);
+      assert.equal(connectCalls, 0);
+      assert.equal(h.mcpServers.length, 0);
+      assert.equal(h.statuses.length, 0);
+      assert.deepEqual(await h.emitLifecycle("input", { text: "@Q1 = yes" }, ctx), { action: "continue" });
+      assert.equal(await h.emitLifecycle("before_agent_start", { systemPrompt: "Sub." }, ctx), undefined);
     }
-  });
 
-  test("bridge helpers canonicalize workspace, pick platform data dir, parse SSE frames, and poll daemon health", async () => {
-    assert.equal(canonicalWorkspace("/nonexistent-path-xyz"), "/nonexistent-path-xyz");
-    assert.match(defaultDataDir("darwin", {}, "/Users/a"), /Library\/Application Support\/piqado$/);
-    assert.match(defaultDataDir("linux", { XDG_DATA_HOME: "/xdg" }, "/home/a"), /^\/xdg\/piqado$/);
-    const events = [];
-    const rest = parseSseChunk(
-      ': comment\r\n\r\nevent: question_final\r\nid: 7\r\ndata: {"code":"Q1"}\r\n\r\npartial',
-      (ev) => events.push(ev),
-    );
-    assert.equal(rest, "partial");
-    assert.deepEqual(events, [{ type: "question_final", id: "7", data: { code: "Q1" } }]);
-
-    let polls = 0;
-    const ens = await ensureDaemon({
-      baseUrl: "http://127.0.0.1:4199",
-      fetchImpl: async () => (polls++ === 0 ? new Response(null, { status: 503 }) : jsonResponse({ ok: true })),
-      spawnDaemon: async () => ({ ok: true }),
-      pollIntervalMs: 5,
-      timeoutMs: 500,
+    // Headless child with parentSession is also treated as a subagent at runtime.
+    const h = createStatusHarness({ env: {}, piqado: piqadoPort });
+    const headlessChildCtx = h.makeCtx({
+      hasUI: false,
+      sessionManager: { getHeader: () => ({ parentSession: "/tmp/parent.jsonl" }) },
     });
-    assert.deepEqual(ens, { ok: true, started: true });
-  });
-
-  test("clicking single-select and multi-select question option checkboxes answers via board.answer and updates UI", async () => {
-    const handlers = new Map();
-    const widgets = new Map();
-    const rpcCalls = [];
-    let openQuestions = [
-      {
-        code: "Q1",
-        section: "General",
-        question: "Which branch?",
-        blocking: false,
-        status: "open",
-        options: [{ label: "feature/consistency-pass" }, { label: "main" }],
-      },
-      {
-        code: "Q2",
-        section: "General",
-        question: "Which templates?",
-        multiple: true,
-        blocking: false,
-        status: "open",
-        options: [{ label: "tracker" }, { label: "task.md" }, { label: "gitignore" }],
-      },
-    ];
-
-    const fetchImpl = async (url, init = {}) => {
-      const target = String(url);
-      if (target.endsWith("/health") || target.endsWith("/v2/health")) {
-        return jsonResponse({ ok: true, workspaces: 1, open: openQuestions.length, version: "v2", latest_seq: 1 });
-      }
-      if (target.endsWith("/rpc")) {
-        const body = JSON.parse(String(init.body));
-        rpcCalls.push(body);
-        if (body.method === "board.status") {
-          return jsonResponse({
-            ok: true,
-            result: { total: 2, open: openQuestions.length, blocking: 0 },
-          });
-        }
-        if (body.method === "board.get") {
-          return jsonResponse({ ok: true, result: { questions: openQuestions } });
-        }
-        if (body.method === "board.answer") {
-          openQuestions = openQuestions.filter((q) => q.code !== body.params.code);
-          return jsonResponse({ ok: true, result: { ok: true } });
-        }
-        if (body.method === "board.send_plan") {
-          return jsonResponse({ ok: true, result: { ok: true } });
-        }
-        return jsonResponse({ ok: true, result: {} });
-      }
-      if (target.endsWith("/v2/rpc")) {
-        const body = JSON.parse(String(init.body));
-        if (body.method === "project.upsert") return jsonResponse({ ok: true, data: { id: "demo", name: "demo" } });
-        if (body.method === "session.attach")
-          return jsonResponse({ ok: true, data: { id: body.params.session_id, status: "live" } });
-        if (body.method === "session.snapshot") {
-          return jsonResponse({
-            ok: true,
-            data: {
-              last_seq: 1,
-              project: { id: "demo" },
-              session: { id: body.params.session_id, status: "live" },
-              tasks: [],
-            },
-          });
-        }
-        if (body.method === "todo.list") return jsonResponse({ ok: true, data: [] });
-        return jsonResponse({ ok: true, data: {} });
-      }
-      if (target.includes("/events")) return sseResponse("");
-      return jsonResponse({});
-    };
-
-    const pi = {
-      on: (event, fn) => handlers.set(event, fn),
-      registerCommand: () => {},
-      registerTool: () => {},
-      registerMcpServer: () => {},
-      sendMessage: () => {},
-    };
-    outputtyExtension(pi, {
-      baseUrl: "http://127.0.0.1:4191",
-      fetchImpl,
-      ensureDaemon: async () => ({ ok: true, started: false }),
-      readToken: () => "tok",
-    });
-
-    const ctx = {
-      cwd: "/tmp/demo",
-      ui: {
-        theme: plainStyle,
-        notify: () => {},
-        setStatus: () => {},
-        setWidget: (key, factory) => {
-          if (!factory) widgets.delete(key);
-          else widgets.set(key, factory({ requestRender: () => {} }, plainStyle));
-        },
-      },
-      sessionManager: { getBranch: () => [] },
-    };
-
-    await handlers.get("session_start")({}, ctx);
-    try {
-      const widget = widgets.get("outputty");
-      let lines = widget.render(120);
-      assert.match(lines[1], /Q1 \[General\] Which branch\?/);
-      assert.match(lines[2], /^ {4}\[ \] A\. feature\/consistency-pass/);
-      assert.match(lines[3], /^ {4}\[ \] B\. main/);
-      assert.match(lines[4], /Q2 \[General\] \[multi\] Which templates\?/);
-      assert.match(lines[5], /^ {4}\[ \] A\. tracker/);
-      assert.match(lines[8], /^ {6}\[Submit Q2\]$/);
-
-      // Click Q1 Option A (row 2: y=2) -> answers immediately and updates board!
-      widget.handleMouse({ type: "click", button: "left", x: 6, y: 2 });
-      await new Promise((r) => setTimeout(r, 20));
-      const answerCall1 = rpcCalls.find((c) => c.method === "board.answer" && c.params.code === "Q1");
-      assert.equal(answerCall1?.params.answer, "A. feature/consistency-pass");
-
-      lines = widget.render(120);
-      assert.match(lines[0], /Questions \(1\)/);
-      assert.match(lines[1], /Q2 \[General\] \[multi\] Which templates\?/);
-
-      // Multi-select Q2: click option A (y=2) and option C (y=4), then Submit (y=5)
-      widget.handleMouse({ type: "click", button: "left", x: 6, y: 2 });
-      widget.handleMouse({ type: "click", button: "left", x: 6, y: 4 });
-      lines = widget.render(120);
-      assert.match(lines[2], /^ {4}\[x\] A\. tracker/);
-      assert.match(lines[3], /^ {4}\[ \] B\. task\.md/);
-      assert.match(lines[4], /^ {4}\[x\] C\. gitignore/);
-      assert.match(lines[5], /^ {6}\[Submit Q2 \(2 selected\)\]$/);
-
-      widget.handleMouse({ type: "click", button: "left", x: 8, y: 5 });
-      await new Promise((r) => setTimeout(r, 20));
-      const answerCall2 = rpcCalls.find((c) => c.method === "board.answer" && c.params.code === "Q2");
-      assert.equal(answerCall2?.params.answer, "A. tracker; C. gitignore");
-      lines = widget.render(120);
-      assert.match(lines[0], /Questions \(0\)/);
-    } finally {
-      await handlers.get("session_shutdown")({}, ctx);
-    }
+    await h.emitLifecycle("session_start", {}, headlessChildCtx);
+    assert.equal(connectCalls, 0);
+    assert.equal(h.mcpServers.length, 0);
   });
 });

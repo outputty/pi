@@ -1,79 +1,73 @@
-/** Shared process, git, gh, worktree, and CLI entry-point helpers for `@outputty/pi` scripts. */
 import { execFile, execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { buildChildEnv } from "./env.ts";
-
+import { parseArgs, promisify } from "node:util";
+import { buildChildEnv, excludeWorktreePath } from "./env.ts";
 const execFileAsync = promisify(execFile);
-
-export type RunOptions = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding"> & {
-  cwd?: string;
-  input?: string;
+export type RunOptions = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding"> & { cwd?: string; input?: string };
+const baseOpts = (o: RunOptions) => {
+  const env = o.env ?? buildChildEnv(o.cwd ?? process.cwd());
+  return { encoding: "utf8" as const, maxBuffer: 256 * 1024 * 1024, env, ...o };
 };
-
-/** Runs `command` with `args` and returns its stdout; a failing command throws with its stderr. */
-export function run(command: string, args: readonly string[], options: RunOptions = {}): string {
-  const cwd = options.cwd ?? process.cwd();
-  return execFileSync(command, args, {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: options.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
-    env: options.env ?? buildChildEnv(cwd),
-    ...options,
-  });
-}
-
-/** Runs `command` asynchronously with `args` and resolves to its stdout. */
-export async function runAsync(command: string, args: readonly string[], options: RunOptions = {}): Promise<string> {
-  const cwd = options.cwd ?? process.cwd();
-  const { stdout } = await execFileAsync(command, args, {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    env: options.env ?? buildChildEnv(cwd),
-    ...options,
-  });
-  return String(stdout);
-}
-
-/** Runs `git` with `args` and returns trimmed stdout. */
-export function git(args: readonly string[], options: RunOptions = {}): string {
-  return run("git", args, options).trim();
-}
-
-/** Runs `gh` with `args` and returns trimmed stdout. */
-export function gh(args: readonly string[], options: RunOptions = {}): string {
-  return run("gh", args, options).trim();
-}
-
-/** Runs `gh` with `args` and parses its JSON output. */
-export function ghJson<T = any>(args: readonly string[], options: RunOptions = {}): T {
-  return JSON.parse(run("gh", args, options)) as T;
-}
-
-/** Ensures `<mainCheckout>/.worktrees/<worktreeName>` exists on `origin/<baseBranch>`, returning its path. */
-export function ensureWorktree(mainCheckout: string, worktreeName: string, baseBranch = "main"): string {
-  if (!worktreeName) return mainCheckout;
-  const dir = join(mainCheckout, ".worktrees", worktreeName);
-  if (existsSync(dir)) return dir;
-  mkdirSync(dirname(dir), { recursive: true });
-  git(["fetch", "origin", baseBranch], { cwd: mainCheckout });
-  git(["worktree", "add", dir, "-b", worktreeName, `origin/${baseBranch}`], { cwd: mainCheckout });
+export const run = (cmd: string, args: readonly string[], o: RunOptions = {}): string =>
+  execFileSync(cmd, args, { stdio: [o.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"], ...baseOpts(o) });
+export const runAsync = async (cmd: string, args: readonly string[], o: RunOptions = {}): Promise<string> =>
+  String((await execFileAsync(cmd, args, baseOpts(o))).stdout);
+export const git = (args: readonly string[], o: RunOptions = {}) => run("git", args, o).replace(/[\r\n]+$/, "");
+export const gh = (args: readonly string[], o: RunOptions = {}) => run("gh", args, o).trim();
+export const ghJson = <T = any>(args: readonly string[], o: RunOptions = {}): T => JSON.parse(run("gh", args, o));
+export const commonDir = (o: RunOptions = {}) => git(["rev-parse", "--path-format=absolute", "--git-common-dir"], o);
+export const findScript = (root: string, rel: string) =>
+  ["ts", "mjs"].map((e) => join(root, `${rel}.${e}`)).find((p) => existsSync(p));
+export const porcelainPath = (line: string): string => {
+  const raw = (line.length > 3 && line[2] === " " ? line.slice(3) : line.slice(2)).trim();
+  return (raw.includes(" -> ") ? raw.split(" -> ").pop()! : raw).replace(/^"|"$/g, "");
+};
+type WtOpts = { detach?: boolean; link?: readonly string[] };
+export function ensureWorktree(main: string, name: string, base = "main", opts: WtOpts = {}): string {
+  if (!name) return main;
+  const dir = join(main, ".worktrees", name);
+  if (!existsSync(dir)) {
+    mkdirSync(dirname(dir), { recursive: true });
+    git(["fetch", "origin", base], { cwd: main });
+    git(["worktree", "add", ...(opts.detach ? ["--detach"] : ["-B", name]), dir, `origin/${base}`], { cwd: main });
+  }
+  for (const entry of opts.link ?? []) {
+    const [src, dst] = [join(main, entry), join(dir, entry)];
+    if (!existsSync(src)) continue;
+    try {
+      if (lstatSync(dst).isSymbolicLink() && !existsSync(dst)) unlinkSync(dst);
+      else continue;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    mkdirSync(dirname(dst), { recursive: true });
+    symlinkSync(src, dst, "dir");
+    excludeWorktreePath(dir, entry);
+  }
   return dir;
 }
-
-/** Returns whether the module `metaUrl` was invoked directly as the CLI entry point. */
+type CliRes = { positionals: string[]; values: Record<string, any> };
+export function cli(s = "", b = "", m = "", args = process.argv.slice(2)): CliRes {
+  const mk = (k: string, spec: any) =>
+    k
+      .split(" ")
+      .filter(Boolean)
+      .map((x) => [x, spec]);
+  const a = [
+    ...mk(s, { type: "string" }),
+    ...mk(b, { type: "boolean" }),
+    ...mk(m, { type: "string", multiple: true }),
+    ["help", { type: "boolean", short: "h" }],
+  ];
+  return parseArgs({ args, allowPositionals: true, options: Object.fromEntries(a) }) as CliRes;
+}
 export function isMain(metaUrl: string): boolean {
-  if (!process.argv[1]) return false;
   try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl));
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl));
   } catch {
     return false;
   }
 }
-
-/** Prints a script's result as JSON. */
-export function print(result: unknown): void {
-  console.log(JSON.stringify(result, null, 2));
-}
+export const print = (result: unknown): void => console.log(JSON.stringify(result, null, 2));

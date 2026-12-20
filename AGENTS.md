@@ -1,6 +1,6 @@
 # outputty for pi
 
-The npm package `@outputty/pi`: `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key with the extensions of the pi packages it depends on, `system/rules.md` is the rules file every pi process reads once `~/.pi/agent/AGENTS.md` links to it (`extensions/links.ts` creates that link and the rule links when pi loads the package), and `system/code.md` is the shared coding bar read by `build`, `reviewer`, and repo `review-*` skills (extended by optional `<repo>/code.md`).
+The npm package `@outputty/pi`: `extensions/index.ts` is the single DI composition root attaching all event-driven modules onto Pi's `pi.events` bus, `skills/` holds the skills pi loads, declared under `package.json`'s `pi` key with the extensions of the pi packages it depends on, `system/rules.md` is the rules file every pi process reads once `<agentDir>/AGENTS.md` links to it (`extensions/links.ts` creates that link and `rules.json` when pi loads the package), and `system/code.md` is the shared coding bar read by `build`, `reviewer`, and repo `review-*` skills (extended by optional `<repo>/code.md`).
 
 ## Where things live
 

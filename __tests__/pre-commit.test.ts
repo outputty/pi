@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const { renderPreCommitHook } = await import(join(ROOT, "skills/init/scripts/pre-commit.ts"));
+const { generatePreCommitHook, renderPreCommitHook } = await import(join(ROOT, "skills/init/scripts/pre-commit.ts"));
 
 function repoWithGeneratedHook(setupFn) {
   const dir = mkdtempSync(join(tmpdir(), "pre-commit-gen-"));
@@ -157,6 +157,46 @@ describe("the individual pre-commit generator", () => {
         }),
         /rustfmt \{files\} --check|rustfmt  --check|cargo clippy --all-targets/,
       );
+
+      // generatePreCommitHook falls back to detectRepoSetupTemplate when .pi/setup.json is absent.
+      const goDir = mkdtempSync(join(tmpdir(), "pre-commit-go-"));
+      const rustDir = mkdtempSync(join(tmpdir(), "pre-commit-rust-"));
+      const tsDir = mkdtempSync(join(tmpdir(), "pre-commit-ts-"));
+      try {
+        writeFileSync(join(goDir, "go.mod"), "module example.com/app\n");
+        const goHook = generatePreCommitHook(goDir);
+        assert.match(goHook, /this go repository/);
+        assert.match(goHook, /go vet \.\//);
+
+        writeFileSync(join(rustDir, "Cargo.toml"), '[package]\nname = "app"\n');
+        const rustHook = generatePreCommitHook(rustDir);
+        assert.match(rustHook, /this rust repository/);
+        assert.match(rustHook, /rustfmt --check/);
+        assert.match(rustHook, /cargo clippy --all-targets/);
+
+        writeFileSync(join(tsDir, "package.json"), JSON.stringify({ name: "app" }));
+        writeFileSync(join(tsDir, "tsconfig.json"), "{}");
+        mkdirSync(join(tsDir, "node_modules/.bin"), { recursive: true });
+        writeFileSync(join(tsDir, "node_modules/.bin/prettier"), "#!/bin/sh\nexit 0\n");
+        const tsHook = generatePreCommitHook(tsDir);
+        assert.match(tsHook, /this typescript repository/);
+        assert.match(tsHook, /prettier --check/);
+
+        // Explicit .pi/setup.json overrides detected markers.
+        mkdirSync(join(tsDir, ".pi"), { recursive: true });
+        writeFileSync(
+          join(tsDir, ".pi/setup.json"),
+          JSON.stringify({ ecosystem: "custom", env: { pathPrepend: [] }, checks: { lint: "custom-lint {files}" } }),
+        );
+        const customHook = generatePreCommitHook(tsDir);
+        assert.match(customHook, /this custom repository/);
+        assert.match(customHook, /custom-lint/);
+        assert.doesNotMatch(customHook, /prettier/);
+      } finally {
+        rmSync(goDir, { recursive: true, force: true });
+        rmSync(rustDir, { recursive: true, force: true });
+        rmSync(tsDir, { recursive: true, force: true });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

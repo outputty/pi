@@ -1,5 +1,16 @@
 # @outputty/pi
 
+## 0.58.0
+
+### Minor Changes
+
+- Consolidate extensions into a single event-driven DI composition root, cut codebase by 72%, add Goal-oriented Ralph Loop with atomic step gates, enforce universal old-thing-is-gone checks and adversarial plan review before filing, and fix build/herdr script bugs.
+
+  - **Single DI + Event-Driven Composition Root**: unified `extensions/index.ts` assembling `OutputtyDeps` over `pi.events` (`OUTPUTTY_EVENTS` + `@tintinweb/pi-subagents` lifecycle events), replacing 9 separate entrypoints and 14 legacy Onion/CQRS modules with 3 concise `extensions/outputty/` modules (`piqado.ts`, `steering.ts`, `status.ts`), `vscode-jsonrpc/node` LSP, `eventsource` SSE, `shell-quote`, `semver`, and `write-file-atomic` (cutting total extension + script LOC from 12,425 to 3,458, zero `globalThis` mutable state).
+  - **Goal-Oriented Ralph Loop & Atomic Step Granularity**: `skills/build/SKILL.md`, `agents/reviewer*.md`, and `extensions/builder-runs.ts` treat tickets as Goals, require atomic `kind: "step"` decomposition with verifiable DoDs (`LAYER_NEEDS_STEPS_REFUSED`, `STEP_MISSING_DOD_REFUSED`, `STEP_TOO_COARSE_REFUSED`), require independent validators to return explicit itemized feedback added as `kind: "fix"` todos under the same task, and block `layer.ts merge` after any code edit until re-validated (`MERGE_NEEDS_VALIDATOR_REFUSED`).
+  - **Universal "Old Thing Is Gone" Rule & Mandatory Adversarial Plan Review**: `system/rules.md`, `system/code.md`, `skills/plan/SKILL.md`, `skills/build/SKILL.md`, `agents/reviewer*.md`, and `templates/ISSUE_TEMPLATE/task.md` treat surviving old files/symbols/shims/mechanisms on any update, refactor, or deletion as an automatic failure; `templates/skills/tracker/references/lib/ticket.ts` refuses filing `ready` update/refactor/deletion tickets without runnable old-code absence checks; `extensions/builder-runs.ts` mechanically blocks `tickets.ts file` / `tickets.ts batch` in plan sessions until an adversarial reviewer validates the latest draft (`PLAN_NEEDS_REVIEWER_REFUSED`).
+  - **Build & Herdr Script Bug Fixes**: filtered metadata bullets (`Files:`, `Base:`, `Drafted against:`) out of stack layer titles in `skills/build/scripts/classify.ts`; reused active `ticket-<n>` worktree in `skills/build/scripts/unwrap.ts` when invoked without `--layer`; passed `setup.worktree.link` to `ensureWorktree` in `skills/herdr/scripts/session.ts`; handled `--help`/`-h` cleanly in `skills/build/scripts/lib/shell.ts` and `layer.ts`; surfaced error lines ahead of warnings in `skills/build/scripts/review-prep.ts` `preflight.md`.
+
 ## 0.57.4
 
 ### Patch Changes

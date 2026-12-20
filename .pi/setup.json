@@ -14,10 +14,10 @@
     "extraArgs": []
   },
   "lintExtensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
-  "typecheckExtensions": [".ts", ".tsx", ".mts", ".cts"],
   "checks": {
     "format": "prettier --write --ignore-unknown {files}",
     "formatCheck": "prettier --check .",
+    "typecheck": "pnpm typecheck",
     "testTargeted": "node --test {tests}",
     "testRelated": "node --test '__tests__/*.test.ts'",
     "bootstrapHint": "pnpm install --prefer-offline"

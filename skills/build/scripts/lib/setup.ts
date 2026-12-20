@@ -1,531 +1,161 @@
-/**
- * Loads `<repo>/.pi/setup.json` (plus optional `.pi/setup.local.json`) or falls back to marker-based repo detection
- * so `@outputty/pi` scripts, extensions, hooks, and subagents remain repo-, language-, and model-agnostic.
- */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-
-const DEFAULT_CODING_BAR = ["code.md", "principles.md", "AGENTS.md", "prd.md", "trd.md", "glossary.md"];
-const JS_TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
-const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
+import { parse, quote } from "shell-quote";
+export const DEFAULT_TS_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const SHELL_META = /[|&;<>()`$]/;
-const RESERVED_AGENT_KEYS = new Set(["rules", "oracleMaxRulings"]);
-
-export interface AgentRoleConfig {
-  model?: string;
-  thinking?: string;
-  rules?: string[];
-}
-
-export interface RepoSetup {
-  source: "detected" | "config";
-  ecosystem: string;
-  worktree: { link: string[] };
-  env: { pathPrepend: string[]; node: boolean };
-  sourceRoots: string[];
-  docsRoots: string[];
-  codingBar: string[];
-  test: { roots: string[]; projects: string[]; extraArgs: string[] };
-  lintExtensions: string[];
-  typecheckExtensions: string[];
-  checks: Record<string, any>;
-  lsp: unknown;
-  models: Record<string, any>;
-  agents: { rules: string[]; oracleMaxRulings?: number; [role: string]: any };
-  limits: { compactAtTokens?: number; compactPromptMaxBytes?: number; toolOutputMaxBytes?: number };
-  skills: { coding: string[]; review: string };
-}
-
-/** Reads and parses a JSON object file when present, returning `null` if missing or invalid. */
-export function readJsonOptional(path: string): Record<string, any> | null {
-  if (!existsSync(path)) return null;
+const RESERVED = new Set(["rules", "oracleMaxRulings"]);
+const ALIAS_STR =
+  "reviewer-neon:reviewerHeavy builderFast:builder-fast builder:build planner:plan researcher:research proto:prototype classifier:classify oracle:autoReplan";
+const ALIASES: Record<string, string> = Object.fromEntries(ALIAS_STR.split(" ").map((p) => p.split(":")));
+type S = string;
+type Dict = Record<S, any>;
+type Env = Record<S, S | undefined>;
+type Limits = { compactAtTokens?: number; compactPromptMaxBytes?: number; toolOutputMaxBytes?: number };
+export type AgentRoleConfig = { model?: S; thinking?: S; rules?: S[] };
+export type LspConfig = { enabled: boolean; command?: S[]; extensions: S[]; languageIds: Record<S, S> };
+export type RepoConfigPort = { load(cwd?: S): RepoSetup; invalidate(cwd?: S): void };
+const isObj = (v: unknown): v is Dict => Boolean(v && typeof v === "object" && !Array.isArray(v));
+const obj = (v: unknown): Dict => (isObj(v) ? v : {});
+const str = (v: unknown): S | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const posNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined);
+const nonNegInt = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined);
+const strs = (v: unknown, fb: S[] = []): S[] =>
+  Array.isArray(v) ? v.filter((x): x is S => Boolean(str(x))) : str(v) ? [str(v)!] : fb;
+const ps = (v: unknown, fb: S[]) => (v !== undefined ? strs(v) : fb);
+export function readJsonOptional(path: S): Dict | null {
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, any>) : null;
+    const p = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
+    return isObj(p) ? p : null;
   } catch {
     return null;
   }
 }
-
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+const arr = (): S[] => [];
+function defaultSetup() {
+  const a = { source: "defaults" as "defaults" | "config", ecosystem: "unknown", worktree: { link: ["node_modules"] } };
+  const b = { env: { pathPrepend: ["node_modules/.bin"], node: true }, sourceRoots: ["src/"], docsRoots: arr() };
+  const c = { codingBar: arr(), test: { roots: arr(), projects: arr(), extraArgs: arr() }, lintExtensions: arr() };
+  const lsp: false | LspConfig = { enabled: true, extensions: [...DEFAULT_TS_EXTENSIONS], languageIds: {} };
+  const d = { typecheckExtensions: arr(), checks: {} as Dict, lsp, limits: {} as Limits };
+  const e = { models: { thinking: {} } as { thinking: Record<S, S>; [role: S]: any } };
+  const f = { agents: { rules: arr() } as { rules: S[]; oracleMaxRulings?: number; [role: S]: any } };
+  const g = { skills: { coding: arr(), review: ".pi/skills/review/SKILL.md" } };
+  return Object.assign(a, b, c, d, e, f, g);
 }
-
-function asPositiveNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
-}
-
-function asNonNegativeInt(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
-}
-
-function asStringArray(value: unknown, fallback: string[] = []): string[] {
-  if (Array.isArray(value))
-    return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-  if (typeof value === "string" && value.trim()) return [value.trim()];
-  return fallback;
-}
-
-function discoverTsconfigs(root: string): string[] {
-  return ["tsconfig.json", "tsconfig.test.json"].filter((name) => existsSync(join(root, name)));
-}
-
-/** Extracts Vitest project names from `vitest.config.*` when present. */
-export function discoverVitestProjects(root: string): string[] {
-  const projects: string[] = [];
-  for (const cfg of ["vitest.config.ts", "vitest.config.mts", "vitest.config.js"]) {
-    const full = join(root, cfg);
-    if (!existsSync(full)) continue;
-    const text = readFileSync(full, "utf8");
-    for (const match of text.matchAll(/\bname:\s*["']([^"']+)["']/g)) {
-      if (!projects.includes(match[1])) projects.push(match[1]);
-    }
+export type RepoSetup = ReturnType<typeof defaultSetup>;
+function mergeMap<T>(base: Dict, local: Dict, fn: (k: S, b: any, l: any) => T | undefined): Record<S, T> {
+  const out: Record<S, T> = {};
+  for (const k of new Set([...Object.keys(base), ...Object.keys(local)])) {
+    const v = fn(k, base[k], local[k]);
+    if (v !== undefined) out[k] = v;
   }
-  return projects;
+  return out;
 }
-
-/** Discovers non-review coding/workflow skills inside `<repoRoot>/.pi/skills/`. */
-export function discoverRepoCodingSkills(root: string): string[] {
-  const skillsDir = join(root, ".pi", "skills");
-  if (!existsSync(skillsDir)) return [];
-  try {
-    return readdirSync(skillsDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !/^review(?:$|-)/.test(entry.name))
-      .map((entry) => `.pi/skills/${entry.name}/SKILL.md`)
-      .filter((rel) => existsSync(join(root, rel)))
-      .sort();
-  } catch {
-    return [];
-  }
-}
-
-/** Discovers common test root directories (`__tests__/`, `tests/`, `test/`). */
-export function discoverDefaultTestDirs(root: string): string[] {
-  const dirs: string[] = [];
-  for (const candidate of ["__tests__", "tests", "test"]) {
-    const full = join(root, candidate);
-    if (!existsSync(full)) continue;
-    try {
-      for (const entry of readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        dirs.push(entry.isDirectory() ? `${candidate}/${entry.name}/` : `${candidate}/${entry.name}`);
-      }
-    } catch {
-      // Ignore unreadable directory.
-    }
-  }
-  return dirs;
-}
-
-function baseDefaults(root: string, fields: Partial<RepoSetup>): RepoSetup {
-  return {
-    source: "detected",
-    ecosystem: "generic",
-    worktree: { link: [] },
-    env: { pathPrepend: [], node: false },
-    sourceRoots: existsSync(join(root, "src")) ? ["src/"] : ["."],
-    docsRoots: ["README.md", "docs/"],
-    codingBar: DEFAULT_CODING_BAR,
-    test: { roots: discoverDefaultTestDirs(root), projects: [], extraArgs: [] },
-    lintExtensions: [],
-    typecheckExtensions: [],
-    checks: {},
-    lsp: undefined,
-    models: {},
-    agents: { rules: [] },
-    limits: {},
-    skills: {
-      coding: discoverRepoCodingSkills(root),
-      review: ".pi/skills/review/SKILL.md",
-    },
-    ...fields,
-  };
-}
-
-function detectEcosystem(root: string): RepoSetup {
-  const hasAny = (names: string[]) => names.some((name) => existsSync(join(root, name)));
-  const hasNode = hasAny(["package.json", ".nvmrc", "tsconfig.json", "tsconfig.test.json", "node_modules"]);
-  const hasPython = hasAny(["pyproject.toml", "pytest.ini", "setup.py", "requirements.txt"]);
-
-  if (hasNode) {
-    const binDir = join(root, "node_modules", ".bin");
-    const hasBin = (tool: string) => existsSync(join(binDir, tool));
-    const tsconfigs = discoverTsconfigs(root);
-    const pkgTest = String(readJsonOptional(join(root, "package.json"))?.scripts?.test ?? "");
-    const checks: Record<string, any> = {};
-    if (hasBin("prettier")) checks.format = "prettier --write --ignore-unknown {files}";
-    if (hasBin("oxlint")) {
-      checks.lint = "oxlint --report-unused-disable-directives-severity=error {files}";
-      checks.lintOne = "oxlint --report-unused-disable-directives-severity=error {file}";
-    } else if (hasBin("eslint")) {
-      checks.lint = "eslint {files}";
-      checks.lintOne = "eslint {file}";
-    }
-    if (hasBin("tsrs"))
-      checks.typecheck = (tsconfigs.length ? tsconfigs : ["tsconfig.json"]).map((c) => `tsrs --noEmit -p ${c}`);
-    else if (hasBin("tsc"))
-      checks.typecheck = (tsconfigs.length ? tsconfigs : ["tsconfig.json"]).map((c) => `tsc --noEmit -p ${c}`);
-    if (hasBin("vitest")) {
-      checks.testTargeted = "vitest run --reporter=dot {tests}";
-      checks.testRelated = "vitest related {changedFiles} --run --reporter=dot";
-    } else if (hasBin("jest")) {
-      checks.testTargeted = "jest {tests}";
-    } else if (pkgTest.includes("node --test")) {
-      checks.testTargeted = "node --test {tests}";
-    }
-    if (existsSync(join(root, "pnpm-lock.yaml"))) {
-      checks.bootstrapHint =
-        "corepack pnpm install --prefer-offline (drop --frozen-lockfile if ERR_PNPM_OUTDATED_LOCKFILE)";
-    } else if (existsSync(join(root, "package-lock.json"))) {
-      checks.bootstrapHint = "npm ci --prefer-offline";
-    } else if (existsSync(join(root, "yarn.lock"))) {
-      checks.bootstrapHint = "yarn install --frozen-lockfile";
-    }
-    return baseDefaults(root, {
-      ecosystem: tsconfigs.length > 0 ? "typescript" : "javascript",
-      worktree: { link: ["node_modules"] },
-      env: { pathPrepend: ["node_modules/.bin"], node: true },
-      test: { roots: discoverDefaultTestDirs(root), projects: discoverVitestProjects(root), extraArgs: [] },
-      lintExtensions: JS_TS_EXTENSIONS,
-      typecheckExtensions: TS_EXTENSIONS,
-      checks,
-    });
-  }
-
-  if (hasPython) {
-    const hasBin = (tool: string) => [".venv/bin", "venv/bin"].some((dir) => existsSync(join(root, dir, tool)));
-    const checks: Record<string, any> = {};
-    if (hasBin("ruff")) {
-      checks.format = "ruff format {files}";
-      checks.lint = "ruff check {files}";
-      checks.lintOne = "ruff check {file}";
-    }
-    if (hasBin("pyright")) checks.typecheck = ["pyright"];
-    else if (hasBin("mypy")) checks.typecheck = ["mypy ."];
-    if (hasBin("pytest")) {
-      checks.testTargeted = "pytest -q {tests}";
-      checks.testRelated = "pytest -q";
-    }
-    return baseDefaults(root, {
-      ecosystem: "python",
-      worktree: { link: [".venv", "venv"].filter((dir) => existsSync(join(root, dir))) },
-      env: { pathPrepend: [".venv/bin", "venv/bin"], node: false },
-      lintExtensions: [".py", ".pyi"],
-      typecheckExtensions: [".py", ".pyi"],
-      checks,
-      lsp: false,
-    });
-  }
-
-  if (existsSync(join(root, "go.mod"))) {
-    return baseDefaults(root, {
-      ecosystem: "go",
-      worktree: { link: [] },
-      env: { pathPrepend: [], node: false },
-      sourceRoots: ["."],
-      lintExtensions: [".go"],
-      typecheckExtensions: [".go"],
-      checks: {
-        format: "gofmt -w {files}",
-        lint: "go vet ./...",
-        testTargeted: "go test {tests}",
-        testRelated: "go test ./...",
-      },
-      lsp: false,
-    });
-  }
-
-  if (existsSync(join(root, "Cargo.toml"))) {
-    return baseDefaults(root, {
-      ecosystem: "rust",
-      worktree: { link: ["target"] },
-      env: { pathPrepend: [], node: false },
-      lintExtensions: [".rs"],
-      typecheckExtensions: [".rs"],
-      checks: {
-        format: "rustfmt {files}",
-        lint: "cargo clippy --all-targets",
-        typecheck: ["cargo check --all-targets"],
-        testTargeted: "cargo test {tests}",
-        testRelated: "cargo test",
-      },
-      lsp: false,
-    });
-  }
-
-  return baseDefaults(root, {
-    ecosystem: "generic",
-    worktree: { link: [] },
-    env: { pathPrepend: [], node: false },
-  });
-}
-
-function normalizeChecks(checksObj: unknown): Record<string, any> {
-  if (!checksObj || typeof checksObj !== "object") return {};
-  const normalized: Record<string, any> = { ...(checksObj as Record<string, any>) };
-  if (normalized.typecheck !== undefined) {
-    normalized.typecheck = asStringArray(normalized.typecheck);
-  }
-  return normalized;
-}
-
-function mergeAgents(baseAgents: Record<string, any> = {}, localAgents: Record<string, any> = {}) {
-  const merged: RepoSetup["agents"] = {
-    rules: asStringArray(localAgents.rules !== undefined ? localAgents.rules : baseAgents.rules),
-  };
-  const maxRulings = asNonNegativeInt(localAgents.oracleMaxRulings ?? baseAgents.oracleMaxRulings);
-  if (maxRulings !== undefined) merged.oracleMaxRulings = maxRulings;
-  const roleKeys = new Set([
-    ...Object.keys(baseAgents).filter((k) => !RESERVED_AGENT_KEYS.has(k)),
-    ...Object.keys(localAgents).filter((k) => !RESERVED_AGENT_KEYS.has(k)),
-  ]);
-  for (const role of roleKeys) {
-    const b = baseAgents[role] && typeof baseAgents[role] === "object" ? baseAgents[role] : {};
-    const l = localAgents[role] && typeof localAgents[role] === "object" ? localAgents[role] : {};
-    const rules = l.rules !== undefined ? asStringArray(l.rules) : b.rules !== undefined ? asStringArray(b.rules) : [];
-    merged[role] = {
-      ...(asString(l.model ?? b.model) ? { model: asString(l.model ?? b.model) } : {}),
-      ...(asString(l.thinking ?? b.thinking) ? { thinking: asString(l.thinking ?? b.thinking) } : {}),
-      ...(rules.length > 0 ? { rules } : {}),
-    };
-  }
-  return merged;
-}
-
-function mergeModels(baseModels: Record<string, any> = {}, localModels: Record<string, any> = {}) {
-  const merged: Record<string, any> = {};
-  const keys = new Set([...Object.keys(baseModels), ...Object.keys(localModels)]);
-  for (const key of keys) {
-    if (key === "thinking") continue;
-    const val = asString(localModels[key] ?? baseModels[key]);
-    if (val) merged[key] = val;
-  }
-  const bThinking = baseModels.thinking && typeof baseModels.thinking === "object" ? baseModels.thinking : {};
-  const lThinking = localModels.thinking && typeof localModels.thinking === "object" ? localModels.thinking : {};
-  const thinking: Record<string, string> = {};
-  for (const role of new Set([...Object.keys(bThinking), ...Object.keys(lThinking)])) {
-    const val = asString(lThinking[role] ?? bThinking[role]);
-    if (val) thinking[role] = val;
-  }
-  if (Object.keys(thinking).length > 0) merged.thinking = thinking;
-  return merged;
-}
-
-/**
- * Loads `<repoRoot>/.pi/setup.json` (plus optional `.pi/setup.local.json`), or auto-detects repo defaults.
- * When `.pi/setup.json` defines `checks`, detected checks are not merged underneath them so explicit repo contracts
- * remain authoritative.
- */
 export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
-  const root = resolve(repoRoot);
-  const detected = detectEcosystem(root);
-  const base = readJsonOptional(join(root, ".pi", "setup.json"));
-  const local = readJsonOptional(join(root, ".pi", "setup.local.json"));
-  if (!base && !local) return detected;
-
-  const raw: Record<string, any> = {
-    ...(base ?? {}),
-    ...(local ?? {}),
-    worktree: { ...(base?.worktree ?? {}), ...(local?.worktree ?? {}) },
-    env: { ...(base?.env ?? {}), ...(local?.env ?? {}) },
-    test: { ...(base?.test ?? {}), ...(local?.test ?? {}) },
-    limits: { ...(base?.limits ?? {}), ...(local?.limits ?? {}) },
-    skills: { ...(base?.skills ?? {}), ...(local?.skills ?? {}) },
-  };
-
-  const hasExplicitChecks = base?.checks !== undefined || local?.checks !== undefined;
-  const checks = hasExplicitChecks
-    ? normalizeChecks({ ...(base?.checks ?? {}), ...(local?.checks ?? {}) })
-    : detected.checks;
-
-  const limits: RepoSetup["limits"] = {};
-  for (const key of ["compactAtTokens", "compactPromptMaxBytes", "toolOutputMaxBytes"] as const) {
-    const val = asPositiveNumber(raw.limits[key]);
-    if (val !== undefined) limits[key] = val;
+  const [root, d] = [resolve(repoRoot), defaultSetup()];
+  const base = readJsonOptional(join(root, ".pi/setup.json"));
+  const local = readJsonOptional(join(root, ".pi/setup.local.json"));
+  if (!base && !local) return d;
+  const raw = { ...base, ...local };
+  const sub = (k: S) => ({ ...obj(base?.[k]), ...obj(local?.[k]) });
+  const [wt, env, test, rawLim, skills, checks] = "worktree env test limits skills checks".split(" ").map(sub);
+  if (checks.typecheck !== undefined) checks.typecheck = strs(checks.typecheck);
+  Object.assign(d, { source: "config", ecosystem: str(raw.ecosystem) ?? d.ecosystem, checks });
+  d.worktree.link = ps(wt.link, d.worktree.link);
+  const node = env.node !== undefined ? Boolean(env.node) : d.env.node;
+  d.env = { pathPrepend: ps(env.pathPrepend, d.env.pathPrepend), node };
+  if (raw.sourceRoots !== undefined) d.sourceRoots = strs(raw.sourceRoots, ["."]);
+  for (const k of ["docsRoots", "codingBar", "lintExtensions", "typecheckExtensions"] as const) d[k] = ps(raw[k], d[k]);
+  for (const k of ["roots", "projects", "extraArgs"] as const) d.test[k] = ps(test[k], d.test[k]);
+  for (const k of ["compactAtTokens", "compactPromptMaxBytes", "toolOutputMaxBytes"] as const) {
+    const v = posNum(rawLim[k]);
+    if (v !== undefined) d.limits[k] = v;
   }
-
+  const [bL, lL, locLsp] = [obj(base?.lsp), obj(local?.lsp), local?.lsp];
+  const off = (locLsp ?? base?.lsp) === false || lL.enabled === false || (locLsp === undefined && bL.enabled === false);
+  const cmd = lL.command !== undefined ? strs(lL.command) : bL.command !== undefined ? strs(bL.command) : undefined;
+  const extensions = ps(lL.extensions ?? bL.extensions, (d.lsp as LspConfig).extensions);
+  const languageIds = { ...obj(bL.languageIds), ...obj(lL.languageIds) };
+  d.lsp = off ? false : { enabled: true, ...(cmd?.length && { command: cmd }), extensions, languageIds };
+  const [bM, lM, bA, lA] = [obj(base?.models), obj(local?.models), obj(base?.agents), obj(local?.agents)];
+  const thinking = mergeMap(obj(bM.thinking), obj(lM.thinking), (_k, b, l) => str(l ?? b));
+  d.models = { thinking, ...mergeMap(bM, lM, (k, b, l) => (k === "thinking" ? undefined : str(l ?? b))) };
+  const maxR = nonNegInt(lA.oracleMaxRulings ?? bA.oracleMaxRulings);
+  const roles = mergeMap(bA, lA, (k, bv, lv) => {
+    if (RESERVED.has(k)) return undefined;
+    const [b, l] = [obj(bv), obj(lv)];
+    const [model, th, rules] = [str(l.model ?? b.model), str(l.thinking ?? b.thinking), strs(l.rules ?? b.rules)];
+    return { ...(model && { model }), ...(th && { thinking: th }), ...(rules.length && { rules }) };
+  });
+  d.agents = { rules: strs(lA.rules ?? bA.rules), ...(maxR !== undefined && { oracleMaxRulings: maxR }), ...roles };
+  d.skills = { coding: ps(skills.coding, d.skills.coding), review: str(skills.review) ?? d.skills.review };
+  return d;
+}
+export function createRepoConfigPort(): RepoConfigPort {
+  const cache = new Map<S, { sig: S; value: RepoSetup }>();
+  const sigOf = (p: S) => {
+    try {
+      const s = statSync(p);
+      return `${s.mtimeMs}:${s.size}`;
+    } catch {
+      return "-";
+    }
+  };
   return {
-    source: "config",
-    ecosystem: asString(raw.ecosystem) ?? detected.ecosystem,
-    worktree: {
-      link: raw.worktree.link !== undefined ? asStringArray(raw.worktree.link) : detected.worktree.link,
+    load(cwd = process.cwd()) {
+      const root = resolve(cwd);
+      const sig = `${sigOf(join(root, ".pi/setup.json"))}|${sigOf(join(root, ".pi/setup.local.json"))}`;
+      const hit = cache.get(root);
+      if (hit?.sig === sig) return hit.value;
+      const value = loadRepoSetup(root);
+      cache.set(root, { sig, value });
+      return value;
     },
-    env: {
-      pathPrepend: raw.env.pathPrepend !== undefined ? asStringArray(raw.env.pathPrepend) : detected.env.pathPrepend,
-      node: raw.env.node !== undefined ? Boolean(raw.env.node) : detected.env.node,
-    },
-    sourceRoots: raw.sourceRoots !== undefined ? asStringArray(raw.sourceRoots, ["."]) : detected.sourceRoots,
-    docsRoots: raw.docsRoots !== undefined ? asStringArray(raw.docsRoots) : detected.docsRoots,
-    codingBar: raw.codingBar !== undefined ? asStringArray(raw.codingBar) : detected.codingBar,
-    test: {
-      roots: raw.test.roots !== undefined ? asStringArray(raw.test.roots) : detected.test.roots,
-      projects: raw.test.projects !== undefined ? asStringArray(raw.test.projects) : detected.test.projects,
-      extraArgs: raw.test.extraArgs !== undefined ? asStringArray(raw.test.extraArgs) : detected.test.extraArgs,
-    },
-    lintExtensions: raw.lintExtensions !== undefined ? asStringArray(raw.lintExtensions) : detected.lintExtensions,
-    typecheckExtensions:
-      raw.typecheckExtensions !== undefined ? asStringArray(raw.typecheckExtensions) : detected.typecheckExtensions,
-    checks,
-    lsp: raw.lsp !== undefined ? raw.lsp : detected.lsp,
-    models: mergeModels(base?.models, local?.models),
-    agents: mergeAgents(base?.agents, local?.agents),
-    limits,
-    skills: {
-      coding: raw.skills.coding !== undefined ? asStringArray(raw.skills.coding) : detected.skills.coding,
-      review: asString(raw.skills.review) ?? detected.skills.review,
-    },
+    invalidate: (cwd) => (cwd === undefined ? cache.clear() : void cache.delete(resolve(cwd))),
   };
 }
-
-/** Resolves configured `model`, `thinking`, and merged `rules` for `role`. */
-export function resolveAgentConfig(
-  setup: RepoSetup | undefined,
-  role: string,
-): { model?: string; thinking?: string; rules: string[] } {
-  const models = setup?.models ?? {};
-  const agents = setup?.agents ?? { rules: [] };
-  const aliases =
-    role === "reviewer-neon"
-      ? ["reviewer-neon", "reviewerHeavy"]
-      : role === "builderFast"
-        ? ["builderFast", "builder-fast"]
-        : [role];
-  let roleEntry: AgentRoleConfig = {};
-  for (const key of aliases) {
-    if (agents[key] && typeof agents[key] === "object") {
-      roleEntry = agents[key] as AgentRoleConfig;
-      break;
-    }
-  }
-  const model = roleEntry.model ?? aliases.map((k) => models[k]).find(Boolean);
-  const thinking = roleEntry.thinking ?? aliases.map((k) => models.thinking?.[k]).find(Boolean);
-  const rules = [...(agents.rules ?? []), ...(roleEntry.rules ?? [])];
-  return {
-    ...(model ? { model } : {}),
-    ...(thinking ? { thinking } : {}),
-    rules,
+export function resolveAgentConfig(setup: RepoSetup | undefined, role: S) {
+  const [models, agents] = [setup?.models ?? { thinking: {} }, setup?.agents ?? { rules: [] }];
+  const aliases = ALIASES[role] ? [role, ALIASES[role]] : [role];
+  const entry = (aliases.map((k) => agents[k]).find(isObj) ?? {}) as AgentRoleConfig;
+  const model = entry.model ?? aliases.map((k) => models[k]).find(Boolean);
+  const thinking = entry.thinking ?? aliases.map((k) => models.thinking?.[k]).find(Boolean);
+  const rules = [...(agents.rules ?? []), ...(entry.rules ?? [])];
+  return { ...(model && { model }), ...(thinking && { thinking }), rules };
+}
+export const matchesExtensions = (filePath: S, exts?: readonly S[]): boolean =>
+  !exts?.length || exts.some((e) => String(filePath).toLowerCase().endsWith(e.toLowerCase()));
+type Tpl = S | S[] | undefined;
+export function runCommandTemplate(tpl: Tpl, vars: Dict = {}, cwd = "", env: Env = process.env, ex: Dict = {}) {
+  const empty = { ran: false, missing: false, ok: true, output: "", command: "" };
+  if (!tpl) return empty;
+  const cwd0 = cwd || process.cwd();
+  const opts = { cwd: cwd0, env, encoding: "utf8" as const, ...(ex.timeout && { timeout: ex.timeout }) };
+  const exec = (cmd: S, args: S[], command: S) => {
+    const r = spawnSync(cmd, args, opts);
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT")
+      return { ran: false, missing: true, ok: false, output: `Command not found: ${cmd}`, command };
+    const output = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
+    return { ran: true, missing: false, ok: r.status === 0, output, command };
   };
-}
-
-/** Builds a starter `.pi/setup.json` template tailored to `repoRoot` for `/skill:init`. */
-export function detectRepoSetupTemplate(repoRoot = process.cwd()): Record<string, any> {
-  const detected = detectEcosystem(resolve(repoRoot));
-  const template: Record<string, any> = {
-    ecosystem: detected.ecosystem,
-    worktree: detected.worktree,
-    env: detected.env,
-    sourceRoots: detected.sourceRoots,
-    test: detected.test,
-    checks: detected.checks,
-    models: {},
-    agents: { rules: [], oracleMaxRulings: 1 },
-  };
-  if (detected.lintExtensions.length > 0) template.lintExtensions = detected.lintExtensions;
-  if (detected.typecheckExtensions.length > 0) template.typecheckExtensions = detected.typecheckExtensions;
-  if (detected.skills.coding.length > 0) template.skills = detected.skills;
-  if (detected.ecosystem === "typescript" || detected.ecosystem === "javascript") {
-    template.lsp = { command: ["tsc", "--lsp", "--stdio"], extensions: JS_TS_EXTENSIONS };
+  const sub = (s: S, q: boolean) =>
+    s.replace(/\{([a-zA-Z0-9_]+)\}/g, (_m, k: S) => {
+      const v = vars[k];
+      if (q) return Array.isArray(v) ? quote(v.map(String)) : v != null ? quote([String(v)]) : "";
+      return Array.isArray(v) ? v.join(" ") : String(v ?? "");
+    });
+  if (typeof tpl === "string" && SHELL_META.test(tpl)) {
+    const rendered = sub(tpl, true).trim();
+    return rendered ? exec("sh", ["-c", rendered], rendered) : empty;
   }
-  return template;
-}
-
-/** Returns whether `filePath` matches any extension in `extensions` (or `true` when `extensions` is empty). */
-export function matchesExtensions(filePath: string, extensions?: readonly string[]): boolean {
-  if (!extensions || extensions.length === 0) return true;
-  const lower = String(filePath).toLowerCase();
-  return extensions.some((ext) => lower.endsWith(ext.toLowerCase()));
-}
-
-function splitTokens(command: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let quote = "";
-  for (const ch of command) {
-    if (quote) {
-      if (ch === quote) quote = "";
-      else current += ch;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (current) {
-        tokens.push(current);
-        current = "";
-      }
-      continue;
-    }
-    current += ch;
-  }
-  if (current) tokens.push(current);
-  return tokens;
-}
-
-function shellQuote(arg: unknown): string {
-  return `'${String(arg).replace(/'/g, `'\\''`)}'`;
-}
-
-function spawnResult(cmd: string, args: string[], commandLabel: string, options: Record<string, any>) {
-  const res = spawnSync(cmd, args, options);
-  if (res.error && (res.error as NodeJS.ErrnoException).code === "ENOENT") {
-    return { ran: false, ok: true, output: "", command: commandLabel };
-  }
-  return {
-    ran: true,
-    ok: res.status === 0,
-    output: (String(res.stdout ?? "") + String(res.stderr ?? "")).trim(),
-    command: commandLabel,
-  };
-}
-
-/** Executes a configured check command template (`{files}`, `{file}`, `{tests}`, `{changedFiles}`, `{base}`) cleanly. */
-export function runCommandTemplate(
-  template: string | string[] | undefined,
-  vars: Record<string, unknown> = {},
-  cwd = process.cwd(),
-  env: Record<string, string | undefined> = process.env,
-  extra: { timeout?: number } = {},
-) {
-  if (!template) return { ran: false, ok: true, output: "", command: "" };
-  const spawnOpts = {
-    cwd,
-    env,
-    encoding: "utf8",
-    ...(extra.timeout ? { timeout: extra.timeout } : {}),
-  };
-
-  if (typeof template === "string" && SHELL_META.test(template)) {
-    const rendered = template
-      .replace(/\{([a-zA-Z0-9_]+)\}/g, (_m, key: string) => {
-        const raw = vars[key];
-        if (Array.isArray(raw)) return raw.map(shellQuote).join(" ");
-        return raw !== undefined && raw !== null ? String(raw) : "";
-      })
-      .trim();
-    return rendered
-      ? spawnResult("sh", ["-c", rendered], rendered, spawnOpts)
-      : { ran: false, ok: true, output: "", command: "" };
-  }
-
-  const rawTokens = Array.isArray(template) ? template.map(String) : splitTokens(String(template));
-  const argv: string[] = [];
-  for (const token of rawTokens) {
-    const wholeVar = /^\{([a-zA-Z0-9_]+)\}$/.exec(token);
-    if (wholeVar) {
-      const value = vars[wholeVar[1]];
-      if (Array.isArray(value)) argv.push(...value.map(String));
-      else if (value !== undefined && value !== null && String(value).length > 0) argv.push(String(value));
-      continue;
-    }
-    argv.push(
-      token.replace(/\{([a-zA-Z0-9_]+)\}/g, (_m, key: string) => {
-        const value = vars[key];
-        return Array.isArray(value) ? value.join(" ") : String(value ?? "");
-      }),
-    );
-  }
-  if (argv.length === 0) return { ran: false, ok: true, output: "", command: "" };
-  return spawnResult(argv[0], argv.slice(1), argv.join(" "), spawnOpts);
+  const parseTok = (t: any) => (typeof t === "string" ? [t] : "op" in t && t.op === "glob" ? [t.pattern] : []);
+  const tokens = Array.isArray(tpl) ? tpl.map(String) : parse(String(tpl)).flatMap(parseTok);
+  const argv = tokens.flatMap((tok) => {
+    const m = /^\{([a-zA-Z0-9_]+)\}$/.exec(tok);
+    if (!m) return [sub(tok, false)];
+    const v = vars[m[1]];
+    return Array.isArray(v) ? v.map(String) : v != null && String(v).length > 0 ? [String(v)] : [];
+  });
+  return argv.length ? exec(argv[0], argv.slice(1), argv.join(" ")) : empty;
 }
