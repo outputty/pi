@@ -730,11 +730,11 @@ test("reviewer Agent calls auto-cap max_turns to default or .pi/setup.json limit
 
     const r1: Record<string, unknown> = { subagent_type: "reviewer", prompt: "audit" };
     assert.equal(await call(r1, "Agent", "tc-rev-1", ctx), undefined);
-    assert.equal(r1.max_turns, 16);
+    assert.equal(r1.max_turns, 40);
 
     const r2: Record<string, unknown> = { subagent_type: "reviewer-neon", prompt: "audit", max_turns: 80 };
     assert.equal(await call(r2, "Agent", "tc-rev-2", ctx), undefined);
-    assert.equal(r2.max_turns, 20);
+    assert.equal(r2.max_turns, 50);
 
     const r3: Record<string, unknown> = { subagent_type: "reviewer", prompt: "audit", max_turns: 10 };
     assert.equal(await call(r3, "Agent", "tc-rev-3", ctx), undefined);
@@ -743,7 +743,7 @@ test("reviewer Agent calls auto-cap max_turns to default or .pi/setup.json limit
     // Custom .pi/setup.json limits.reviewerMaxTurns and workerMaxTurns override default caps.
     const w1: Record<string, unknown> = { subagent_type: "general-purpose", prompt: "implement step 1" };
     assert.equal(await call(w1, "Agent", "tc-wrk-1", ctx), undefined);
-    assert.equal(w1.max_turns, 24);
+    assert.equal(w1.max_turns, 60);
 
     mkdirSync(join(repo, ".pi"), { recursive: true });
     writeFileSync(

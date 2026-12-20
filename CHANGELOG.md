@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.58.6
+
+### Patch Changes
+
+- Raise default subagent turn caps in `extensions/builder-runs.ts` and `skills/init/scripts/detect.ts` so deep reviews and multi-file worker migrations have ample headroom (`reviewer`: `40`, `reviewer-neon`: `50`, `general-purpose`/`builder` workers: `60`).
+
 ## 0.58.5
 
 ### Patch Changes

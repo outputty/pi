@@ -47,9 +47,9 @@ export const TODO_SYNC_BEFORE_COMMIT_REFUSED =
   "Refused: update mcp__piqado__todo_manage (action: 'update', todo_id, status: 'completed'/'in_progress') before git commit.";
 export const TODO_SYNC_BEFORE_REVIEW_REFUSED =
   "Refused: sync mcp__piqado__todo_manage (mark completed steps done and review step in_progress) before publish/review.";
-export const DEFAULT_REVIEWER_MAX_TURNS = 16;
-export const DEFAULT_REVIEWER_NEON_MAX_TURNS = 20;
-export const DEFAULT_WORKER_MAX_TURNS = 24;
+export const DEFAULT_REVIEWER_MAX_TURNS = 40;
+export const DEFAULT_REVIEWER_NEON_MAX_TURNS = 50;
+export const DEFAULT_WORKER_MAX_TURNS = 60;
 export const PLAN_NEEDS_REVIEWER_REFUSED =
   "Refused: run an adversarial reviewer (reviewer-neon / reviewer) on the drafted ticket(s) before filing.";
 const BUILD_AUTOMATION = `<build_automation>
