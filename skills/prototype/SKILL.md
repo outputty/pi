@@ -14,7 +14,7 @@ Proves an idea or ticket on `prototype/<name>` with passing tests and stubbed un
 **Pin the real example first. Find the nearest sibling pattern.**
 
 - Read `../../system/code.md` (and `<repo>/code.md` when present) and requirements: for a ticket, read its body, labels, and comments (`tracker` skill) - `## Solution` and **Done when** are the requirements; for an idea, the user's words are the requirements.
-- If an idea carries no end-to-end example, ask for one with blocking `ask` (your best guess as option 1).
+- If an idea carries no end-to-end example, ask for one via `ask` (`blocking: false`, your best guess as option 1).
 - Find the **Sibling** (nearest existing pattern to copy) and start `prototype/<name>` from `main`: `git fetch origin main && git switch -c prototype/<name> origin/main`.
 
 ## 2. Goal-driven tests first

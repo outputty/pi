@@ -116,7 +116,7 @@ test("attachFileTools numbers read results purely via tool_result, skips images,
   );
 });
 
-test("write and edit tool_result run configured .pi/setup.json lintOne in the target worktree without runtime auto-detection", () => {
+test("write and edit tool_result auto-detect lintOne without .pi/setup.json, respect explicit checks, and run in target worktree", () => {
   const { config, toolResult } = loaded();
   const root = mkdtempSync(join(tmpdir(), "file-changes-lint-"));
   const worktree = mkdtempSync(join(tmpdir(), "file-changes-wt-"));
@@ -142,7 +142,12 @@ test("write and edit tool_result run configured .pi/setup.json lintOne in the ta
     writeFileSync(join(root, "clean.ts"), "export const ok = 1;\n");
     writeFileSync(join(root, "README.md"), "# readme\n");
 
-    // 1. Without explicit .pi/setup.json, runtime auto-detection is disabled.
+    // 1. Without .pi/setup.json, runtime ecosystem detection finds node_modules/.bin/oxlint automatically.
+    assert.match(lintEditedFile(root, "a.ts", config), /Oxlint errors in a\.ts:[\s\S]*no-unused-vars/);
+    // Explicit checks: {} in .pi/setup.json opts out of auto-detected lintOne.
+    mkdirSync(join(root, ".pi"), { recursive: true });
+    writeFileSync(join(root, ".pi/setup.json"), JSON.stringify({ ecosystem: "node", checks: {} }));
+    config.invalidate(root);
     assert.equal(lintEditedFile(root, "a.ts", config), "");
     assert.equal(
       toolResult(
@@ -153,7 +158,6 @@ test("write and edit tool_result run configured .pi/setup.json lintOne in the ta
     );
 
     // 2. With explicit .pi/setup.json lintOne + lintExtensions, oxlint errors and warnings are reported.
-    mkdirSync(join(root, ".pi"), { recursive: true });
     writeFileSync(
       join(root, ".pi/setup.json"),
       JSON.stringify({
@@ -235,4 +239,26 @@ test("write and edit tool_result run configured .pi/setup.json lintOne in the ta
     rmSync(root, { recursive: true, force: true });
     rmSync(worktree, { recursive: true, force: true });
   }
+});
+
+test("nested codemode reads keep raw text (no line numbers) so JSON.parse(await tools.read(...)) works", () => {
+  const { toolResult } = loaded();
+  const json = '{\n  "a": 1,\n  "b": [2, 3]\n}';
+  const nested = toolResult({
+    toolName: "read",
+    isError: false,
+    parentToolCallId: "cm-1",
+    toolCallId: "cm-1/1",
+    input: { path: "pkg.json" },
+    content: [{ type: "text", text: json }],
+  });
+  assert.equal(nested, undefined);
+  assert.deepEqual(JSON.parse(json), { a: 1, b: [2, 3] });
+  const direct = toolResult({
+    toolName: "read",
+    isError: false,
+    input: { path: "pkg.json" },
+    content: [{ type: "text", text: json }],
+  });
+  assert.equal(direct.content[0].text, '1: {\n2:   "a": 1,\n3:   "b": [2, 3]\n4: }');
 });

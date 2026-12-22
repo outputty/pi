@@ -14,7 +14,9 @@ import {
   ANTIGRAVITY_COMPACT_PROMPT_BUDGET_BYTES,
   attachCompaction,
   AUTO_COMPACT_COOLDOWN_MS,
+  AUTO_COMPACT_RESUME,
   COMPACT_RESUME_TYPE,
+  HARD_CAP_FACTOR,
   COMPACT_SESSION_TOOL,
   fitCompactionPreparation,
   getContextCap,
@@ -354,13 +356,13 @@ test("auto-compaction guards concurrent calls, defers on subagents:started/compl
   await handlers.agent_settled({}, makeCtx(225_000));
   assert.equal(compactCalls, 2);
 
-  // Successful auto-compaction enforces cooldown, unless usage >= 2 * cap.
+  // Successful auto-compaction enforces cooldown, unless usage >= 1.4 * cap.
   pendingCallback!();
   assert.equal(doneCount, 2);
   clock += 30_000;
-  await handlers.agent_settled({}, makeCtx(240_000));
+  await handlers.agent_settled({}, makeCtx(279_000));
   assert.equal(compactCalls, 2);
-  await handlers.agent_settled({}, makeCtx(420_000));
+  await handlers.agent_settled({}, makeCtx(280_000));
   assert.equal(compactCalls, 3);
   pendingCallback!();
   assert.equal(doneCount, 3);
@@ -369,6 +371,102 @@ test("auto-compaction guards concurrent calls, defers on subagents:started/compl
   await handlers.agent_settled({}, makeCtx(210_000));
   assert.equal(compactCalls, 4);
   subagents.dispose();
+});
+
+test("turn_end auto-compacts mid-run past the cap, resumes with a hidden message, and caps subagent deferral at 1.4x", async () => {
+  let clock = 1_000_000;
+  const bus = createEventBus();
+  const subagents = createSubagentTracker(bus);
+  const { handlers, sent } = loadCompaction({ OUTPUTTY_CONTEXT_CAP: "350000" }, { bus, subagents, now: () => clock });
+  const calls: Array<{ onComplete: () => void; onError: (err: Error) => void; customInstructions: string }> = [];
+  const notes: string[] = [];
+  const makeCtx = (tokens: number) => ({
+    cwd: "/tmp/cap-turn-end",
+    getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
+    compact: (opts: any) => void calls.push(opts),
+    ui: { notify: (m: string) => void notes.push(m) },
+  });
+  const toolTurn = { outcome: "completed", toolResults: [{ role: "toolResult" }] };
+  assert.equal(HARD_CAP_FACTOR, 1.4);
+
+  // Under the cap, text-only, errored, or aborted turns never compact.
+  await handlers.turn_end(toolTurn, makeCtx(349_000));
+  await handlers.turn_end({ outcome: "completed", toolResults: [] }, makeCtx(500_000));
+  await handlers.turn_end({ outcome: "error", toolResults: [{}] }, makeCtx(500_000));
+  await handlers.turn_end({ outcome: "aborted", toolResults: [{}] }, makeCtx(500_000));
+  assert.equal(calls.length, 0);
+
+  // A long tool chain past the cap compacts between turns, emits COMPACT_SCHEDULED, and resumes with a hidden triggerTurn message.
+  let scheduled = 0;
+  bus.on(OUTPUTTY_EVENTS.COMPACT_SCHEDULED, () => void scheduled++);
+  await handlers.turn_end(toolTurn, makeCtx(360_000));
+  assert.equal(calls.length, 1);
+  assert.equal(scheduled, 1);
+  // The abort that compaction causes settles the run: no second compaction while one is in flight.
+  await handlers.agent_settled({ aborted: true }, makeCtx(360_000));
+  await handlers.turn_end(toolTurn, makeCtx(370_000));
+  assert.equal(calls.length, 1);
+  calls[0].onComplete();
+  assert.deepEqual(sent.at(-1), {
+    msg: { customType: COMPACT_RESUME_TYPE, content: AUTO_COMPACT_RESUME(350_000), display: false },
+    opts: { triggerTurn: true },
+  });
+
+  // Post-success cooldown holds below 1.4x cap and is bypassed at or above it.
+  clock += 10_000;
+  await handlers.turn_end(toolTurn, makeCtx(480_000));
+  assert.equal(calls.length, 1);
+  await handlers.turn_end(toolTurn, makeCtx(490_000));
+  assert.equal(calls.length, 2);
+
+  // A failed compaction still resumes the run, reports the error, and always cools down, even past 1.4x.
+  calls[1].onError(new Error("summarizer down"));
+  assert.match(sent.at(-1)!.msg.content, /Compaction failed: summarizer down/);
+  assert.ok(notes.some((n) => n.includes("summarizer down")));
+  clock += 10_000;
+  await handlers.turn_end(toolTurn, makeCtx(900_000));
+  assert.equal(calls.length, 2);
+  clock += AUTO_COMPACT_COOLDOWN_MS;
+
+  // Active subagents defer compaction only below 1.4x cap (490k at the 350k default), not 2x (700k).
+  bus.emit("subagents:started", { id: "w1" });
+  await handlers.turn_end(toolTurn, makeCtx(489_000));
+  assert.equal(calls.length, 2);
+  await handlers.turn_end(toolTurn, makeCtx(500_000));
+  assert.equal(calls.length, 3);
+  calls[2].onComplete();
+
+  // agent_settled compaction never injects a resume message (the run already ended).
+  bus.emit("subagents:completed", { id: "w1" });
+  clock += AUTO_COMPACT_COOLDOWN_MS + 1;
+  const before = sent.length;
+  await handlers.agent_settled({ aborted: false }, makeCtx(360_000));
+  assert.equal(calls.length, 4);
+  calls[3].onComplete();
+  assert.equal(sent.length, before);
+
+  // After shutdown, completion callbacks send nothing.
+  clock += AUTO_COMPACT_COOLDOWN_MS + 1;
+  await handlers.turn_end(toolTurn, makeCtx(360_000));
+  handlers.session_shutdown();
+  calls[4].onComplete();
+  assert.equal(sent.length, before);
+  subagents.dispose();
+});
+
+test("subagent child ctx skips turn_end auto-compaction", async () => {
+  const { handlers } = loadCompaction({ OUTPUTTY_CONTEXT_CAP: "1000" });
+  let called = false;
+  const ctx = {
+    cwd: "/tmp/cap-child",
+    getContextUsage: () => ({ tokens: 5_000, contextWindow: 1_000_000 }),
+    compact: () => void (called = true),
+    ui: { notify: () => {} },
+    hasUI: false,
+    sessionManager: { getHeader: () => ({ parentSession: "/tmp/parent.jsonl" }) },
+  };
+  await handlers.turn_end({ outcome: "completed", toolResults: [{}] }, ctx);
+  assert.equal(called, false);
 });
 
 test(

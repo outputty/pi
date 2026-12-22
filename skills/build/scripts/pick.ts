@@ -4,8 +4,8 @@ import { orchestratePick } from "./lib/pick.ts";
 import { cli, isMain, print, runAsync } from "./lib/shell.ts";
 import { closingTickets, pathsIn } from "./lib/ticket-body.ts";
 export async function orchestrateBuildPick(argv: string[]) {
-  const { positionals, values } = cli("feature", "", "", argv);
-  const feature = values.feature as string;
+  const { positionals, values } = cli("feature base", "", "", argv);
+  const feature = (values.feature ?? values.base) as string;
   if (!feature || !positionals.length) throw new Error("usage: pick.ts --feature <branch> <ticket> [<ticket> ...]");
   const tickets = positionals.map(Number);
   const ghOut = (...args: string[]) => runAsync("gh", args).then((s) => s.trim());

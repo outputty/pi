@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +14,7 @@ import {
   BG_TESTS_REFUSED,
   BLOCKING_SUBAGENT_WAIT_REFUSED,
   BUILD_AUTO_CONTINUE_PROMPT,
+  BUILD_MERGE_CONTINUE_PROMPT,
   CODEMODE_GUIDELINES,
   COORDINATOR_SUBAGENT_REFUSED,
   FIND_ROOT_REFUSED,
@@ -25,6 +27,7 @@ import {
   isDisallowedCoordinatorSubagent,
   isMaskedCheckCommand,
   isMismatchedSubagentOverride,
+  isSymlinkedInstallCommand,
   isOracleRulingCall,
   LAYER_NEEDS_STEPS_REFUSED,
   MASKED_CHECK_REFUSED,
@@ -33,6 +36,7 @@ import {
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
   PLAN_NEEDS_REVIEWER_REFUSED,
+  preservePipeFailure,
   readsBuildSkill,
   readsPlanSkill,
   REVIEWER_GIT_DIFF_REFUSED,
@@ -41,6 +45,7 @@ import {
   rewriteCodemodeToolGuidelines,
   STEP_MISSING_DOD_REFUSED,
   STEP_TOO_COARSE_REFUSED,
+  SYMLINKED_INSTALL_REFUSED,
   TODO_SYNC_BEFORE_COMMIT_REFUSED,
   TODO_SYNC_BEFORE_REVIEW_REFUSED,
   suppressAdvisorGuidelinesForBuild,
@@ -217,14 +222,98 @@ test("build sessions suppress advisor prompts and block coordinator subagents an
 
   const refusedAdv = await build.call({ draft: "plan" }, "ask_advisor", "tc-adv", builderCtx);
   assert.equal(refusedAdv.reason, ADVISOR_IN_BUILD_REFUSED);
-  const refusedCoord = await build.call({ subagent_type: "review", prompt: "p" }, "Agent", "tc-r1", builderCtx);
-  assert.equal(refusedCoord.reason, COORDINATOR_SUBAGENT_REFUSED);
-  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "general-purpose" }), false);
-  assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: "builder" }), false);
+  for (const role of ["review", "builder", "general-purpose", "plan"]) {
+    const refusedCoord = await build.call({ subagent_type: role, prompt: "p" }, "Agent", `tc-${role}`, builderCtx);
+    assert.equal(refusedCoord?.reason, COORDINATOR_SUBAGENT_REFUSED, role);
+    assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: role }), true, role);
+  }
+  for (const role of ["reviewer", "reviewer-neon", "scout", "oracle", "Explore"]) {
+    assert.equal(isDisallowedCoordinatorSubagent("Agent", { subagent_type: role }), false, role);
+  }
   const refusedWait = await build.call({ agent_id: "r1", wait: true }, "get_subagent_result", "tc-w1", builderCtx);
   assert.equal(refusedWait.reason, BLOCKING_SUBAGENT_WAIT_REFUSED);
   assert.equal(isBlockingSubagentWait("get_subagent_result", { agent_id: "r1" }), false);
   suppressAdvisorGuidelinesForBuild(undefined);
+});
+
+test("checks piped into tail run under pipefail, head avoids SIGPIPE 141, and wrapper masks stay refused", async () => {
+  for (const command of ["pnpm test | tail -30", "tsc --noEmit |& tail"]) {
+    assert.equal(isMaskedCheckCommand("bash", { command }), false, command);
+    const i: Record<string, unknown> = { command };
+    preservePipeFailure(i);
+    assert.equal(i.command, `set -o pipefail\n${command}`);
+  }
+  // head pipelines are allowed without pipefail so passing commands are not failed with SIGPIPE 141.
+  const headCmd: Record<string, unknown> = { command: "node --test a.test.ts 2>&1 | head -50" };
+  assert.equal(isMaskedCheckCommand("bash", headCmd), false);
+  preservePipeFailure(headCmd);
+  assert.equal(headCmd.command, "node --test a.test.ts 2>&1 | head -50");
+  for (const command of [
+    "pnpm test || true",
+    "pnpm test; true",
+    "eslint . || echo ok",
+    "tsc | grep -v foo.ts",
+    "timeout 300 pnpm test || true",
+    "corepack pnpm test || true",
+    "npx --yes vitest run || true",
+    "bash -c 'pnpm test' || true",
+  ])
+    assert.equal(isMaskedCheckCommand("bash", { command }), true, command);
+  for (const command of ["timeout 600 pnpm test", "corepack pnpm vitest"])
+    assert.equal(isBackgroundTestOrCheckCall("bg_run", { command, isAgent: false }), true, command);
+  assert.equal(isMaskedCheckCommand("bash", { command: "eslint . || (echo failed; exit 1)" }), false);
+  // Non-check pipelines and commands that already set pipefail are left alone.
+  for (const command of ["git log | head -5", "set -o pipefail; pnpm test | tail"]) {
+    const i: Record<string, unknown> = { command };
+    preservePipeFailure(i);
+    assert.equal(i.command, command);
+  }
+  // Through the tool_call guard: allowed, rewritten, and the failure survives the pipe in real bash.
+  const { call } = loaded();
+  const i: Record<string, unknown> = { command: "node --test /nonexistent/missing.test.ts 2>&1 | tail -3" };
+  assert.equal(await call(i, "bash", "tc-pipe", { cwd: tmpdir() }), undefined);
+  assert.match(String(i.command), /^set -o pipefail\n/);
+  assert.notEqual(spawnSync("bash", ["-c", String(i.command)]).status, 0);
+  assert.equal(spawnSync("bash", ["-c", "node --test /nonexistent/missing.test.ts 2>&1 | tail -3"]).status, 0);
+});
+
+test("package installs into a symlinked node_modules are refused unless it is unlinked first", async () => {
+  const main = mkdtempSync(join(tmpdir(), "main-nm-"));
+  const wt = mkdtempSync(join(tmpdir(), "wt-nm-"));
+  try {
+    mkdirSync(join(main, "node_modules"));
+    symlinkSync(join(main, "node_modules"), join(wt, "node_modules"));
+    const refused = [
+      "pnpm install",
+      "pnpm -w install",
+      "npm ci",
+      "corepack pnpm install --prefer-offline",
+      "pnpm add -D x",
+      "yarn",
+    ];
+    for (const command of refused) assert.equal(isSymlinkedInstallCommand("bash", { command }, wt), true, command);
+    const allowed = [
+      "rm node_modules && pnpm install",
+      "unlink ./node_modules; corepack pnpm install --frozen-lockfile",
+      "pnpm test",
+      "pnpm run build",
+    ];
+    for (const command of allowed) assert.equal(isSymlinkedInstallCommand("bash", { command }, wt), false, command);
+    // A trailing slash would recurse into the shared install instead of unlinking it.
+    assert.equal(isSymlinkedInstallCommand("bash", { command: "rm -rf node_modules/ && pnpm i" }, wt), true);
+    // A real node_modules directory (the main checkout) installs freely, also via cd.
+    assert.equal(isSymlinkedInstallCommand("bash", { command: "pnpm install" }, main), false);
+    assert.equal(isSymlinkedInstallCommand("bash", { command: `cd ${wt} && pnpm install` }, main), true);
+
+    const { call } = loaded();
+    const blocked = await call({ command: "pnpm install" }, "bash", "tc-nm-1", { cwd: wt });
+    assert.equal(blocked?.block, true);
+    assert.equal(blocked.reason, SYMLINKED_INSTALL_REFUSED);
+    assert.equal(await call({ command: "rm node_modules && pnpm install" }, "bash", "tc-nm-2", { cwd: wt }), undefined);
+  } finally {
+    rmSync(main, { recursive: true, force: true });
+    rmSync(wt, { recursive: true, force: true });
+  }
 });
 
 test("masked checks stay blocked and .pi/setup.json configures agent models, thinking, oracle cap, and rules", async () => {
@@ -325,7 +414,22 @@ test("blocks root find scans, injects repo PATH, normalizes #todo IDs, and enfor
     mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
     const bashIn: Record<string, unknown> = { command: "pnpm test" };
     injectRepoPathIntoCommand(bashIn, repo);
-    assert.match(String(bashIn.command), /^export PATH=".*node_modules\/\.bin.*:\$PATH"\npnpm test$/);
+    assert.match(
+      String(bashIn.command),
+      /^export PATH=".*node_modules\/\.bin.*:\$PATH" CI="\$\{CI:-true\}" pnpm_config_verify_deps_before_run="\$\{pnpm_config_verify_deps_before_run:-false\}"\npnpm test$/,
+    );
+    // The exported prefix is valid bash: CI and pnpm's verify-deps switch reach the command, existing values win.
+    const run = (env: Record<string, string>) =>
+      spawnSync(
+        "bash",
+        ["-c", String(bashIn.command).replace(/pnpm test$/, "echo $CI/$pnpm_config_verify_deps_before_run")],
+        {
+          env: { PATH: process.env.PATH ?? "", ...env },
+          encoding: "utf8",
+        },
+      ).stdout.trim();
+    assert.equal(run({}), "true/false");
+    assert.equal(run({ CI: "1", pnpm_config_verify_deps_before_run: "true" }), "1/true");
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -603,11 +707,32 @@ test("agent_before_settle coordinates subagents and compaction via deps.bus, act
   assert.equal(hasTerminalBuildVerdict("VERDICT: MERGED #2740 PR #2744 - done\nStill more to do"), false);
   assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done\nStill more to do")?.continue, true);
   assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done"), undefined);
-  assert.equal(settleEvent("VERDICT: PASS #2740 L1 of 2 PR #2744 - done"), undefined);
   assert.equal(settleEvent("VERDICT: CLOSED #2740 - filed #2745 (needs-planning): undecided"), undefined);
   assert.equal(settleEvent("Missing .pi/skills/review/SKILL.md — run /skill:init review."), undefined);
   assert.equal(settleEvent("Aborted", { stopReason: "aborted" }), undefined);
   assert.equal(settleEvent("Non-completed", { outcome: "error" }), undefined);
+
+  // Builder pane without STOP <branch> must NOT stop at VERDICT: PASS waiting for merge approval (even if skill prose mentions `STOP <branch>`).
+  handlers.before_agent_start(
+    {
+      systemPrompt: "Sys",
+      prompt:
+        '<skill name="build">skip on `STOP <branch>`</skill>\n\n2861 Feature branch: feature/x GO-AHEAD feature/x',
+    },
+    buildCtx,
+  );
+  const passBlocked = settleEvent("All 3 PRs passed review. Ready for merge/review.\n\nVERDICT: PASS");
+  assert.equal(passBlocked?.continue, true);
+  assert.equal(passBlocked.entries.at(-1).content, BUILD_MERGE_CONTINUE_PROMPT);
+
+  // Explicit STOP <branch> in user input allows VERDICT: PASS; subsequent GO-AHEAD re-enables merge requirement.
+  handlers.input({ text: "STOP feature/x" });
+  assert.equal(settleEvent("VERDICT: PASS #2740 L1 of 2 PR #2744 - done"), undefined);
+  handlers.input({ text: "GO-AHEAD feature/x" });
+  assert.equal(settleEvent("VERDICT: PASS")?.continue, true);
+
+  // Non-builder sessions (e.g. orchestrator running /skill:build queue) still accept VERDICT: PASS cleanly.
+  assert.equal(settleEvent("Launched builders.\nVERDICT: PASS", {}, inlineCtx, skillTag.handlers), undefined);
 
   // Subagent lifecycle events on deps.bus suppress and resume agent_before_settle cleanly.
   handlers.input({ text: "reset streak" });
@@ -670,6 +795,9 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   const { handlers, call } = loaded();
   const planCtx = { sessionManager: { getSessionName: () => "plan-decouple-stack" } };
   handlers.session_start({}, planCtx);
+  const planStart = handlers.before_agent_start({ systemPrompt: "Base" }, planCtx);
+  assert.match(String(planStart?.systemPrompt), /<plan_automation>/);
+  assert.match(String(planStart?.systemPrompt), /deletion -> simplification -> addition/);
 
   // Filing before an adversarial reviewer runs is blocked.
   const blocked = await call(
@@ -681,7 +809,36 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   assert.equal(blocked?.block, true);
   assert.equal(blocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
 
-  // Spawning reviewer-neon (or reviewer) clears the gate for the current draft.
+  // Step 0's depth reviewer (and its resumed challenge rounds) runs before any ticket draft: filing stays blocked,
+  // even after the scratch plans/<slug>.md records the Problem Depth ladder.
+  const fileCmd = {
+    command: "node references/tickets.ts file --title 't' --body-file tmp/issue.md --feature feature/x",
+  };
+  const depth = { subagent_type: "reviewer-neon", prompt: "Problem statement only: redefine at the deepest layer" };
+  assert.equal(await call(depth, "Agent", "tc-plan-depth-1", planCtx), undefined);
+  assert.equal(
+    await call({ resume: "agent-1", prompt: "Still not deep enough" }, "Agent", "tc-depth-2", planCtx),
+    undefined,
+  );
+  assert.equal((await call(fileCmd, "bash", "tc-plan-file-d1", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  assert.equal(await call({ path: "plans/decouple.md" }, "write", "tc-plan-scratch", planCtx), undefined);
+  assert.equal(await call(depth, "Agent", "tc-plan-depth-3", planCtx), undefined);
+  const batchCmd = { command: "node references/tickets.ts batch --file tmp/ops.json" };
+  assert.equal((await call(batchCmd, "bash", "tc-plan-batch-d1", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+
+  // Writing the ticket draft alone does not unlock filing; resuming Step 0's reviewer does not either; a fresh reviewer does.
+  assert.equal(await call({ path: "tmp/issue.md" }, "write", "tc-plan-draft-1", planCtx), undefined);
+  assert.equal((await call(fileCmd, "bash", "tc-plan-file-d2", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  assert.equal(
+    await call(
+      { subagent_type: "reviewer-neon", resume: "agent-1", prompt: "Audit tmp/issue.md" },
+      "Agent",
+      "tc-plan-rev-resume",
+      planCtx,
+    ),
+    undefined,
+  );
+  assert.equal((await call(fileCmd, "bash", "tc-plan-file-d3", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
   assert.equal(
     await call({ subagent_type: "reviewer-neon", prompt: "Audit tmp/issue.md" }, "Agent", "tc-plan-rev-1", planCtx),
     undefined,
@@ -721,41 +878,38 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   );
 });
 
-test("reviewer Agent calls auto-cap max_turns to default or .pi/setup.json limits.reviewerMaxTurns", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "rev-max-turns-"));
+test("subagent Agent calls carry no turn limit: max_turns is never added, clamped, or read from .pi/setup.json", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "agent-no-turn-cap-"));
   try {
     const { handlers, call } = loaded();
     const ctx = { cwd: repo, sessionManager: { getSessionName: () => "repo-builder-1" } };
     handlers.session_start({}, ctx);
-
-    const r1: Record<string, unknown> = { subagent_type: "reviewer", prompt: "audit" };
-    assert.equal(await call(r1, "Agent", "tc-rev-1", ctx), undefined);
-    assert.equal(r1.max_turns, 40);
-
-    const r2: Record<string, unknown> = { subagent_type: "reviewer-neon", prompt: "audit", max_turns: 80 };
-    assert.equal(await call(r2, "Agent", "tc-rev-2", ctx), undefined);
-    assert.equal(r2.max_turns, 50);
-
-    const r3: Record<string, unknown> = { subagent_type: "reviewer", prompt: "audit", max_turns: 10 };
-    assert.equal(await call(r3, "Agent", "tc-rev-3", ctx), undefined);
-    assert.equal(r3.max_turns, 10);
-
-    // Custom .pi/setup.json limits.reviewerMaxTurns and workerMaxTurns override default caps.
-    const w1: Record<string, unknown> = { subagent_type: "general-purpose", prompt: "implement step 1" };
-    assert.equal(await call(w1, "Agent", "tc-wrk-1", ctx), undefined);
-    assert.equal(w1.max_turns, 60);
-
+    // Legacy limits keys are ignored rather than enforced.
     mkdirSync(join(repo, ".pi"), { recursive: true });
     writeFileSync(
       join(repo, ".pi/setup.json"),
-      JSON.stringify({ limits: { reviewerMaxTurns: 12, workerMaxTurns: 18 } }),
+      JSON.stringify({ limits: { reviewerMaxTurns: 12, workerMaxTurns: 18, oracleMaxTurns: 4, scoutMaxTurns: 3 } }),
     );
-    const r4: Record<string, unknown> = { subagent_type: "reviewer-neon", prompt: "audit", max_turns: 50 };
-    assert.equal(await call(r4, "Agent", "tc-rev-4", ctx), undefined);
-    assert.equal(r4.max_turns, 12);
-    const w2: Record<string, unknown> = { subagent_type: "general-purpose", prompt: "implement step 2", max_turns: 60 };
-    assert.equal(await call(w2, "Agent", "tc-wrk-2", ctx), undefined);
-    assert.equal(w2.max_turns, 18);
+    // Clean-context roles in build sessions and general-purpose/builder in interactive sessions carry no turn limit.
+    const buildRoles = ["reviewer", "reviewer-neon", "scout", "oracle", "Explore"];
+    for (const [k, role] of buildRoles.entries()) {
+      const bare: Record<string, unknown> = { subagent_type: role, prompt: `ticket #9, auto ${role}` };
+      assert.equal(await call(bare, "Agent", `tc-bare-${k}`, ctx), undefined);
+      assert.equal("max_turns" in bare, false, `${role} gained max_turns`);
+      const big: Record<string, unknown> = { subagent_type: role, prompt: `ticket #9, auto ${role}`, max_turns: 500 };
+      assert.equal(await call(big, "Agent", `tc-big-${k}`, ctx), undefined);
+      assert.equal(big.max_turns, 500, `${role} max_turns was clamped`);
+    }
+    const { call: interactiveCall } = loaded();
+    const interactiveCtx = { cwd: repo, sessionManager: { getSessionName: () => "main-session" } };
+    for (const [k, role] of ["general-purpose", "builder"].entries()) {
+      const bare: Record<string, unknown> = { subagent_type: role, prompt: `work ${role}` };
+      assert.equal(await interactiveCall(bare, "Agent", `tc-ibare-${k}`, interactiveCtx), undefined);
+      assert.equal("max_turns" in bare, false, `${role} gained max_turns`);
+      const big: Record<string, unknown> = { subagent_type: role, prompt: `work ${role}`, max_turns: 500 };
+      assert.equal(await interactiveCall(big, "Agent", `tc-ibig-${k}`, interactiveCtx), undefined);
+      assert.equal(big.max_turns, 500, `${role} max_turns was clamped`);
+    }
 
     // before_agent_start injects exact QuickJS codemode contract into toolGuidelines.
     const opts: { toolGuidelines: Record<string, string[]> } = { toolGuidelines: { bg_run: [], codemode: [] } };

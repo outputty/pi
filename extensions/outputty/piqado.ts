@@ -17,7 +17,7 @@ export type SpawnResult = { ok: true } | { ok: false; missing?: string; error?: 
 export type PiqadoConnectionOptions = Net & { baseUrl: string; workspace: string; token?: string };
 export type PiqadoPortOptions = PBase & PHooks;
 const V2_EVS =
-  "message session.state session.active_task task.upserted todo.upserted todo.deleted question.upserted question.answered question.dropped plan.sent workspace.focused summary.updated resync_required";
+  "message project.upserted session.attached session.detached session.state session.active_task task.upserted todo.upserted todo.deleted question.upserted question.answered question.dropped discussion.message summary.updated checkpoint.added plan.sent workspace.focused context.requested resync_required";
 const tryOr = <T>(fn: () => T, fb: T): T => {
   try {
     return fn();
@@ -40,7 +40,7 @@ export const defaultDataDir = (p: NodeJS.Platform = process.platform, e: Env = p
 };
 export const readBearerToken = (dir = defaultDataDir(), env: Env = process.env): string | undefined =>
   env.PIQADO_TOKEN?.trim() ||
-  ["token", "daemon.token"].map((n) => tryOr(() => readFileSync(join(dir, n), "utf8").trim(), "")).find(Boolean);
+  ["daemon.token", "token"].map((n) => tryOr(() => readFileSync(join(dir, n), "utf8").trim(), "")).find(Boolean);
 export const spawnPiqadoDaemon = (port?: string): Promise<SpawnResult> =>
   new Promise((res) => {
     let done = false;
@@ -66,9 +66,16 @@ export function createPiqadoConnection(opts: PiqadoConnectionOptions): PiqadoCon
     if (!res.ok || body.ok !== true) throw new Error(errMsg(body, `piqado v2 RPC ${method} failed (${res.status})`));
     return (body.data ?? {}) as T;
   };
-  const openSse = (url: string, evs: string, onEv: (e: PiqadoEvent) => void, onErr?: (e: Error) => void) => {
+  const openSse = (
+    url: string,
+    evs: string,
+    onEv: (e: PiqadoEvent) => void,
+    onErr?: (e: Error) => void,
+    lastEventId?: string,
+  ) => {
+    const sseHdrs = { ...hdrs, ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}) };
     const es = new ES(url, {
-      fetch: (u, i) => f(String(u), { ...i, headers: { ...i.headers, ...hdrs } }) as Promise<FetchLikeResponse>,
+      fetch: (u, i) => f(String(u), { ...i, headers: { ...i.headers, ...sseHdrs } }) as Promise<FetchLikeResponse>,
     });
     for (const n of evs.split(" "))
       es.addEventListener(n, (r) => {
@@ -91,8 +98,9 @@ export function createPiqadoConnection(opts: PiqadoConnectionOptions): PiqadoCon
       return { ok: d.ok === true, ...v, ...(typeof d.latest_seq === "number" ? { latest_seq: d.latest_seq } : {}) };
     },
     subscribeV2(sc, a, b) {
-      const q = new URLSearchParams(Object.entries(sc).filter((e): e is [string, string] => Boolean(e[1])));
-      return openSse(`${baseUrl}/v2/events${q.size ? `?${q}` : ""}`, V2_EVS, a, b);
+      const { lastEventId, ...rest } = sc;
+      const q = new URLSearchParams(Object.entries(rest).filter((e): e is [string, string] => Boolean(e[1])));
+      return openSse(`${baseUrl}/v2/events${q.size ? `?${q}` : ""}`, V2_EVS, a, b, lastEventId);
     },
   };
 }
@@ -100,7 +108,8 @@ export const createPiqadoPort = (opts: PiqadoPortOptions = {}): PiqadoPort => ({
   async connect(rawWs) {
     const { env = process.env, fetchImpl = fetch, timeoutMs = 3000, pollIntervalMs = 150, eventSourceImpl } = opts;
     const baseUrl = (opts.baseUrl || resolveBaseUrl(env)).replace(/\/+$/, "");
-    const ok = () => healthGet(`${baseUrl}/v2/health`, fetchImpl);
+    const ok = async () =>
+      (await healthGet(`${baseUrl}/v2/health`, fetchImpl)) ?? (await healthGet(`${baseUrl}/health`, fetchImpl));
     if (!(await ok())) {
       const port = URL.canParse(baseUrl) ? new URL(baseUrl).port || undefined : undefined;
       const r = await (opts.spawnDaemon ?? spawnPiqadoDaemon)(port);

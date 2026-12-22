@@ -70,7 +70,7 @@ describe("single DI composition root and subagent isolation", () => {
       );
       assert.deepEqual([...commands].sort(), ["piqado", "steer", "todos"]);
       assert.equal(commands.has("tool-activity"), false, "removed /tool-activity command must not be registered");
-      assert.deepEqual([...shortcuts].sort(), ["ctrl+shift+h", "ctrl+shift+t"]);
+      assert.deepEqual([...shortcuts].sort(), ["ctrl+shift+e", "ctrl+shift+h", "ctrl+shift+t"]);
       for (const expectedEvent of [
         "session_start",
         "session_tree",
@@ -213,4 +213,34 @@ describe("adversarial cross-package contracts", () => {
     );
     assert.equal(planSession({ case: "proto", ticket: "1" }, "repo", [], aliasSetup).model, "alias/proto");
   });
+});
+
+test("the plan skill runs a challenged Step 0 depth subagent biased deletion -> simplification -> addition before scope", () => {
+  const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
+  const skill = read("skills/plan/SKILL.md");
+  const step0 = skill.indexOf("0. **Problem depth first");
+  assert.ok(step0 > 0 && step0 < skill.indexOf("1. **Read specs & coding bar first**"), "Step 0 must precede research");
+  for (const re of [
+    /before any codebase research/,
+    /only\*\* the problem statement/,
+    /subagent_type: "reviewer-neon"/,
+    /Agent\(\{ resume: "<agentId>"/,
+    /`deletion -> simplification -> addition`/,
+    /after 3 rounds/,
+    /## Problem Depth/,
+    /\*\*before\*\* proposing any scope/,
+    /Never skip Step 0/,
+    /\(d\) \*\*depth fidelity\*\*/,
+  ])
+    assert.match(skill, re);
+  assert.match(
+    read("skills/plan/references/plan-file.md"),
+    /## Problem Depth[\s\S]*Depth Ladder \(deletion -> simplification -> addition\)/,
+  );
+  assert.match(read("skills/plan/references/xy-check.md"), /picked from the Step 0 \*\*Depth Ladder\*\*/);
+  for (const name of ["reviewer", "reviewer-neon"]) {
+    const agent = read(`agents/${name}.md`);
+    assert.match(agent, /## 4\. Plan Depth Mode/);
+    assert.match(agent, /\*\*Depth fidelity\*\*/);
+  }
 });

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse, quote } from "shell-quote";
 export const DEFAULT_TS_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
@@ -11,13 +11,7 @@ const ALIASES: Record<string, string> = Object.fromEntries(ALIAS_STR.split(" ").
 type S = string;
 type Dict = Record<S, any>;
 type Env = Record<S, S | undefined>;
-type Limits = {
-  compactAtTokens?: number;
-  compactPromptMaxBytes?: number;
-  toolOutputMaxBytes?: number;
-  reviewerMaxTurns?: number;
-  workerMaxTurns?: number;
-};
+type Limits = { compactAtTokens?: number; compactPromptMaxBytes?: number; toolOutputMaxBytes?: number };
 export type AgentRoleConfig = { model?: S; thinking?: S; rules?: S[] };
 export type LspConfig = { enabled: boolean; command?: S[]; extensions: S[]; languageIds: Record<S, S> };
 export type RepoConfigPort = { load(cwd?: S): RepoSetup; invalidate(cwd?: S): void };
@@ -38,7 +32,126 @@ export function readJsonOptional(path: S): Dict | null {
   }
 }
 const arr = (): S[] => [];
-function defaultSetup() {
+const withLintCmd = (cmd: S) => ({ lint: `${cmd} {files}`, lintOne: `${cmd} {file}` });
+const LOCK_HINTS: ReadonlyArray<[S, S]> = [
+  ["pnpm-lock.yaml", "corepack pnpm install --prefer-offline (drop --frozen-lockfile if ERR_PNPM_OUTDATED_LOCKFILE)"],
+  ["package-lock.json", "npm ci --prefer-offline"],
+  ["yarn.lock", "yarn install --frozen-lockfile"],
+];
+export function discoverRepoCodingSkills(root: S): S[] {
+  try {
+    const ok = (e: any) => e.isDirectory() && !/^review(?:$|-)/.test(e.name);
+    const rels = readdirSync(join(root, ".pi", "skills"), { withFileTypes: true }).filter(ok);
+    return rels
+      .map((e) => `.pi/skills/${e.name}/SKILL.md`)
+      .filter((r) => existsSync(join(root, r)))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+export function detectRepoDefaults(repoRoot: S): Dict {
+  const root = resolve(repoRoot);
+  const has = (...names: S[]) => names.some((n) => existsSync(join(root, n)));
+  const coding = discoverRepoCodingSkills(root);
+  const base: Dict = {
+    source: "defaults" as "defaults" | "config",
+    ecosystem: "unknown",
+    worktree: { link: arr() },
+    env: { pathPrepend: arr(), node: false },
+    sourceRoots: has("src") ? ["src/"] : ["."],
+    docsRoots: arr(),
+    codingBar: arr(),
+    test: { roots: arr(), projects: arr(), extraArgs: arr() },
+    lintExtensions: arr(),
+    typecheckExtensions: arr(),
+    checks: {} as Dict,
+    lsp: false as false | LspConfig,
+    limits: {} as Limits,
+    models: { thinking: {} } as { thinking: Record<S, S>; [role: S]: any },
+    agents: { rules: arr() } as { rules: S[]; oracleMaxRulings?: number; [role: S]: any },
+    skills: { coding, review: ".pi/skills/review/SKILL.md" },
+  };
+  if (has("package.json", ".nvmrc", "tsconfig.json", "tsconfig.test.json", "node_modules")) {
+    const hasBin = (t: S) => has(`node_modules/.bin/${t}`);
+    const tsconfigs = ["tsconfig.json", "tsconfig.test.json"].filter((n) => has(n));
+    const pkgTest = String(readJsonOptional(join(root, "package.json"))?.scripts?.test ?? "");
+    const checks: Dict = {};
+    if (hasBin("prettier")) checks.format = "prettier --write --ignore-unknown {files}";
+    if (hasBin("oxlint"))
+      Object.assign(checks, withLintCmd("oxlint --report-unused-disable-directives-severity=error"));
+    else if (hasBin("eslint")) Object.assign(checks, withLintCmd("eslint"));
+    const tc = hasBin("tsrs") ? "tsrs" : hasBin("tsc") ? "tsc" : "";
+    if (tc) checks.typecheck = (tsconfigs.length ? tsconfigs : ["tsconfig.json"]).map((c) => `${tc} --noEmit -p ${c}`);
+    if (hasBin("vitest")) {
+      checks.testTargeted = "vitest run --reporter=dot {tests}";
+      checks.testRelated = "vitest related {changedFiles} --run --reporter=dot";
+    } else if (hasBin("jest")) checks.testTargeted = "jest {tests}";
+    else if (pkgTest.includes("node --test")) checks.testTargeted = "node --test {tests}";
+    const hint = LOCK_HINTS.find(([f]) => has(f))?.[1];
+    if (hint) checks.bootstrapHint = hint;
+    return Object.assign(base, {
+      ecosystem: tsconfigs.length ? "typescript" : "javascript",
+      worktree: { link: ["node_modules"] },
+      env: { pathPrepend: ["node_modules/.bin"], node: true },
+      lintExtensions: [...DEFAULT_TS_EXTENSIONS],
+      typecheckExtensions: [...DEFAULT_TS_EXTENSIONS.slice(0, 4)],
+      checks,
+      lsp: { enabled: true, extensions: [...DEFAULT_TS_EXTENSIONS], languageIds: {} } as LspConfig,
+    });
+  }
+  if (has("pyproject.toml", "pytest.ini", "setup.py", "requirements.txt")) {
+    const hasBin = (t: S) => [".venv/bin", "venv/bin"].some((d) => existsSync(join(root, d, t)));
+    const checks: Dict = {
+      ...(hasBin("ruff") && { format: "ruff format {files}", ...withLintCmd("ruff check") }),
+      ...(hasBin("pyright") ? { typecheck: ["pyright"] } : hasBin("mypy") ? { typecheck: ["mypy ."] } : {}),
+      ...(hasBin("pytest") && { testTargeted: "pytest -q {tests}", testRelated: "pytest -q" }),
+    };
+    return Object.assign(base, {
+      ecosystem: "python",
+      worktree: { link: [".venv", "venv"].filter((d) => has(d)) },
+      env: { pathPrepend: [".venv/bin", "venv/bin"], node: false },
+      lintExtensions: [".py", ".pyi"],
+      typecheckExtensions: [".py", ".pyi"],
+      checks,
+    });
+  }
+  if (has("go.mod")) {
+    return Object.assign(base, {
+      ecosystem: "go",
+      sourceRoots: ["."],
+      lintExtensions: [".go"],
+      typecheckExtensions: [".go"],
+      checks: {
+        format: "gofmt -w {files}",
+        lint: "go vet ./...",
+        testTargeted: "go test {tests}",
+        testRelated: "go test ./...",
+      },
+    });
+  }
+  if (has("Cargo.toml")) {
+    return Object.assign(base, {
+      ecosystem: "rust",
+      worktree: { link: ["target"] },
+      lintExtensions: [".rs"],
+      typecheckExtensions: [".rs"],
+      checks: {
+        format: "rustfmt {files}",
+        lint: "cargo clippy --all-targets",
+        typecheck: ["cargo check --all-targets"],
+        testTargeted: "cargo test {tests}",
+        testRelated: "cargo test",
+      },
+    });
+  }
+  return Object.assign(base, {
+    worktree: { link: ["node_modules"] },
+    env: { pathPrepend: ["node_modules/.bin"], node: true },
+    lsp: { enabled: true, extensions: [...DEFAULT_TS_EXTENSIONS], languageIds: {} } as LspConfig,
+  });
+}
+function defaultSetup(repoRoot?: S) {
   const a = { source: "defaults" as "defaults" | "config", ecosystem: "unknown", worktree: { link: ["node_modules"] } };
   const b = { env: { pathPrepend: ["node_modules/.bin"], node: true }, sourceRoots: ["src/"], docsRoots: arr() };
   const c = { codingBar: arr(), test: { roots: arr(), projects: arr(), extraArgs: arr() }, lintExtensions: arr() };
@@ -47,7 +160,8 @@ function defaultSetup() {
   const e = { models: { thinking: {} } as { thinking: Record<S, S>; [role: S]: any } };
   const f = { agents: { rules: arr() } as { rules: S[]; oracleMaxRulings?: number; [role: S]: any } };
   const g = { skills: { coding: arr(), review: ".pi/skills/review/SKILL.md" } };
-  return Object.assign(a, b, c, d, e, f, g);
+  const fallback = Object.assign(a, b, c, d, e, f, g);
+  return repoRoot ? (Object.assign(fallback, detectRepoDefaults(repoRoot)) as typeof fallback) : fallback;
 }
 export type RepoSetup = ReturnType<typeof defaultSetup>;
 function mergeMap<T>(base: Dict, local: Dict, fn: (k: S, b: any, l: any) => T | undefined): Record<S, T> {
@@ -76,13 +190,16 @@ function resolveLocalSetupPath(root: S): S {
   }
 }
 export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
-  const [root, d] = [resolve(repoRoot), defaultSetup()];
+  const root = resolve(repoRoot);
+  const d = defaultSetup(root);
   const base = readJsonOptional(join(root, ".pi/setup.json"));
   const local = readJsonOptional(resolveLocalSetupPath(root));
   if (!base && !local) return d;
   const raw = { ...base, ...local };
   const sub = (k: S) => ({ ...obj(base?.[k]), ...obj(local?.[k]) });
-  const [wt, env, test, rawLim, skills, checks] = "worktree env test limits skills checks".split(" ").map(sub);
+  const [wt, env, test, rawLim, skills] = "worktree env test limits skills".split(" ").map(sub);
+  const hasExplicitChecks = base?.checks !== undefined || local?.checks !== undefined;
+  const checks = hasExplicitChecks ? sub("checks") : { ...d.checks };
   if (checks.typecheck !== undefined) checks.typecheck = strs(checks.typecheck);
   Object.assign(d, { source: "config", ecosystem: str(raw.ecosystem) ?? d.ecosystem, checks });
   d.worktree.link = ps(wt.link, d.worktree.link);
@@ -91,20 +208,20 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   if (raw.sourceRoots !== undefined) d.sourceRoots = strs(raw.sourceRoots, ["."]);
   for (const k of ["docsRoots", "codingBar", "lintExtensions", "typecheckExtensions"] as const) d[k] = ps(raw[k], d[k]);
   for (const k of ["roots", "projects", "extraArgs"] as const) d.test[k] = ps(test[k], d.test[k]);
-  for (const k of [
-    "compactAtTokens",
-    "compactPromptMaxBytes",
-    "toolOutputMaxBytes",
-    "reviewerMaxTurns",
-    "workerMaxTurns",
-  ] as const) {
+  for (const k of ["compactAtTokens", "compactPromptMaxBytes", "toolOutputMaxBytes"] as const) {
     const v = posNum(rawLim[k]);
     if (v !== undefined) d.limits[k] = v;
   }
   const [bL, lL, locLsp] = [obj(base?.lsp), obj(local?.lsp), local?.lsp];
-  const off = (locLsp ?? base?.lsp) === false || lL.enabled === false || (locLsp === undefined && bL.enabled === false);
+  const explicitLsp = base?.lsp !== undefined || locLsp !== undefined;
+  const off =
+    (locLsp ?? base?.lsp) === false ||
+    lL.enabled === false ||
+    (locLsp === undefined && bL.enabled === false) ||
+    (!explicitLsp && d.lsp === false);
   const cmd = lL.command !== undefined ? strs(lL.command) : bL.command !== undefined ? strs(bL.command) : undefined;
-  const extensions = ps(lL.extensions ?? bL.extensions, (d.lsp as LspConfig).extensions);
+  const defExts = d.lsp ? d.lsp.extensions : [...DEFAULT_TS_EXTENSIONS];
+  const extensions = ps(lL.extensions ?? bL.extensions, defExts);
   const languageIds = { ...obj(bL.languageIds), ...obj(lL.languageIds) };
   d.lsp = off ? false : { enabled: true, ...(cmd?.length && { command: cmd }), extensions, languageIds };
   const [bM, lM, bA, lA] = [obj(base?.models), obj(local?.models), obj(base?.agents), obj(local?.agents)];

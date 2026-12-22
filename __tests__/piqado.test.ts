@@ -21,6 +21,7 @@ import {
   INITIAL_OUTPUTTY_STATE,
   attachOutputtyStatus,
   extractSessionContext,
+  forceNonBlockingAsk,
   formatFooterStatus,
   formatOpenQuestionsSystemPrompt,
   readAddressed,
@@ -612,7 +613,7 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       assert.ok(cmd);
       assert.deepEqual(
         cmd.getArgumentCompletions("").map((c: { value: string }) => c.value),
-        ["status", "open", "todo", "archive", "context"],
+        ["status", "open", "task", "todo", "archive", "context"],
       );
       await cmd.handler("status", ctx);
       assert.match(h.notifications.at(-1)?.message ?? "", /piqado daemon running.*2\/4 open todos/);
@@ -779,5 +780,29 @@ describe("attachOutputtyStatus end-to-end DI behavior", () => {
       await srv.close();
       rmSync(base, { recursive: true, force: true });
     }
+  });
+
+  test("coerces mcp__piqado__ask blocking=true or omitted to blocking=false on tool_call so chat is never blocked", async () => {
+    const a1: Record<string, unknown> = { question: "Pick one", blocking: true };
+    assert.equal(forceNonBlockingAsk("mcp__piqado__ask", a1), true);
+    assert.equal(a1.blocking, false);
+
+    const aOmit: Record<string, unknown> = { question: "Pick omitted" };
+    assert.equal(forceNonBlockingAsk("mcp__piqado__ask", aOmit), true);
+    assert.equal(aOmit.blocking, false);
+
+    const a2: Record<string, unknown> = { question: "Pick two", blocking: false };
+    assert.equal(forceNonBlockingAsk("mcp__piqado__ask", a2), false);
+    assert.equal(a2.blocking, false);
+
+    const other: Record<string, unknown> = { blocking: true };
+    assert.equal(forceNonBlockingAsk("mcp__piqado__todo_manage", other), false);
+    assert.equal(other.blocking, true);
+
+    const h = createStatusHarness();
+    const ctx = h.makeCtx({ cwd: tmpdir() });
+    const input: Record<string, unknown> = { question: "Help me decide", blocking: true };
+    await h.emitLifecycle("tool_call", { toolName: "mcp__piqado__ask", input }, ctx);
+    assert.equal(input.blocking, false);
   });
 });

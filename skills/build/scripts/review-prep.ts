@@ -140,7 +140,8 @@ export function prepareReview({
   const tcFiles = changed.filter((f) => matchesExtensions(f, cfg.typecheckExtensions));
   const tc = chk(cfg.checks.typecheck, tcFiles);
   const lFiles = changed.filter((f) => matchesExtensions(f, cfg.lintExtensions) && existsSync(join(root, f)));
-  const lint = lFiles.length && cfg.checks.lint ? chk(cfg.checks.lint, lFiles) : { ok: true, results: [] };
+  const lint =
+    lFiles.length && cfg.checks.lint ? chk(cfg.checks.lint, lFiles) : { ranAny: false, ok: true, results: [] };
   const failClip = (out: S) => {
     if (out.length <= 1500) return out;
     const errs = out.split("\n").filter((l) => /\berror\b|✖|FAIL/i.test(l));
@@ -174,7 +175,11 @@ export function prepareReview({
     : "";
   const bfHead = "Known Base Failures (verified pre-existing on base — do not blame PR)";
   writeFileSync(preflightFile, `# Deterministic Preflight Results\n\n${pfBody}${vsBlock}${sec(bfHead, baseFails)}\n`);
-  updateReceipt(root, { ok: pfOk, typechecked: tc.ok, linted: lint.ok, ...rgPatch(rgZero.length > 0, rg) }, true);
+  // Incremental --since lint covers only new commits, so it can record a failure but never clear an earlier lint failure.
+  const lintPatch = since ? (lint.ok ? {} : { linted: false }) : lint.ranAny ? { linted: lint.ok } : {};
+  const tcPatch = tc.ranAny ? { typechecked: tc.ok } : {};
+  const vsPatch = vs.ran ? { verifyScriptOk: vs.ok } : {};
+  updateReceipt(root, { ok: pfOk, ...tcPatch, ...lintPatch, ...vsPatch, ...rgPatch(rgZero.length > 0, rg) }, true);
   const h = existsSync(hunksFile) ? [hunksFile] : [];
   const bundle = [briefFile, preflightFile, outTodos, ...h, ...chunks.map((c) => c.path)];
   const nodeLine = nodeBin && nodeBin !== runtimeBin ? `\n- Node bin: ${nodeBin}` : "";
@@ -185,12 +190,12 @@ export function prepareReview({
   const sinceNote = since ? ` | Incremental diff since ${since}` : "";
   const brief =
     `# Review ${prNum ? `PR #${prNum}` : `branch ${branch}`}, ticket #${ticket}\nWorktree: ${root}\nBranch: ${branch} -> origin/${base} | HEAD: ${headSha}${sinceNote} | Changed: ${files.length} files, ${totalLines} lines\n\n` +
-    `## One-Turn Bundle Load (paste into 1 codemode call)\n\`\`\`js\nreturn await Promise.all(${JSON.stringify(bundle)}.map((path) => tools.read({ path })));\n\`\`\`\n\n` +
+    `## One-Turn Bundle Load (paste into 1 codemode call)\n\`\`\`js\nreturn await Promise.allSettled(${JSON.stringify(bundle)}.map((path) => tools.read({ path })));\n\`\`\`\n\n` +
     `## Coding Bar & Specs (read only these existing paths)\n${barLines.join("\n")}` +
     sec("Repo Language / Coding Skills", skills) +
     `\n\n## Environment & Test Paths\n- Ecosystem: ${cfg.ecosystem} (${cfg.source})\n- Runtime bin: ${runtimeBin ?? "system PATH"}${nodeLine}\n- Test projects: ${testLayout.projects.join(", ") || "(default)"}\n- Test roots: ${testLayout.dirs.slice(0, 12).join(", ") || "(none)"}${testLine}\n- Preflight file: ${preflightFile}\n- Todos file: ${outTodos}\n- Inline bundle: ${inlineBundleFile}` +
     `\n\n## Changed files\n${files.map((f) => `- ${f.file}: ${f.lines} lines`).join("\n")}` +
-    sec("Diff Chunks (< 7 KB each, read all via Promise.all)", chunkLines) +
+    sec("Diff Chunks (< 7 KB each, read all via Promise.allSettled)", chunkLines) +
     sec("Deterministic Preflight", pfLines) +
     sec("Known Base Failures (pre-existing on base — do not blame PR)", baseFails) +
     `\n\n## Ticket\n${ticketBody}`;
@@ -199,7 +204,7 @@ export function prepareReview({
   const diffSection =
     bLen(diff) <= 12_000
       ? `\n\n## Inline Diff (${bLen(diff)} B)\n\`\`\`diff\n${diff}\n\`\`\``
-      : `\n\n## Diff Chunks (${bLen(diff)} B total - load via 1 codemode Promise.all)\n${chunkLines.join("\n")}`;
+      : `\n\n## Diff Chunks (${bLen(diff)} B total - load via 1 codemode Promise.allSettled)\n${chunkLines.join("\n")}`;
   writeFileSync(inlineBundleFile, `${brief}${vsBlock}\n\n${todosText}${diffSection}\n`);
   const res = {
     tmpDir: dir,
@@ -218,15 +223,16 @@ export function prepareReview({
   return Object.assign(res, tail, runtimeBin && { runtimeBin }, nodeBin && { nodeBin });
 }
 if (isMain(import.meta.url)) {
-  const { values: v } = cli("pr ticket base cwd todos-file since verify-script", "", "rg-zero");
-  if (!v.ticket || !v.base) throw new Error("usage: review-prep.ts --pr <n> --ticket <n> --base <branch>");
+  const { values: v } = cli("pr ticket base feature cwd todos-file todos since verify-script", "", "rg-zero");
+  const base = v.base ?? v.feature;
+  if (!v.ticket || !base) throw new Error("usage: review-prep.ts --pr <n> --ticket <n> --base <branch>");
   const pr = v.pr && Number(v.pr) > 0 ? v.pr : "";
   const o = {
     pr,
     ticket: v.ticket,
-    base: v.base,
+    base,
     cwd: v.cwd || process.cwd(),
-    todosFile: v["todos-file"],
+    todosFile: v["todos-file"] ?? v.todos,
     since: v.since || "",
     verifyScript: v["verify-script"],
   };

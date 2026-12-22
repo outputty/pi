@@ -114,9 +114,9 @@ function merge(num: S | undefined, f: Record<S, any>) {
   if (target === main) throw new Error(`refusing to merge into ${main}: merge into a feature branch`);
   const merging = f.stack ? chainFrom(prs, top.headRefName, target) : [top];
   for (const pr of merging) requireTemplate(pr.body, `PR ${pr.number}`);
-  verifyBeforeMerge(process.cwd(), top);
+  verifyBeforeMerge(f.cwd || process.cwd(), top);
   if (f.stack) linkStack(merging, target);
-  gh(f.stack ? ["stack", "merge", String(prNum), "--yes"] : ["pr", "merge", String(prNum), "--merge"]);
+  gh(f.stack ? ["stack", "merge", String(prNum), "--yes", "--merge"] : ["pr", "merge", String(prNum), "--merge"]);
   const tickets = [...new Set(merging.flatMap((pr) => closingTickets(pr.body)))];
   const closed = tickets.map((t) => closeTicket(t, prNum!, target)).filter(Boolean);
   const ref = closed.length ? closed.map((n) => `#${n}`).join(", ") : top.headRefName;
@@ -124,12 +124,18 @@ function merge(num: S | undefined, f: Record<S, any>) {
   return { merged: Number(prNum), into: target, closed, ...(notified && { notifiedOrchestrator: true }) };
 }
 if (isMain(import.meta.url)) {
-  const { positionals, values: v } = cli("base below layer title body-file top changed into message", "stack");
+  const { positionals, values: v } = cli(
+    "base feature below layer title body-file top changed into message pr cwd",
+    "stack",
+  );
+  if (!v.base && v.feature) v.base = v.feature;
+  if (!v.into && v.feature) v.into = v.feature;
+  if (v.cwd) process.chdir(v.cwd);
   const [cmd, arg] = positionals;
   const fns: Record<S, () => any> = {
     publish: () => publish(v),
     restack: () => restack(v),
-    merge: () => merge(arg, v),
+    merge: () => merge(arg ?? v.pr, v),
   };
   if (v.help) console.log("usage: layer.ts publish|restack|merge|notify ...");
   else if (cmd in fns) print(fns[cmd]());

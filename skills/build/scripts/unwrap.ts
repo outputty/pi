@@ -55,10 +55,23 @@ export function buildKickoffBrief(opts: {
   const dwMatch = /###\s+Done when\s*\n([\s\S]*?)(?=\n##|\n###|$)/i.exec(body);
   const doneWhen = dwMatch?.[1]?.trim() || "(see ticketFile)";
   const bar = codingBar.map((f) => `- ${join(worktree, f)}`).join("\n") || "- (none)";
+  const reads = [ticketFile, ...codingBar.map((f) => join(worktree, f))];
+  for (const p of targets) if (existsSync(join(worktree, p))) reads.push(join(worktree, p));
+  const batch = [
+    `const paths = ${JSON.stringify(reads.slice(0, 16))};`,
+    "const r = await Promise.allSettled(paths.map((path) => tools.read({ path, limit: 200 })));",
+    'return r.map((x, i) => `## ${paths[i]}\\n${x.status === "fulfilled" ? x.value : x.reason}`).join("\\n\\n");',
+  ].join("\n");
   const chks = Object.entries(cfg.checks)
     .filter(([, v]) => v && (!Array.isArray(v) || v.length))
     .map(([k, v]) => `- ${k}: ${Array.isArray(v) ? v.join(" && ") : v}`)
     .join("\n");
+  const cliCheat =
+    `\n## Key CLI Flags\n` +
+    `- \`step-check.ts --base ${base} --typecheck --test <path>\`\n` +
+    `- \`layer.ts publish --base ${base} --title "<t>" --body-file tmp/pr.md\` | \`layer.ts merge <pr>\`\n` +
+    `- \`review-prep.ts --pr <n> --ticket ${ticket} --base ${base} --todos-file tmp/todos.md [--since <sha>]\`\n` +
+    `- \`tickets.ts file --title "<t>" --body-file tmp/issue.md --feature ${base}\`\n`;
   return (
     `# Build Kickoff: #${ticket} ${title}\n` +
     `Worktree: ${worktree}\nBase: origin/${base} | Ticket: ${ticketFile} | Runtime bin: ${runtimeBin ?? "system PATH"}\n\n` +
@@ -66,21 +79,25 @@ export function buildKickoffBrief(opts: {
     `## Target Files (${targets.length})\n${fileLines.join("\n") || "- (none listed)"}\n\n` +
     `## Scoped Drift Since Drafted (${drafted || "n/a"}..origin/${base})\n\`\`\`\n${driftSummary}\n\`\`\`\n\n` +
     `## Done When\n${doneWhen}\n\n` +
-    `## Repo Checks\n${chks || "- (none configured)"}\n`
+    `## First Read (one codemode turn)\nRead the ticket, coding bar and existing targets together, then page only what you need:\n\`\`\`js\n${batch}\n\`\`\`\n\n` +
+    `## Repo Checks\n${chks || "- (none configured)"}\n` +
+    cliCheat
   );
 }
 if (isMain(import.meta.url)) {
-  const sOpts = "base start layer body-file classification-file labels";
+  const sOpts = "base feature ticket start layer body-file classification-file labels cwd";
   const { positionals, values: v } = cli(sOpts, "no-claim no-worktree");
-  const [ticket] = positionals;
+  const ticket = positionals[0] ?? v.ticket;
   if (!ticket) throw new Error("usage: unwrap.ts <ticket> --base <branch>");
+  if (v.cwd) process.chdir(resolve(v.cwd));
+  const baseArg = v.base ?? v.feature;
   const commonDir = getCommonDir();
   const repoRoot = dirname(commonDir);
   const labels = (v.labels ?? "").split(",").flatMap((s: string) => (s.trim() ? [{ name: s.trim() }] : []));
   const issue: IssueInput & { comments?: Array<{ body?: string }> } = v["body-file"]
     ? { title: `Ticket ${ticket}`, body: readFileSync(v["body-file"], "utf8"), labels }
     : ghJson(["issue", "view", ticket, "--json", "title,body,labels,comments"]);
-  const drift = checkDrift({ ticket, body: issue.body ?? "", base: v.base });
+  const drift = checkDrift({ ticket, body: issue.body ?? "", base: baseArg });
   if (drift.stale) [print({ ...drift, title: issue.title, repoRoot }), process.exit(0)];
   const cFile = v["classification-file"];
   const classification = cFile

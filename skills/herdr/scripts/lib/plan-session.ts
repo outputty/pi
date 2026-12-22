@@ -78,7 +78,7 @@ export function planSession(r: SessionRequest, repo: string, names: readonly str
   const { role, modelRole, ...rest } = make(r, repo, names);
   const rc = (k: string) => resolveAgentConfig(setup as RepoSetup | undefined, k);
   const model = r.model || (modelRole && rc(modelRole).model) || rc(role).model || "";
-  const thinking = r.thinking || rc(role).thinking || "";
+  const thinking = r.thinking || (modelRole && rc(modelRole).thinking) || rc(role).thinking || "";
   const base = r.base || (r.case === "build" && r.feature ? r.feature : "main");
   return { base, label: "", placement: "agents", worktree: "", ...rest, model, thinking } as PlannedSession;
 }

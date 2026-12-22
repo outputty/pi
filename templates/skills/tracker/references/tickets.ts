@@ -31,9 +31,30 @@ async function openTickets(onlyParked: boolean, feature?: string) {
   return { tickets, parkedCount: issues.filter(isP).length };
 }
 const ensureLabel = async (f?: string, l = tk.featureLabel(f)) => (await mkLbl(l, "1d76db"), l);
+const PRIORITY_COLORS: Record<string, string> = { high: "d93f0b", medium: "fbca04", low: "c5def5" };
+async function ensurePriority(raw?: string): Promise<string | undefined> {
+  const p =
+    typeof raw === "string"
+      ? raw
+          .trim()
+          .toLowerCase()
+          .replace(/^priority:/, "")
+      : "";
+  if (!p) return undefined;
+  if (!(p in PRIORITY_COLORS)) throw new Error(`invalid priority '${raw}': use high, medium, or low`);
+  const name = `priority:${p}`;
+  await mkLbl(name, PRIORITY_COLORS[p]);
+  return name;
+}
 async function fileTicket(o: Record<string, any>) {
   const label = tk.labelFor(readFileSync(o.bodyFile, "utf8"), o.title);
-  const labels = `${o.stack && label === "ready" ? "ready,stack" : label},${await ensureLabel(o.feature)}`;
+  const pri = await ensurePriority(o.priority);
+  const parts = [
+    ...(o.stack && label === "ready" ? ["ready", "stack"] : [label]),
+    await ensureLabel(o.feature),
+    ...(pri ? [pri] : []),
+  ];
+  const labels = parts.join(",");
   const extra = o.blockedBy ? ["--blocked-by", o.blockedBy] : [];
   const url = await gh("issue create --title", o.title, "--body-file", o.bodyFile, "--label", labels, ...extra);
   return { ticket: Number(url.split("/").at(-1)), label: labels, url };
@@ -59,12 +80,24 @@ async function batch(opsFile: string) {
   return { count: results.length, results };
 }
 const o = (s: string, type: "string" | "boolean") => Object.fromEntries(s.split(" ").map((k) => [k, { type }]));
-const opts = { ...o("why what title body-file blocked-by feature file", "string"), ...o("parked stack", "boolean") };
-const p = parseArgs({ allowPositionals: true, options: opts as any });
+const opts = {
+  ...o("why what title body-file blocked-by feature file priority", "string"),
+  ...o("parked stack", "boolean"),
+};
+const USAGE =
+  "usage: tickets.ts features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--priority <high|medium|low>] [--stack] | batch --file <ops.json>";
+const parse = () => {
+  try {
+    return parseArgs({ allowPositionals: true, options: opts as any });
+  } catch (e) {
+    if (!/^ERR_PARSE_ARGS_/.test(String((e as { code?: unknown }).code))) throw e;
+    console.error(`${String((e as Error).message).split(". To specify")[0]}\n${USAGE}`);
+    return process.exit(2);
+  }
+};
+const p = parse();
 const [[command, num], v] = [p.positionals, p.values as Record<string, any>];
 const edit = async (f: string, a: string, o: any) => (await gh("issue edit", num, f, a), { ticket: +num, ...o });
-const USAGE =
-  "usage: tickets.ts features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--stack] | batch --file <ops.json>";
 const CMDS: Record<string, () => Promise<unknown>> = {
   features: async () => {
     const r = ord.unblockedFeatures((await openTickets(false)).tickets);

@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /** Checks machine/pi config for outputty and with --write adds missing entries. Usage: node check.ts [--write] [--cwd <dir>] */
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { loadRepoSetup, readJsonOptional, type RepoSetup } from "../../build/scripts/lib/setup.ts";
+import { loadRepoSetup, type RepoSetup } from "../../build/scripts/lib/setup.ts";
 import { isMain, print, run } from "../../build/scripts/lib/shell.ts";
 
 type Runner = (command: string, args: readonly string[]) => string | null;
 const CONFIG_ENTRIES: Record<string, Record<string, unknown>> = JSON.parse(
-  '{"auth.json":{"claude-bridge.type":"api_key","claude-bridge.key":"not-used","claude-bridge.env.CLAUDE_CODE_SAFE_MODE":"1"},"settings.json":{"hideThinkingBlock":false,"hideToolActivity":true},"subagents.json":{"backgroundByDefault":true,"defaultJoinMode":"smart","workflowsEnabled":false,"schedulingEnabled":false,"maxSubagentDepth":2,"maxConcurrentNested":0,"toolDescriptionMode":"compact","fallbackSubagent":"none","widgetMode":"all"}}',
+  '{"auth.json":{"claude-bridge.type":"api_key","claude-bridge.key":"not-used","claude-bridge.env.CLAUDE_CODE_SAFE_MODE":"1"},"settings.json":{"hideThinkingBlock":false},"subagents.json":{"backgroundByDefault":true,"defaultJoinMode":"smart","workflowsEnabled":false,"schedulingEnabled":false,"maxSubagentDepth":2,"maxConcurrentNested":0,"toolDescriptionMode":"compact","fallbackSubagent":"none","widgetMode":"all"}}',
 );
 const readCommand: Runner = (cmd, args) => {
   try {
@@ -48,10 +48,25 @@ const setAt = (o: Record<string, any>, k: string, v: unknown) => {
   const p = k.split(".");
   p.slice(0, -1).reduce<Record<string, any>>((n, part) => (n[part] ??= {}), o)[p.at(-1)!] = v;
 };
+function readConfigObject(path: string): Record<string, any> {
+  if (!existsSync(path)) return {};
+  const raw = readFileSync(path, "utf8").trim();
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`Invalid JSON in ${path}: ${(e as Error).message}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid JSON object in ${path}: expected top-level object`);
+  }
+  return parsed as Record<string, any>;
+}
 function syncConfig(agentDir: string, write: boolean) {
   return Object.entries(CONFIG_ENTRIES).flatMap(([file, entries]) => {
     const path = join(agentDir, file);
-    const data = readJsonOptional(path) ?? {};
+    const data = readConfigObject(path);
     const missing = write ? Object.entries(entries).filter(([k]) => getAt(data, k) === undefined) : [];
     if (missing.length) {
       mkdirSync(dirname(path), { recursive: true });

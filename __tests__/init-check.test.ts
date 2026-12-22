@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
@@ -71,15 +71,30 @@ describe("init's check script reports machine and pi config cleanly without hard
       const after = orchestrateInitCheck(["--write"], { agentDir, cwd: ROOT, runner });
       assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
       assert.equal(after.config.find((entry) => entry.key === "hideThinkingBlock").state, "differs");
-      assert.equal(after.config.find((entry) => entry.key === "hideToolActivity").state, "ok");
+      assert.equal(
+        after.config.find((entry) => entry.key === "hideToolActivity"),
+        undefined,
+      );
+
+      // Invalid JSON in settings.json must throw instead of silently wiping the user's file.
+      const brokenDir = mkdtempSync(join(tmpdir(), "outputty-check-badjson-"));
+      try {
+        writeFileSync(join(brokenDir, "settings.json"), '{"defaultModel":"x/y",}');
+        assert.throws(
+          () => orchestrateInitCheck(["--write"], { agentDir: brokenDir, cwd: ROOT, runner }),
+          /Invalid JSON/,
+        );
+        assert.equal(readFileSync(join(brokenDir, "settings.json"), "utf8"), '{"defaultModel":"x/y",}');
+      } finally {
+        rmSync(brokenDir, { recursive: true, force: true });
+      }
 
       const writtenAuth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
       assert.equal(writtenAuth["claude-bridge"].type, "oauth");
       assert.equal(writtenAuth["claude-bridge"].env.CLAUDE_CODE_SAFE_MODE, "1");
       assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "auth.json.bak"), "utf8")), auth);
-      assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "settings.json.bak"), "utf8")), {
-        hideThinkingBlock: true,
-      });
+      // settings.json already had hideThinkingBlock (its only managed key), so it was left untouched with no .bak.
+      assert.equal(existsSync(join(agentDir, "settings.json.bak")), false);
 
       // Second --write sees nothing missing so existing .bak snapshots remain untouched.
       writeFileSync(join(agentDir, "auth.json.bak"), "sentinel");

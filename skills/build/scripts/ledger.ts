@@ -16,16 +16,17 @@ export function replaceSection(body: string, heading: string, content: string): 
   return `${body.slice(0, start)}${marker}\n\n${content}${next < 0 ? "" : body.slice(next)}`;
 }
 if (isMain(import.meta.url)) {
-  const { positionals, values } = cli("feature");
+  const { positionals, values } = cli("feature base");
+  const feature = values.feature ?? values.base;
   const [cmd, ticket, line] = positionals;
-  if (cmd !== "add" || !ticket || !line || !values.feature)
+  if (cmd !== "add" || !ticket || !line || !feature)
     throw new Error('usage: ledger.ts add <ticket> "<one line>" --feature <branch>');
   const dir = join(commonDir(), "outputty-feed");
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, `ledger-${values.feature.replace(/[^\w.-]+/g, "-")}.md`);
+  const file = join(dir, `ledger-${feature.replace(/[^\w.-]+/g, "-")}.md`);
   const ledger = upsertLine(existsSync(file) ? readFileSync(file, "utf8") : "", ticket, line);
   writeFileSync(file, ledger);
-  const args = ["pr", "list", "--head", values.feature, "--state", "open", "--json", "number,body"];
+  const args = ["pr", "list", "--head", feature, "--state", "open", "--json", "number,body"];
   const prs = ghJson<Array<{ number: number; body?: string }>>(args);
   if (prs.length) {
     const bodyFile = join(dir, "pr-body.md");

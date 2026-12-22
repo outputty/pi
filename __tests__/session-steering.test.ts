@@ -131,7 +131,8 @@ describe("steering port: single repo-scoped JSON store, atomic writes, and react
       const port = createSteeringPort(() => agentDir);
 
       assert.equal(resolveGitCommonDir(nonGitDir), null);
-      assert.equal(port.resolveFile(nonGitDir), join(agentDir, "steering", "default.json"));
+      assert.match(basename(port.resolveFile(nonGitDir)), /^cwd-[0-9a-f]{16}\.json$/);
+      assert.equal(port.resolveFile(undefined), join(agentDir, "steering", "default.json"));
 
       const repoFile = port.resolveFile(repoDir);
       const worktreeFile = port.resolveFile(worktreeDir);
@@ -330,6 +331,21 @@ describe("attachSteering: tool, /steer command, reactive bus updates, worktree s
         .get(STEERING_TOOL_NAME)
         .execute("s1", { action: "add", rule: "Should fail" }, undefined, undefined, headlessChildCtx);
       assert.equal(denied.details.error, "subagent_disallowed");
+
+      // session_before_compact injects active steering rules into compaction customInstructions.
+      const compactEv: { customInstructions?: string } = { customInstructions: "Keep <6KB" };
+      await mainSession.emit("session_before_compact", compactEv, mainCtx);
+      assert.match(compactEv.customInstructions ?? "", /## Persistent User Steering Rules/);
+      assert.match(compactEv.customInstructions ?? "", /Run pnpm test before commit/);
+
+      // /steer add <rule> strips the optional 'add' verb instead of saving "add <rule>".
+      await mainSession.commands.get("steer").handler("ADD Never use blocking ask", mainCtx);
+      const afterAdd = mainSession.tools
+        .get(STEERING_TOOL_NAME)
+        .execute("s2", { action: "list" }, undefined, undefined, mainCtx);
+      const listRes = await afterAdd;
+      assert.match(listRes.content[0].text, /Never use blocking ask/);
+      assert.doesNotMatch(listRes.content[0].text, /ADD Never use blocking ask/);
     } finally {
       await mainSession.emit("session_shutdown", {}, mainCtx);
       await worktreeSession.emit("session_shutdown", {}, wtCtx);

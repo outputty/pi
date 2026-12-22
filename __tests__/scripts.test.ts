@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,6 +110,24 @@ describe("the herdr session script starts each case by its rules without hardcod
         lib.planSession({ case: "build", ticket: "5", feature: "feature/x", complexity: "high" }, "shop", [], setup),
       ),
       ["--name", "shop-builder-1", "--model", "anthropic/claude-opus", "--thinking", "medium"],
+    );
+    // Explicit thinking.builderFast wins for simple/standard while high keeps thinking.builder.
+    const tieredSetup = {
+      models: {
+        ...setup.models,
+        thinking: { builder: "high", builderFast: "low" },
+      },
+    };
+    assert.deepEqual(
+      lib.piArgs(
+        lib.planSession(
+          { case: "build", ticket: "5", feature: "feature/x", complexity: "simple" },
+          "shop",
+          [],
+          tieredSetup,
+        ),
+      ),
+      ["--name", "shop-builder-1", "--model", "openai/gpt-5", "--thinking", "low"],
     );
     const orch = lib.planSession({ case: "orchestrator" }, "shop", [], setup);
     assert.deepEqual(lib.piArgs(orch), ["--name", "shop-orchestrator", "--model", "openai/gpt-5-mini"]);
@@ -1079,9 +1107,16 @@ describe("the build classifies a ticket", () => {
     const wt = join(mkdtempSync(join(tmpdir(), "rev-wt-")), "ticket-99");
     git("worktree", "add", "-q", "-b", "wt-99", wt);
     const wtSetup = setupLib.loadRepoSetup(wt);
-    assert.equal(wtSetup.limits.reviewerMaxTurns, 14);
+    assert.deepEqual(wtSetup.limits, { compactAtTokens: 350000 });
     assert.equal(setupLib.resolveAgentConfig(wtSetup, "reviewer").model, "fast/m");
     assert.equal(envLib.buildChildEnv(wt, { PATH: "/usr/bin" }).CI, "true");
+    // pnpm's verifyDepsBeforeRun is off (it reinstalls through a symlinked node_modules); explicit values win.
+    assert.equal(envLib.buildChildEnv(wt, { PATH: "/usr/bin" }).pnpm_config_verify_deps_before_run, "false");
+    const keep = { PATH: "/usr/bin", pnpm_config_verify_deps_before_run: "true" };
+    assert.equal(envLib.buildChildEnv(wt, keep).pnpm_config_verify_deps_before_run, "true");
+    assert.equal(envLib.hasSymlinkedNodeModules(wt), false);
+    symlinkSync(join(dir, "tmp"), join(wt, "node_modules"));
+    assert.equal(envLib.hasSymlinkedNodeModules(wt), true);
 
     // computeDiffDocStats detects docstring stripping on surviving files and unwrap buildKickoffBrief bundles target files + scoped drift.
     const verifyMod = await load(join(BUILD, "lib/verify.ts"));
@@ -1113,6 +1148,21 @@ describe("the build classifies a ticket", () => {
     assert.match(kickoff, /- src\/a\.ts \(\d+ lines\)/);
     assert.match(kickoff, /## Scoped Drift Since Drafted/);
     assert.match(kickoff, /oldHelper gone/);
+    // The kickoff carries a runnable one-turn codemode batch read of ticket + coding bar + existing targets.
+    const snippet = /## First Read \(one codemode turn\)[\s\S]*?```js\n([\s\S]*?)\n```/.exec(kickoff)?.[1] ?? "";
+    assert.match(snippet, /Promise\.allSettled/);
+    const AsyncFn = Object.getPrototypeOf(async () => {}).constructor;
+    const seen: string[] = [];
+    const tools = {
+      read: async ({ path }: { path: string }) => (
+        seen.push(path),
+        path.endsWith("ticket-99.md") ? Promise.reject("ENOENT") : "x"
+      ),
+    };
+    const out = await new AsyncFn("tools", snippet)(tools);
+    assert.deepEqual(seen, [join(dir, "tmp/ticket-99.md"), join(dir, "src/a.ts")]);
+    assert.match(out, /ticket-99\.md\nENOENT/);
+    assert.match(out, /src\/a\.ts\nx/);
 
     // tmp/review-verify.mjs is auto-discovered and executed by both step-check.ts and review-prep.ts, failing preflight/receipt on non-zero exit and embedding verbatim source in preflight.md.
     const stepCheckMod = await load(join(BUILD, "step-check.ts"));
@@ -1282,4 +1332,73 @@ describe("the build classifies a ticket", () => {
     const { orchestrateBuildPick } = await load(join(BUILD, "pick.ts"));
     await assert.rejects(() => orchestrateBuildPick(["--feature", "feat"]), /usage: pick\.ts/);
   });
+});
+
+test("unknown CLI options exit 2 with a one-line error and the valid options, not a parseArgs stack trace", () => {
+  const unwrap = spawnSync("node", [join(BUILD, "unwrap.ts"), "7", "--bogus"], { encoding: "utf8" });
+  assert.equal(unwrap.status, 2);
+  assert.match(unwrap.stderr, /^Unknown option '--bogus'\nValid options: --base <value>, .*--no-claim, .*--help\n$/);
+  assert.doesNotMatch(unwrap.stderr, /ERR_PARSE_ARGS|at parseArgs|node:internal/);
+  const tickets = spawnSync("node", [join(TRACKER, "tickets.ts"), "list", "--nope"], { encoding: "utf8" });
+  assert.equal(tickets.status, 2);
+  assert.match(tickets.stderr, /^Unknown option '--nope'\nusage: tickets\.ts features/);
+  assert.doesNotMatch(tickets.stderr, /ERR_PARSE_ARGS|at parseArgs|node:internal/);
+});
+
+test("forensic restorations: runtime ecosystem detect, preserve failing receipts across --since, and safe ensureWorktree", async () => {
+  const setupMod = await load(join(BUILD, "lib/setup.ts"));
+  const verifyMod = await load(join(BUILD, "lib/verify.ts"));
+  const shellMod = await load(join(BUILD, "lib/shell.ts"));
+
+  // 1. Runtime auto-detection finds Python .venv tools without .pi/setup.json.
+  const pyDir = mkdtempSync(join(tmpdir(), "outputty-py-detect-"));
+  try {
+    mkdirSync(join(pyDir, ".venv/bin"), { recursive: true });
+    writeFileSync(join(pyDir, "pyproject.toml"), "[project]\nname = 'demo'\n");
+    for (const bin of ["ruff", "pyright", "pytest"]) writeFileSync(join(pyDir, ".venv/bin", bin), "#!/bin/sh\n");
+    const cfg = setupMod.loadRepoSetup(pyDir);
+    assert.equal(cfg.ecosystem, "python");
+    assert.deepEqual(cfg.worktree.link, [".venv"]);
+    assert.equal(cfg.checks.format, "ruff format {files}");
+    assert.deepEqual(cfg.checks.typecheck, ["pyright"]);
+    assert.equal(cfg.checks.testTargeted, "pytest -q {tests}");
+  } finally {
+    rmSync(pyDir, { recursive: true, force: true });
+  }
+
+  // 2. updateReceipt(..., preserve=true) preserves prior lint/format/typecheck failures when incremental patch omits them.
+  const wt = mkdtempSync(join(tmpdir(), "outputty-receipt-pres-"));
+  const bare = mkdtempSync(join(tmpdir(), "outputty-receipt-bare-"));
+  try {
+    execFileSync("git", ["init", "-q", "--bare", bare]);
+    execFileSync("git", ["init", "-q", "-b", "main", wt]);
+    execFileSync("git", ["-C", wt, "config", "user.email", "t@t.dev"]);
+    execFileSync("git", ["-C", wt, "config", "user.name", "t"]);
+    execFileSync("git", ["-C", wt, "remote", "add", "origin", bare]);
+    writeFileSync(join(wt, "a.txt"), "hello\n");
+    execFileSync("git", ["-C", wt, "add", "."]);
+    execFileSync("git", ["-C", wt, "commit", "-qm", "base"]);
+    execFileSync("git", ["-C", wt, "push", "-q", "-u", "origin", "main"]);
+
+    verifyMod.updateReceipt(wt, { ok: false, linted: false, formatted: false });
+    const afterIncremental = verifyMod.updateReceipt(wt, { ok: true }, true);
+    assert.equal(afterIncremental?.linted, false);
+    assert.equal(afterIncremental?.formatted, false);
+    assert.equal(afterIncremental?.ok, false);
+
+    // 3. ensureWorktree attaches an existing branch without resetting its unpushed commit.
+    execFileSync("git", ["-C", wt, "checkout", "-qb", "plan-keep"]);
+    writeFileSync(join(wt, "keep.txt"), "precious\n");
+    execFileSync("git", ["-C", wt, "add", "keep.txt"]);
+    execFileSync("git", ["-C", wt, "commit", "-qm", "unpushed plan work"]);
+    const keepSha = execFileSync("git", ["-C", wt, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", wt, "checkout", "-q", "main"]);
+
+    const attached = shellMod.ensureWorktree(wt, "plan-keep", "main");
+    const afterSha = execFileSync("git", ["-C", attached, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    assert.equal(afterSha, keepSha, "ensureWorktree must not reset existing branch with unpushed commits");
+  } finally {
+    rmSync(wt, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+  }
 });

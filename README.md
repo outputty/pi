@@ -82,7 +82,8 @@ extensions/
   outputty/
     piqado.ts              # PiqadoPort: eventsource SSE streams + async HTTP RPCs returning values directly
     steering.ts            # SteeringPort: single repo-scoped JSON store + fs.watch + write-file-atomic
-    status.ts              # Pure state reducer -> 1-line Pi footer status, /piqado, MCP registration, @Q<n>
+    panel.ts               # Clickable 3-tab above-editor TUI widget (Questions, Todos, Steering)
+    status.ts              # Piqado v2 state reducer, widget, /piqado, /todos, MCP registration, @Q<n>
   builder-runs.ts          # Build guards (shell-quote), atomic-step gate, pi.events auto-continue, .pi/setup.json
   context-cap.ts           # compact_session + auto-compact using serializeConversation + truncateHead/Tail
   lsp.ts                   # LspPort over vscode-jsonrpc/node + lsp tool + edit/write post-change diagnostics
@@ -104,9 +105,9 @@ extensions/
 
 ## Runtime Modules (Attached by `extensions/index.ts`)
 
-1. **`extensions/outputty/{piqado,steering,status}.ts`** - Event-driven Piqado + Steering integration:
-   - Registers `piqado` as a direct MCP 2.0 server (`timeout: 86400s`) exposing `mcp__piqado__todo_manage` and `mcp__piqado__ask`.
-   - Subscribes to Piqado board and v2 SSE streams via `eventsource`, reduces events into a live 1-line Pi footer status (`Q: N · T: A/B · S: K`), answers daemon `context_request` events, supports inline `@Q<n>` replies, and registers `/piqado` (`status`, `open`, `archive`, `context`).
+1. **`extensions/outputty/{piqado,steering,panel,status}.ts`** - Event-driven Piqado + Steering integration:
+   - Registers `piqado` as a direct MCP 2.0 server (`timeout: 86400s`) exposing `mcp__piqado__todo_manage` and non-blocking `mcp__piqado__ask`.
+   - Subscribes to Piqado v2 SSE streams via `eventsource`, renders a clickable 3-tab above-editor widget (`Questions`, `Todos`, `Steering`) with `ctrl+shift+t`/`e`/`h` shortcuts, answers `context.requested` events, pushes `agent_end` summaries, supports inline `@Q<n>` replies/focus/notes, and registers `/piqado` (`status`, `open`, `task`, `todo`, `archive`, `context`) and `/todos`.
    - Registers `steer_session` and `/steer` backed by a single atomic repo-scoped JSON file (`<agentDir>/steering/<repo-hash>.json`) watched via `fs.watch`, automatically injecting rules into every session, compaction, builder, and subagent.
 
 2. **`extensions/builder-runs.ts`** - Build guardrails, atomic-step enforcement, automated loop continuation, and repo setup injection:
@@ -117,7 +118,7 @@ extensions/
 
 3. **`extensions/context-cap.ts`** - Session compaction controller (`compact_session` + token ceiling):
    - Subscribes to `pi.events` active subagents and emits `outputty:compact:scheduled|done`.
-   - Auto-compacts settled parent sessions past `limits.compactAtTokens` (`OUTPUTTY_CONTEXT_CAP`, default `750000`) with 120s failure/completion cooldown, clamps `compact_session` against `contextWindow`, and bounds compaction payloads with Pi's `serializeConversation` + `truncateHead`/`truncateTail`.
+   - Auto-compacts parent sessions past `limits.compactAtTokens` (`OUTPUTTY_CONTEXT_CAP`, default `350000`) both between tool turns (`turn_end`) and at settle (`agent_settled`) with 120s cooldown, clamps `compact_session` against `contextWindow`, and bounds compaction payloads with structured message shrinking + Pi's `serializeConversation` + `truncateHead`/`truncateTail`.
 
 4. **`extensions/lsp.ts`** - Repo-configured LSP navigation and post-edit diagnostics over `vscode-jsonrpc/node`:
    - Registers the `lsp` tool (`find`, `symbols`, `def`, `refs`, `impls`, `hover`, `callers`, `callees`) by symbol name using `.pi/setup.json` `lsp` (defaulting to TypeScript 7 `tsc --lsp --stdio`).

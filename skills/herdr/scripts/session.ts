@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import writeFileAtomic from "write-file-atomic";
 import * as ps from "./lib/plan-session.ts";
+import { readCachedComplexity } from "../../build/scripts/classify.ts";
 import { buildChildEnv } from "../../build/scripts/lib/env.ts";
 import { loadRepoSetup } from "../../build/scripts/lib/setup.ts";
 import { ensureWorktree, ghJson, git, print, run } from "../../build/scripts/lib/shell.ts";
@@ -28,6 +29,10 @@ function findPaneId(reply: any, key: string, except = ""): string {
 }
 const request: ps.SessionRequest = { case: positionals[0] ?? "", ...values, goAhead: values["go-ahead"] };
 const commonDir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+if (request.case === "build" && request.ticket && !request.complexity) {
+  const cached = readCachedComplexity(commonDir, request.ticket);
+  if (cached) request.complexity = cached;
+}
 const mainCheckout = dirname(commonDir);
 const [repo, setup] = [values.repo || basename(mainCheckout), loadRepoSetup(mainCheckout)];
 const [inHerdr, wsId, expectedOrch] = [
@@ -115,7 +120,15 @@ else if (values["dry-run"]) {
   const cwd = ensureWorktree(mainCheckout, session.worktree, session.base, { link: setup.worktree.link });
   const pane = placeIn(wsId, cwd);
   startAgent(pane, cwd);
-  const started = isListed();
+  let started = isListed();
+  if (!started) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    started = isListed();
+    if (!started) {
+      startAgent(pane, cwd);
+      started = isListed();
+    }
+  }
   if (started && session.name === expectedOrch) writeOrchPtr(session.name, pane, wsId);
   if (started) run("herdr", ["agent", "prompt", session.name, session.prompt]);
   print({ status: started ? "started" : "failed", name: session.name, pane, cwd });

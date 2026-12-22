@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { coerce, rcompare, type SemVer } from "semver";
@@ -55,6 +55,19 @@ export function resolveRuntimeBins(root: string, cfg: RepoSetup) {
   const dirs = [...new Set([...pre, ...(nodeBin ? [nodeBin] : [])])];
   return { nodeBin, runtimeBin: dirs.length ? dirs.join(":") : null };
 }
+/** True when `<root>/node_modules` is a symlink, e.g. a worktree sharing the main checkout's install. */
+export function hasSymlinkedNodeModules(root: string): boolean {
+  try {
+    return lstatSync(join(resolve(root), "node_modules")).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+/**
+ * Child env for repo commands: repo bins on PATH, `CI=true`, and pnpm's `verifyDepsBeforeRun` off. That check
+ * reinstalls before a script whenever it distrusts `node_modules` (always for a worktree's symlinked one):
+ * without a TTY it fails, and under `CI` it purges the shared install through the symlink.
+ */
 export function buildChildEnv(dir: string, base: Env = process.env, home = homedir(), cfg = loadRepoSetup(dir)): Env {
   const root = resolve(dir);
   const rawPre = cfg?.env?.pathPrepend ?? ["node_modules/.bin"];
@@ -68,6 +81,7 @@ export function buildChildEnv(dir: string, base: Env = process.env, home = homed
   return {
     ...base,
     CI: base.CI ?? "true",
+    pnpm_config_verify_deps_before_run: base.pnpm_config_verify_deps_before_run ?? "false",
     PATH: [...prefix, ...rest.filter((d) => d && !prefix.includes(d))].join(":"),
   };
 }

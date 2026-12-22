@@ -47,17 +47,21 @@ const walk = (ns: Sym[], p = ""): string[] =>
 
 export function typescript7For(repo: string): string {
   const key = `${repo}\0${process.env.PATH ?? ""}`;
-  if (!ts7LookupCache.has(key)) {
-    const ok = (t: string) => /^Version 7\./.test(runOut(t, ["--version"], repo));
-    ts7LookupCache.set(key, [join(repo, "node_modules/.bin/tsc"), "tsc"].find(ok) ?? null);
-  }
-  const msg = `lsp needs TypeScript 7's tsc in ${repo}/node_modules/.bin or on PATH; run npm install -g typescript@7`;
-  return ts7LookupCache.get(key) ?? fail(msg);
+  const cached = ts7LookupCache.get(key);
+  if (cached) return cached;
+  const ok = (t: string) => /^Version 7\./.test(runOut(t, ["--version"], repo));
+  const found = [join(repo, "node_modules/.bin/tsc"), "tsc"].find(ok);
+  if (found) return (ts7LookupCache.set(key, found), found);
+  return fail(`lsp needs TypeScript 7's tsc in ${repo}/node_modules/.bin or on PATH; run npm install -g typescript@7`);
 }
 
 export const createLspPort = (): LspPort => ({
   async start(repo, opts = {}) {
-    const cmd = opts.command?.length ? opts.command : [typescript7For(repo), "--lsp", "--stdio"];
+    let cmd = opts.command?.length ? [...opts.command] : [typescript7For(repo), "--lsp", "--stdio"];
+    if (cmd[0] === "tsc") {
+      const localTsc = join(repo, "node_modules/.bin/tsc");
+      if (existsSync(localTsc)) cmd[0] = localTsc;
+    }
     const child = spawn(cmd[0], cmd.slice(1), { cwd: repo, stdio: ["pipe", "pipe", "ignore"] });
     const conn = createMessageConnection(new StreamMessageReader(child.stdout), new StreamMessageWriter(child.stdin));
     const sent = new Map<string, { version: number; text: string }>();
@@ -69,7 +73,7 @@ export const createLspPort = (): LspPort => ({
     (conn.onRequest(() => null), conn.onError(() => undefined), conn.listen());
     child.once("error", (e) => ((spawnErr = e), stop())).once("exit", cleanup);
     const notify = (m: string, p: unknown) => void Promise.try(() => conn.sendNotification(m, p)).catch(() => {});
-    const request = <T = unknown>(m: string, p: unknown, ms = 5_000): Promise<T> =>
+    const request = <T = unknown>(m: string, p: unknown, ms = 20_000): Promise<T> =>
       withTimeout(conn.sendRequest<T>(m, p), ms, () => new Error(`lsp request timed out after ${ms}ms: ${m}`));
     const uriOf = (f: string) => pathToFileURL(join(repo, f)).href;
     const syncDocument = (f: string) => {
@@ -84,7 +88,7 @@ export const createLspPort = (): LspPort => ({
     const hover = { contentFormat: ["markdown", "plaintext"] };
     const textDocument = { documentSymbol: { hierarchicalDocumentSymbolSupport: true }, diagnostic: {}, hover };
     const init = { processId: process.pid, rootUri: pathToFileURL(repo).href, capabilities: { textDocument } };
-    await request("initialize", init, 8_000).catch((e) => (stop(), Promise.reject(spawnErr ?? e)));
+    await request("initialize", init, 12_000).catch((e) => (stop(), Promise.reject(spawnErr ?? e)));
     notify("initialized", {});
     const diagnostics = async (f: string) => {
       syncDocument(f);
@@ -272,7 +276,17 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const errors = await diagOf(t.repo, files);
     if (errors) before.set(ev.toolCallId, { repo: t.repo, files: files.filter((f) => errors.has(f)), errors });
   });
-  pi.on("tool_result", async (ev) => {
+  pi.on("tool_result", async (ev, ctx) => {
+    if (ev.toolName === "bash" && !ev.isError && !ev.parentToolCallId && ctx?.cwd) {
+      const cmd = String((ev.input as { command?: unknown })?.command ?? "").trim();
+      const m = /^(?:rg|grep)\s+(?:-[A-Za-z0-9]+\s+)*["']?([A-Za-z_$][A-Za-z0-9_$]{2,})["']?(?:\s|$)/.exec(cmd);
+      const repo = m ? worktreeRootOf(ctx.cwd) : undefined;
+      if (m && repo && lspProfileFor(repo, load).enabled && /[A-Z_]/.test(m[1])) {
+        const note = `\n[LSP hint: for symbol '${m[1]}', prefer lsp({ action: "refs"|"def"|"callers", name: "${m[1]}" }) over rg/grep.]`;
+        return { content: [...ev.content, { type: "text", text: note }] };
+      }
+      return;
+    }
     const [was] = [before.get(ev.toolCallId), before.delete(ev.toolCallId)];
     const after = !was || ev.isError ? undefined : await diagOf(was.repo, was.files);
     if (!was || !after) return;

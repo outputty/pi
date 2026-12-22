@@ -16,8 +16,9 @@ The repo's `AGENTS.md` or `CLAUDE.md` wins where it disagrees with a line here. 
 ## Replies & Questions
 
 - Answer first in one line, then show a runnable end-to-end (or `// before` / `// after`) example with real output as comments before internals.
-- Cite read files as `path:line`; use spaced hyphens (no em-dashes) and avoid markdown tables.
-- Put every question to the user with `ask` (`mcp__piqado__ask`) from `piqado`, one call per question, never as text in a reply; leave out an `Other` option (the questions window has its own freeform input).
+- Cite read files as `path:line`; label inferred claims `inferred` and unread values `unreadable`; state the strongest **Objection:** in one line before pitching a proposal; use spaced hyphens (no em-dashes) and avoid markdown tables.
+- When a user message asks a clarifying question mid-discussion, answer **only** that question without starting a build or piling on new questions.
+- Put every question to the user with `ask` (`mcp__piqado__ask`) from `piqado`, one call per question, always non-blocking (`blocking: false` so the user can chat freely while questions are open), never as text in a reply; leave out an `Other` option (the questions window has its own freeform input).
 - Inside `codemode`: `ALL_TOOLS` entries are `{ name, description }` objects (`t.name.includes(...)`), and `searchTools()`, `api()`, `describeTool()`, and `describeNamespace()` are `async` (`await searchTools(...)`). To read Pi-registered MCP resources like `piqado`, use `tools.read_mcp_resource({ server: "piqado", uri })` inside `codemode` (never the host runtime's `read_resource`).
 
 ## Subagents & Security

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import writeFileAtomic from "write-file-atomic";
 import { cli, commonDir as getCommonDir, ghJson, isMain, print } from "./lib/shell.ts";
 import { pathsIn } from "./lib/ticket-body.ts";
 const RATINGS = ["simple", "standard", "high"] as const;
@@ -44,12 +45,29 @@ export function applyLabels(a: TicketClassification, labels: readonly Label[]): 
   if (names.has("high")) res.layers = res.layers.map((l) => ({ ...l, complexity: "high" }));
   return res;
 }
+export function readCachedComplexity(dir: string, ticket: number | string): Complexity | undefined {
+  try {
+    const p = join(dir, "outputty-feed", "classify-cache.json");
+    if (!existsSync(p)) return undefined;
+    const raw = JSON.parse(readFileSync(p, "utf8"))?.[String(ticket)]?.complexity;
+    return RATINGS.includes(raw) ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
 export function recordClassification(dir: string, ticket: number | string, r: TicketClassification, at: string): void {
   const out = join(dir, "outputty-feed");
   mkdirSync(out, { recursive: true });
   const layers = r.layers.map((l) => l.complexity);
   const row = { at, ticket: Number(ticket), stack: r.stack, lines: r.lines, layers, source: r.source };
   appendFileSync(join(out, "classify.jsonl"), JSON.stringify(row) + "\n");
+  const cachePath = join(out, "classify-cache.json");
+  let cache: Record<string, any> = {};
+  try {
+    if (existsSync(cachePath)) cache = JSON.parse(readFileSync(cachePath, "utf8")) ?? {};
+  } catch {}
+  cache[String(ticket)] = { at, complexity: hardest(r.layers), stack: r.stack, lines: r.lines, layers };
+  writeFileAtomic.sync(cachePath, JSON.stringify(cache, null, 2) + "\n");
 }
 export function finalizeClassification(draft: unknown, ticket: number | string, labels: readonly Label[], dir: string) {
   assertClassification(draft);
@@ -73,8 +91,12 @@ export function classifyIssue({ ticket, issue, commonDir }: ClassifyOpts): Ticke
   const names = new Set(labels.map((l) => l.name));
   const stamped = /^\s*(?:[-*]\s*)?(?:\*\*)?Complexity(?:\*\*)?:\s*`?(simple|standard|high)`?\b/im.exec(body);
   const c = (stamped?.[1].toLowerCase() as Complexity | undefined) ?? "standard";
-  const META = /^(?:\*\*)?(?:Files|Base|Drafted against|Complexity|Gating|Estimated Lines|Lines)(?:\*\*)?:/i;
-  const next = sectionBullets(body, /^#{1,3}\s*Next\b/i).filter((l) => !META.test(l));
+  const META =
+    /^(?:\*\*)?(?:Files|Base|Drafted against|Complexity|Gating|Estimated Lines|Lines|Follow-?up|Blocked by|Depends on|Note)(?:\*\*)?:/i;
+  const explicitLayers = sectionBullets(body, /^#{1,3}\s*Layers\b/i);
+  const next = explicitLayers.length
+    ? explicitLayers
+    : sectionBullets(body, /^#{1,3}\s*Next\b/i).filter((l) => !META.test(l));
   const files = Math.max(pathsIn(body).length, sectionBullets(body, /^(?:#{1,3}\s*)?Files\s*:?$/i).length);
   const exp = /^\s*(?:[-*]\s*)?(?:Estimated\s+)?Lines:\s*`?(\d+)`?/im.exec(body);
   const est = files ? Math.max(50, files * 120) : next.length ? Math.max(50, next.length * 150) : 200;
@@ -88,7 +110,9 @@ export function classifyIssue({ ticket, issue, commonDir }: ClassifyOpts): Ticke
   return finalizeClassification(draft, ticket, labels, commonDir);
 }
 if (isMain(import.meta.url)) {
-  const { values } = cli("ticket");
-  const issue = ghJson<IssueInput>(["issue", "view", String(values.ticket), "--json", "title,body,labels"]);
-  print(classifyIssue({ ticket: values.ticket ?? "", issue, commonDir: getCommonDir() }));
+  const { positionals, values } = cli("ticket");
+  const ticket = values.ticket ?? positionals[0];
+  if (!ticket) throw new Error("usage: classify.ts --ticket <n> | classify.ts <n>");
+  const issue = ghJson<IssueInput>(["issue", "view", String(ticket), "--json", "title,body,labels"]);
+  print(classifyIssue({ ticket, issue, commonDir: getCommonDir() }));
 }

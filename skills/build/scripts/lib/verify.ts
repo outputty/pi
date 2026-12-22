@@ -9,7 +9,17 @@ type B = boolean;
 type Env = Record<S, S | undefined>;
 type RgFail = { pattern: S; output: S };
 type RgPart = { rgZeroOk?: B; rgZeroPassed?: S[]; rgZeroFailed?: RgFail[] };
-export type VerifyReceipt = { head: S; at?: S; ok?: B; linted?: B; typechecked?: B; tested?: B; tests?: S[] } & RgPart;
+export type VerifyReceipt = {
+  head: S;
+  at?: S;
+  ok?: B;
+  formatted?: B;
+  linted?: B;
+  typechecked?: B;
+  tested?: B;
+  verifyScriptOk?: B;
+  tests?: S[];
+} & RgPart;
 const revParse = (root: S, args: S[]): S | null => {
   try {
     const stdio: ("ignore" | "pipe")[] = ["ignore", "pipe", "pipe"];
@@ -33,8 +43,10 @@ export function updateReceipt(root: S, patch: Partial<VerifyReceipt>, preserve =
   const prev = readReceipt(root);
   const base: VerifyReceipt = prev?.head === head ? prev : { head };
   const next: VerifyReceipt = { ...base, ...patch, head, at: new Date().toISOString() };
-  const rgFail = patch.rgZeroOk === undefined && base.rgZeroOk === false;
-  if (preserve && next.ok !== false && (base.tested === false || rgFail)) next.ok = false;
+  if (preserve) {
+    const dims = ["formatted", "linted", "typechecked", "tested", "rgZeroOk", "verifyScriptOk"] as const;
+    for (const k of dims) if (base[k] === false && patch[k] !== true) ((next[k] = false), (next.ok = false));
+  }
   mkdirSync(dirname(path), { recursive: true });
   writeFileAtomic.sync(path, JSON.stringify(next, null, 2) + "\n");
   return next;

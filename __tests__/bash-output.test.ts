@@ -175,3 +175,23 @@ test("cumulative read bytes preserve paging footers before budget notes, repeat 
   const m = cappedCode.content[0].text.match(/full output saved to ([^\s]+)/);
   if (m) rmSync(m[1], { force: true });
 });
+
+test("nested codemode read/bash results skip the inline cap so scripts can JSON.parse large files", () => {
+  const call = loaded();
+  const big = JSON.stringify({ rows: Array.from({ length: 2_000 }, (_, i) => ({ id: i, name: `row-${i}` })) });
+  assert.ok(Buffer.byteLength(big, "utf8") > MAX_BYTES);
+  const nested = (toolName: string) =>
+    call.emit("tool_result", {
+      toolName,
+      input: { path: "data.json" },
+      isError: false,
+      parentToolCallId: "call-1",
+      toolCallId: "call-1/1",
+      content: [{ type: "text", text: big }],
+    });
+  assert.equal(nested("read"), undefined);
+  assert.equal(nested("bash"), undefined);
+  assert.equal(JSON.parse(big).rows.length, 2_000);
+  // The same read issued directly by the model is still capped.
+  assert.match(call("read", big, { path: "data.json" }).content[0].text, /inline cap/);
+});

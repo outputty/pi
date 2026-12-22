@@ -55,25 +55,32 @@ export function runStepCheck({
   const tcFiles = files.filter((f) => matchesExtensions(f, cfg.typecheckExtensions));
   const okFlags = { linted: true, typechecked: true, tested: true, rgZeroOk: true };
   const s: any = { cwd: root, files, formatted: false, ok: true, ...okFlags };
+  let formatOk = true;
   if (dirty.length && cfg.checks.format) {
     const fmt = chk(cfg.checks.format, { files: dirty });
     s.formatted = fmt.ranAny && fmt.ok;
-    if (fmt.ranAny && !fmt.ok) Object.assign(s, { ok: false, formatOutput: fmt.output });
+    if (fmt.ranAny && !fmt.ok) ((formatOk = false), Object.assign(s, { ok: false, formatOutput: fmt.output }));
   }
+  let lintRan = false;
   if (lintFiles.length && cfg.checks.lint) {
     const lint = chk(cfg.checks.lint, { files: lintFiles });
+    lintRan = lint.ranAny;
     const warns = lint.output ? lint.output.split("\n").filter((l) => /\bwarning\b/i.test(l)) : [];
     if (warns.length) Object.assign(s, { lintWarningCount: warns.length, lintWarnings: warns.slice(0, 10) });
     if (lint.ranAny && !lint.ok)
       Object.assign(s, { linted: false, ok: false }, lint.output && { lintOutput: lint.output });
   }
+  let tcRan = false;
   if (typecheck && cfg.checks.typecheck?.length) {
     const tc = chk(cfg.checks.typecheck, { files: tcFiles });
+    tcRan = tc.ranAny;
     const errs = tc.results.filter((r) => !r.ok).map((r) => `${r.command}:\n${r.output}`);
     if (errs.length) Object.assign(s, { typechecked: false, ok: false, typeOutput: errs.join("\n") });
   }
+  let testRan = false;
   if (tests.length && cfg.checks.testTargeted) {
     const tr = chk(cfg.checks.testTargeted, { tests, files });
+    testRan = tr.ranAny;
     if (tr.ranAny && !tr.ok) Object.assign(s, { tested: false, ok: false });
     if (tr.output) s.testOutput = tr.output;
   }
@@ -96,17 +103,24 @@ export function runStepCheck({
       s.diffStats = ds;
     } catch {}
   }
-  const r1 = { ok: s.ok, linted: s.linted, ...(typecheck && { typechecked: s.typechecked }) };
-  updateReceipt(root, Object.assign(r1, tests.length && { tested: s.tested, tests }, rg && rgPatch(true, rg)));
+  const r1 = {
+    ok: s.ok,
+    formatted: formatOk,
+    ...(lintRan && { linted: s.linted }),
+    ...(tcRan && { typechecked: s.typechecked }),
+    ...(vs.ran && { verifyScriptOk: vs.ok }),
+  };
+  updateReceipt(root, Object.assign(r1, testRan && { tested: s.tested, tests }, rg && rgPatch(true, rg)));
   return s;
 }
 if (isMain(import.meta.url)) {
-  const { values: v } = cli("cwd base verify-script", "typecheck", "test rg-zero");
+  const { positionals, values: v } = cli("cwd base feature verify-script", "typecheck", "test tests rg-zero");
+  const tests = [...(v.test || []), ...(v.tests || []), ...positionals];
   const o = {
     cwd: v.cwd || process.cwd(),
-    base: v.base,
+    base: v.base ?? v.feature,
     typecheck: v.typecheck === true,
-    tests: v.test || [],
+    tests,
     verifyScript: v["verify-script"],
   };
   const res = runStepCheck({ ...o, rgZero: v["rg-zero"] || [] });

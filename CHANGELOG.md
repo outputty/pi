@@ -1,5 +1,16 @@
 # @outputty/pi
 
+## 0.59.0
+
+### Minor Changes
+
+- Harden build, plan, review, Piqado, steering, and compaction loops and restore dropped safety gates:
+
+  - **Build & merge loop hardening**: Keep implementation and review fixes in the warm build session (disallow `general-purpose`/`builder`/`review`/`plan` subagents), remove all subagent turn limits, enforce `VERDICT: MERGED`/`CLOSED` in `<repo>-builder-<k>` panes unless `STOP <branch>` is explicitly passed (preserving `GO-AHEAD`/`STOP` across compaction), pass `--merge` explicitly to `gh stack merge --yes --merge`, and honor `models.thinking.builderFast` in Herdr `plan-session.ts`.
+  - **Verification & git safety restorations**: Restore runtime ecosystem detection fallback (`setup.ts`) and auto-oxlint on edits without `.pi/setup.json`, preserve failing receipts across `review-prep.ts --since`, stop `ensureWorktree` from resetting unpushed branch commits (`-B`), refuse overwriting invalid JSON in `init/scripts/check.ts`, close shell wrapper bypasses (`timeout`/`corepack`/`npx --yes`/`bash -c`), apply `set -o pipefail` on `| tail` without SIGPIPE 141 on `| head`, guard symlinked `node_modules` installs, and support `--cwd`, `--priority`, and clean exit-2 arg errors across scripts.
+  - **Piqado v2, TUI panel & steering restorations**: Force `mcp__piqado__ask` `blocking: false`, restore `@Q<n>` bare focus and freeform `task.steer` targeting the question's task (`qTaskId`), restore SSE `context.requested -> context.respond`, `discussion.message`, `Last-Event-ID` resume, `agent_end -> task.update_summary`, full `/piqado` + `/todos` + `ctrl+shift+{t,e,h}` controls, panel wrapping/markers/null-safety, non-git `cwd-<hash>.json` steering isolation, `OUTPUTTY_STEERING_DIR`, legacy pre-0.58 migration, and `session_before_compact` rule preservation.
+  - **Compaction, codemode, LSP & respond**: Add mid-run `turn_end` hard-cap compaction (`1.4x` with error cooldown loop-breaker), skip inline byte caps and line prefixes on nested `codemode` `tools.read`/`tools.bash`, add Planner Step 0 iterative `Agent({ resume })` depth challenge, and fix depth-2 `respond` routing when `getSessionId` is empty.
+
 ## 0.58.6
 
 ### Patch Changes

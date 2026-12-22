@@ -53,6 +53,8 @@ export interface TodoItem {
   blocked_by?: string[];
   blocked_reason?: string;
   pr_url?: string;
+  active_form?: string;
+  steered_by_user?: boolean;
 }
 export interface TodoSummary {
   total: number;
@@ -68,7 +70,7 @@ export interface PiqadoConnection {
   v2Rpc<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>): Promise<T>;
   v2Health(): Promise<{ ok?: boolean; version?: string; latest_seq?: number } | null>;
   subscribeV2(
-    scope: { project?: string; session?: string; task?: string },
+    scope: { project?: string; session?: string; task?: string; lastEventId?: string },
     onEvent: (ev: PiqadoEvent) => void,
     onError?: (err: Error) => void,
   ): () => void;

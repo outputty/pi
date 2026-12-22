@@ -36,8 +36,29 @@ export function cutOutput(text: string, savedPath?: string, max: number = MAX_BY
   const fb = utf8Bytes(cand) <= max ? cand : cat(head.content, note, ft.content);
   return utf8Bytes(fb) <= max ? fb : tTail(fb, max).content;
 }
-export function cutReadOutput(text: string, offset = 1, maxBytes: number = MAX_BYTES): string {
+const OUTLINE_DECL =
+  /^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class|interface|type|enum|const|let|def|func|fn|struct|impl|trait|pub\s+(?:fn|struct|enum|trait|mod))\b|^#{1,4}\s+\S/;
+export function outlineLargeRead(text: string, maxBytes: number = MAX_BYTES): string | null {
+  const s = text.replace(READ_FOOTER_RE, "");
+  const lines = s.split("\n");
+  if (lines.length < 60) return null;
+  const head = lines.slice(0, 45).join("\n");
+  const outline: string[] = [];
+  for (let i = 45; i < lines.length; i++) {
+    const raw = lines[i].replace(/^\d+:\s/, "");
+    if (OUTLINE_DECL.test(raw)) outline.push(`  L${i + 1}: ${headBytes(raw.trim(), 120)}`);
+    if (outline.length >= 60) break;
+  }
+  if (!outline.length) return null;
+  const body = `${head}\n\n[Outline of ${lines.length} lines (showing declarations/headings after L45; read slices with offset/limit):]\n${outline.join("\n")}\n\n[Truncated at 45 lines + ${outline.length} outline entries (${maxBytes} B inline cap). Use offset=46, limit=120 for the next slice.]`;
+  return utf8Bytes(body) <= maxBytes ? body : null;
+}
+export function cutReadOutput(text: string, offset = 1, maxBytes: number = MAX_BYTES, outline = false): string {
   if (utf8Bytes(text) <= maxBytes) return text;
+  if (outline && offset === 1) {
+    const out = outlineLargeRead(text, maxBytes);
+    if (out) return out;
+  }
   const [s, cap, start] = [text.replace(READ_FOOTER_RE, ""), Math.max(200, maxBytes - 180), Math.max(1, offset)];
   const [h, one] = ((r) => [r, r.firstLineExceedsLimit || !r.outputLines] as const)(tHead(s, cap));
   return `${one ? headBytes(s.split("\n", 1)[0] ?? "", cap) : h.content}\n\n[Truncated ${one ? `line ${start}` : `at ${h.outputLines} lines`} (${maxBytes} B inline cap). Use offset=${start + (one ? 1 : h.outputLines)}, limit=120 for the next slice.]`;
@@ -55,17 +76,23 @@ export function attachOutputCap(pi: ExtensionAPI, deps: OutputtyDeps): void {
   pi.on("session_start", reset);
   pi.on("session_compact", reset);
   pi.on("tool_result", (ev, ctx) => {
+    // Nested results only reach the calling script (codemode), whose own result is capped instead.
+    if (ev.parentToolCallId) return undefined;
     const cfg = deps.config.load(ctx?.cwd)?.limits?.toolOutputMaxBytes;
     const baseMax = typeof cfg === "number" && cfg >= 512 ? cfg : MAX_BYTES;
     const isCode = ev.toolName === "codemode";
     const max = isCode ? Math.max(baseMax, CODEMODE_MAX_BYTES) : baseMax;
     const isShell = ev.toolName === "bash" || isCode;
     if (!isShell && (ev.toolName !== "read" || ev.isError)) return undefined;
+    const rawIn = ev.input as { offset?: unknown; limit?: unknown } | undefined;
+    const isFullRead = !isShell && rawIn?.offset === undefined && rawIn?.limit === undefined;
     let [changed, off] = [false, isShell ? 1 : readOffsetOf(ev.input)];
     const content = ev.content.map((p) => {
       if (p.type !== "text" || (isShell && utf8Bytes(p.text) <= max)) return p;
       const f = isShell ? (mkdirSync(OUTPUT_DIR, { recursive: true }), join(OUTPUT_DIR, `${randomUUID()}.log`)) : "";
-      const next = f ? (writeFileSync(f, p.text, "utf8"), cutOutput(p.text, f, max)) : cutReadOutput(p.text, off, max);
+      const next = f
+        ? (writeFileSync(f, p.text, "utf8"), cutOutput(p.text, f, max))
+        : cutReadOutput(p.text, off, max, isFullRead);
       return (next !== p.text && (changed = true), !isShell && (rb += utf8Bytes(next)), { ...p, text: next });
     });
     const i = !isShell && rb >= nextWarn ? content.findLastIndex((p) => p.type === "text") : -1;

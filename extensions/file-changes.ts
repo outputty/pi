@@ -30,6 +30,8 @@ export function attachFileTools(pi: ExtensionAPI, deps: OutputtyDeps): void {
   pi.on("tool_result", (ev, ctx) => {
     if (ev.isError) return undefined;
     if (ev.toolName === "read") {
+      // Nested calls (codemode `tools.read`) return raw text so scripts can `JSON.parse` it.
+      if (ev.parentToolCallId) return undefined;
       const c = ev.content;
       if (c.some((p) => p.type === "image" || (p.type === "text" && p.text.startsWith("Read image file [")))) return;
       const off = readOffsetOf(ev.input);

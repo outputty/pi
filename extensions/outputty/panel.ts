@@ -1,5 +1,6 @@
 import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { BoardCounts, BoardQuestion, SteeringRule, TodoItem, TodoSummary } from "../lib/deps.ts";
+import { formatSteeringPromptBlock } from "./steering.ts";
 
 export type PanelTab = "questions" | "todos" | "steering";
 export type PanelStyle = {
@@ -36,6 +37,7 @@ export interface PanelStateInput {
   rules: readonly SteeringRule[];
   steeringAttention: boolean;
   steeringScroll: number;
+  width?: number;
   daemon: "connecting" | "connected" | { missing: string } | { error: string };
 }
 export interface WidgetLayout {
@@ -52,13 +54,31 @@ export interface WidgetLayout {
   sRows?: (number | null)[];
 }
 
-const STEP_KINDS = new Set(["step", "fix", "review", "ruling", "replan"]);
-const clean = (s: string) => s.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+// Keep milestone items (ruling, replan) visible even when atomic steps are collapsed.
+const STEP_KINDS = new Set(["step", "fix", "review"]);
+const clean = (s: string | undefined) =>
+  String(s ?? "")
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .trim();
 const isDone = (t: TodoItem) => t.status === "completed" || t.status === "cancelled";
 const estTok = (rs: readonly SteeringRule[]) => {
-  const n = rs.filter((r) => r.enabled).reduce((sum, r) => sum + r.text.length, 0);
-  return n ? Math.max(1, Math.ceil(n / 4)) : 0;
+  const block = formatSteeringPromptBlock(rs);
+  return block ? Math.max(1, Math.ceil(block.length / 4)) : 0;
 };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function wrapText(text: string, maxCols: number): string[] {
+  const w = Math.max(24, maxCols);
+  if (text.length <= w) return [text];
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    if (!line) line = word;
+    else if (line.length + 1 + word.length <= w) line += ` ${word}`;
+    else (out.push(line), (line = word));
+  }
+  if (line) out.push(line);
+  return out;
+}
 function paginate<T>(items: readonly T[], offset: number, maxRows: number, prefixRows: number, st: PanelStyle) {
   const maxScroll = Math.max(0, items.length - maxRows);
   const off = Math.max(0, Math.min(offset, maxScroll));
@@ -269,12 +289,32 @@ export function renderOutputtyWidget(s: PanelStateInput, st: PanelStyle): Widget
             ? st.fg("success", st.bold(clean(item.subject)))
             : st.fg("warning", clean(item.subject));
       const kids = byP.get(item.id) ?? [];
-      const prog = kids.length
-        ? ` ${st.fg("muted", `(${kids.filter((k) => k.status === "completed").length}/${kids.length})`)}`
-        : "";
+      const hiddenKids = s.collapseSteps ? kids.filter((k) => STEP_KINDS.has(k.kind)) : [];
+      const doneKids = (hiddenKids.length ? hiddenKids : kids).filter((k) => k.status === "completed").length;
+      const prog = hiddenKids.length
+        ? ` ${st.fg("muted", `(${doneKids}/${hiddenKids.length} steps ▸)`)}`
+        : kids.length
+          ? ` ${st.fg("muted", `(${doneKids}/${kids.length})`)}`
+          : "";
+      const kindTag = item.kind ? ` ${st.fg("muted", `[${clean(item.kind)}]`)}` : "";
+      const activeForm =
+        item.status === "in_progress" && item.active_form?.trim()
+          ? ` ${st.fg("success", `(${clean(item.active_form)})`)}`
+          : "";
+      const steered = item.steered_by_user ? ` ${st.fg("warning", "✎")}` : "";
+      const blockerLabel = (() => {
+        if (!blocked) return "";
+        if (item.blocked_reason?.trim()) return ` ${st.fg("dim", `(blocked: ${clean(item.blocked_reason)})`)}`;
+        const deps = (item.blocked_by ?? [])
+          .map((id) => byId.get(id))
+          .filter((d): d is TodoItem => Boolean(d && !isDone(d)))
+          .map((d) => clean(d.subject))
+          .concat((item.blocked_by ?? []).filter((id) => !byId.has(id) && !UUID_RE.test(id)));
+        return deps.length ? ` ${st.fg("dim", `⛓ ${deps.slice(0, 2).join(", ")}`)}` : "";
+      })();
       const prM = item.pr_url ? /\/pull\/(\d+)/.exec(item.pr_url) : null;
       const pr = item.pr_url?.trim() ? ` ${st.fg("accent", prM ? `PR #${prM[1]}` : clean(item.pr_url))}` : "";
-      return `${conn}${icon} ${subj}${prog}${pr}`;
+      return `${conn}${icon}${steered} ${subj}${kindTag}${activeForm}${prog}${blockerLabel}${pr}`;
     });
     const pg = paginate(rows, s.todosScroll, 12, 1, st);
     const body = [
@@ -297,24 +337,35 @@ export function renderOutputtyWidget(s: PanelStateInput, st: PanelStyle): Widget
 
   if (!s.rules.length)
     return {
-      lines: [header, st.fg("dim", "  No steering rules yet. Use /steer add <rule>.")],
+      lines: [header, st.fg("dim", "  No steering rules yet. Use /steer <rule> to add one.")],
       tabs,
       aboveRow: null,
       belowRow: null,
       maxScroll: 0,
       sRows: [null],
     };
-  const rows = s.rules.map((r, i) => ({
-    idx: i,
-    line: r.enabled ? `  ${st.fg("accent", "[x]")} ${clean(r.text)}` : `  ${st.fg("dim", `[ ] ${clean(r.text)}`)}`,
-  }));
+  const wrapWidth = (s.width ?? 100) - 10;
+  const rows = s.rules.flatMap((r, i) => {
+    const pfx = `${i + 1}. `;
+    const box = r.enabled ? st.fg("accent", "[x]") : st.fg("dim", "[ ]");
+    const wrapped = wrapText(clean(r.text), Math.max(24, wrapWidth - pfx.length));
+    return wrapped.map((part, wi) => ({
+      idx: i,
+      line:
+        wi === 0
+          ? r.enabled
+            ? `  ${st.fg("dim", pfx)}${box} ${part}`
+            : `  ${st.fg("dim", `${pfx}[ ] ${part}`)}`
+          : `  ${" ".repeat(pfx.length + 4)}${r.enabled ? part : st.fg("dim", part)}`,
+    }));
+  });
   const pg = paginate(rows, s.steeringScroll, 12, 0, st);
   const body: string[] = [];
   const sRows: (number | null)[] = [];
   if (pg.aboveLine) (body.push(pg.aboveLine), sRows.push(null));
   pg.sliced.forEach((r) => (body.push(r.line), sRows.push(r.idx)));
   if (pg.belowLine) (body.push(pg.belowLine), sRows.push(null));
-  body.push(st.fg("dim", "  click rule to toggle · /steer add|remove|clear"));
+  body.push(st.fg("dim", "  click rule to toggle · /steer <rule> | toggle <n> | remove <n> | clear"));
   sRows.push(null);
   return {
     lines: [header, ...body],
@@ -341,10 +392,11 @@ export function panelMouseIntent(ev: TuiMouseEvent, active: PanelTab | null, l: 
   }
   const row = ev.y - 1;
   if (!active || row < 0) return { kind: "none" };
+  const step = active === "todos" ? 6 : 4;
   if (l.aboveRow !== null && row === l.aboveRow)
-    return { kind: "scroll", panel: active, delta: -4, maxScroll: l.maxScroll };
+    return { kind: "scroll", panel: active, delta: -step, maxScroll: l.maxScroll };
   if (l.belowRow !== null && row === l.belowRow)
-    return { kind: "scroll", panel: active, delta: 4, maxScroll: l.maxScroll };
+    return { kind: "scroll", panel: active, delta: step, maxScroll: l.maxScroll };
   if (active === "questions") {
     const a = l.qActions?.[row];
     if (a?.kind === "option")
@@ -352,9 +404,13 @@ export function panelMouseIntent(ev: TuiMouseEvent, active: PanelTab | null, l: 
     if (a?.kind === "submit") return { kind: "question-submit", code: a.code };
     return { kind: "focus", code: l.qCodes?.[row] ?? undefined };
   }
-  if (active === "todos" && l.toolbarRow === row) {
-    if (l.stepsRange && ev.x >= l.stepsRange[0] && ev.x < l.stepsRange[1]) return { kind: "todos-steps" };
-    if (l.doneRange && ev.x >= l.doneRange[0] && ev.x < l.doneRange[1]) return { kind: "todos-done" };
+  if (active === "todos") {
+    if (l.toolbarRow === row) {
+      if (l.stepsRange && ev.x >= l.stepsRange[0] && ev.x < l.stepsRange[1]) return { kind: "todos-steps" };
+      if (l.doneRange && ev.x >= l.doneRange[0] && ev.x < l.doneRange[1]) return { kind: "todos-done" };
+      return { kind: "none" };
+    }
+    return { kind: "focus" };
   }
   if (active === "steering") {
     const idx = l.sRows?.[row];

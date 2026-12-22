@@ -113,6 +113,19 @@ describe("respond extension", () => {
     assert.equal(parent.entries[2].data.sender, "reviewer#abc");
     assert.equal(parent.entries[2].data.message, "Found 1 issue");
 
+    // Depth-2 subagent whose parentSession is a headless child (even with empty getSessionId) falls back to foreground UI.
+    const grandCtx = {
+      hasUI: false,
+      sessionManager: {
+        getSessionName: () => "nested-scout",
+        getHeader: () => ({ parentSession: "/tmp/headless-child.jsonl" }),
+      },
+    };
+    const grandRes = await child.tool.execute("call-d2", { message: "Depth-2 update" }, undefined, undefined, grandCtx);
+    assert.doesNotMatch(grandRes.content[0].text, /no parent UI bridge/);
+    assert.equal(parent.entries.length, 4);
+    assert.equal(parent.entries[3].data.message, "Depth-2 update");
+
     // Shutting down parent tears down both exact parentSession listener and foreground stack.
     await parent.handlers.get("session_shutdown")?.({}, parentCtx);
     const afterExact = await child.tool.execute(
@@ -131,7 +144,7 @@ describe("respond extension", () => {
     );
     assert.match(afterExact.content[0].text, /no parent UI bridge/);
     assert.match(afterFallback.content[0].text, /no parent UI bridge/);
-    assert.equal(parent.entries.length, 3);
+    assert.equal(parent.entries.length, 4);
     assert.equal(child.entries.length, 2);
     assert.equal(otherParent.entries.length, 0);
   });
