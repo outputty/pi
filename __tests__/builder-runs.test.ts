@@ -810,6 +810,7 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   const planStart = handlers.before_agent_start({ systemPrompt: "Base" }, planCtx);
   assert.match(String(planStart?.systemPrompt), /<plan_automation>/);
   assert.match(String(planStart?.systemPrompt), /deletion -> simplification -> addition/);
+  assert.match(String(planStart?.systemPrompt), /one dedicated subagent per ticket/i);
 
   // Filing before an adversarial reviewer runs is blocked.
   const blocked = await call(
@@ -875,6 +876,102 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   );
   assert.equal(reblocked?.block, true);
   assert.equal(reblocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+
+  // Script-generated drafts (tmp/gen-rewrites.mjs + node tmp/gen-rewrites.mjs) and per-ticket subagent rewrites
+  // unlock tickets.ts batch/edit after a fresh non-depth reviewer, and writing tmp/ready-ops.json never invalidates review.
+  const planDir = mkdtempSync(join(tmpdir(), "plan-rev-guard-"));
+  try {
+    mkdirSync(join(planDir, "tmp/rewrites"), { recursive: true });
+    writeFileSync(join(planDir, "tmp/rewrites/2887.md"), "## Problem\n\nRewrite.\n");
+    const scriptPlan = loaded();
+    const sCtx = { cwd: planDir, sessionManager: { getSessionName: () => "plan-consistency-pass-revisit" } };
+    scriptPlan.handlers.session_start({}, sCtx);
+    // Even with tmp/rewrites/2887.md on disk, Step 0 depth prompt never unlocks filing.
+    assert.equal(
+      await scriptPlan.call(
+        { subagent_type: "reviewer-neon", prompt: "Plan depth analysis\nProblem: foo" },
+        "Agent",
+        "tc-s-depth",
+        sCtx,
+      ),
+      undefined,
+    );
+    assert.equal((await scriptPlan.call(batchCmd, "bash", "tc-s-b0", sCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+
+    // Editing a generator script + running it + spawning per-ticket subagent rewrites sets draft state, then fresh reviewer unlocks batch.
+    assert.equal(await scriptPlan.call({ path: "tmp/gen-rewrites.mjs" }, "edit", "tc-s-gen1", sCtx), undefined);
+    assert.equal(await scriptPlan.call({ command: "node tmp/gen-rewrites.mjs" }, "bash", "tc-s-gen2", sCtx), undefined);
+    assert.equal(
+      await scriptPlan.call(
+        { subagent_type: "general-purpose", prompt: "Rewrite #2887 into tmp/rewrites/2887.md" },
+        "Agent",
+        "tc-s-sub1",
+        sCtx,
+      ),
+      undefined,
+    );
+    assert.equal(
+      await scriptPlan.call(
+        { subagent_type: "reviewer-neon", prompt: "Verify 18 ticket rewrites in tmp/rewrites/" },
+        "Agent",
+        "tc-s-rev1",
+        sCtx,
+      ),
+      undefined,
+    );
+    // Writing a .json batch manifest after review must NOT re-lock tickets.ts batch or tickets.ts edit.
+    assert.equal(await scriptPlan.call({ path: "tmp/ready-ops.json" }, "write", "tc-s-ops", sCtx), undefined);
+    assert.equal(
+      await scriptPlan.call(
+        {
+          command:
+            'node -e \'fs.writeFileSync("tmp/ready-ops.json", "[]")\' && node .agents/skills/tracker/references/tickets.ts batch --file tmp/ready-ops.json',
+        },
+        "bash",
+        "tc-s-batch-ok",
+        sCtx,
+      ),
+      undefined,
+    );
+    assert.equal(
+      await scriptPlan.call(
+        { command: "node .agents/skills/tracker/references/tickets.ts edit 2887 --body-file tmp/rewrites/2887.md" },
+        "bash",
+        "tc-s-edit-ok",
+        sCtx,
+      ),
+      undefined,
+    );
+
+    // Reloading session replays branch history so completed review state survives restart/compaction.
+    const reloaded = loaded();
+    const reloadCtx = {
+      cwd: planDir,
+      sessionManager: {
+        getSessionName: () => "plan-consistency-pass-revisit",
+        getBranch: () => [
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              content: [
+                { type: "toolCall", name: "edit", arguments: { path: "tmp/gen-rewrites.mjs" } },
+                {
+                  type: "toolCall",
+                  name: "Agent",
+                  arguments: { subagent_type: "reviewer-neon", prompt: "Verify tmp/rewrites/" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    reloaded.handlers.session_start({}, reloadCtx);
+    assert.equal(await reloaded.call(batchCmd, "bash", "tc-reload-ok", reloadCtx), undefined);
+  } finally {
+    rmSync(planDir, { recursive: true, force: true });
+  }
 
   // Build sessions filing needs-planning follow-up tickets are never blocked by the plan gate.
   const buildCtx = { sessionManager: { getSessionName: () => "repo-builder-1" } };

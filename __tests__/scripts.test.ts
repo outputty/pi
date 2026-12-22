@@ -544,6 +544,33 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
       () => node(join(TRACKER, "tickets.ts"), ["file", "--title", "t", "--body-file", "issue.md"]),
       /file --title <t> --body-file <f> --feature <branch>/,
     );
+    // computeEditLabelArgs automatically flips needs-planning/parked -> ready when edited body is settled, and ready -> needs-planning when assumptions are open.
+    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning", "feature:x"], "ready"), [
+      "--add-label",
+      "ready",
+      "--remove-label",
+      "needs-planning",
+    ]);
+    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning", "parked"], "ready"), [
+      "--add-label",
+      "ready",
+      "--remove-label",
+      "needs-planning",
+      "--remove-label",
+      "parked",
+    ]);
+    assert.deepEqual(ticket.computeEditLabelArgs(["ready", "feature:x"], "ready"), []);
+    assert.deepEqual(ticket.computeEditLabelArgs(["ready", "feature:x"], "needs-planning"), [
+      "--add-label",
+      "needs-planning",
+      "--remove-label",
+      "ready",
+    ]);
+    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning"], "ready", { keepLabels: true }), []);
+    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning"], "ready", { addLabel: "needs-planning" }), [
+      "--add-label",
+      "needs-planning",
+    ]);
   });
 });
 

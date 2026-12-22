@@ -1,5 +1,5 @@
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseShell } from "shell-quote";
@@ -75,6 +75,7 @@ const PLAN_AUTOMATION = `<plan_automation>
 - Before doing ANY codebase research, read ONLY the problem statement and run an iterative read-only depth-challenge subagent (\`reviewer-neon\`, or \`reviewer\`) via \`Agent({ resume })\` (up to 2-3 rounds) assuming each prior answer is still not deep enough, strictly biased **\`deletion -> simplification -> addition\`** (verifying deeper hypotheses against specs/code in follow-up rounds).
 - Record the challenge rounds and Depth Ladder (\`deletion -> simplification -> addition\`) under \`## Problem Depth\` in \`plans/<slug>.md\` BEFORE providing the user scope/depth options; never pitch a surface addition without exhausting deletion and simplification first. Step 0's depth subagent (and any resumed run) does not satisfy Step 8's fresh post-draft adversarial ticket review.
 - Draft every ticket as a **rewrite-first behavioral contract** (never a draft-time patch): include concrete user-facing desired-state examples under \`## Solution\`, positive + negative conceptual \`### Outcomes\`, and coarse \`Area:\` + \`Base:\` under \`## Next\` — zero \`Files:\`, zero \`Drafted against:\`, zero draft-time shell greps, and zero \`tmp/base-check\`.
+- **Rewriting other tickets during planning (1 subagent per ticket)**: whenever planning requires rewriting, auditing, or updating other existing tickets, spawn **one dedicated subagent per ticket** in parallel (never rewrite multiple tickets in one monolithic script in the main session). After a fresh adversarial reviewer validates the drafted \`tmp/\` files, apply edits via \`tickets.ts batch --file tmp/ops.json\` (or \`tickets.ts edit\`), which auto-syncs \`ready\` / \`needs-planning\` labels from \`## Assumptions\`.
 </plan_automation>`;
 const trim = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const isStatic = (v: string) => !/^[$~]|[*?[\]]/.test(v);
@@ -321,6 +322,38 @@ function latestStop(ev: Pick<AgentBeforeSettleEvent, "context"> | undefined, ctx
   return { text: "" };
 }
 
+const isPlanDepthPrompt = (v: unknown) => /^\s*Plan depth analysis\b/i.test(String(v ?? ""));
+const isPlanDraftEdit = (tool: string, i: Rec): boolean => {
+  const [p, cmd, code] = [String(i.path ?? ""), String(i.command ?? ""), String(i.code ?? "")];
+  if (/^(edit|write)$/.test(tool)) return /(^|[\\/])tmp[\\/].*\.(md|mjs|js|cjs|ts|mts)$/i.test(p);
+  if (tool === "bash") {
+    if (/\btickets\.(ts|mjs)\s+(file|edit|batch)\b/.test(cmd)) return false;
+    return (
+      /(?:>|tee\s+).*tmp\/\S+\.md\b/i.test(cmd) || /(?:^|[;&|]\s*)(?:node|tsx|python3?|bash|sh)\s+\S*tmp\//i.test(cmd)
+    );
+  }
+  if (tool === "codemode") return /tmp\/[^\s"'`]+\.md\b/i.test(code) && /\b(write|edit)\b/i.test(code);
+  if (tool === "Agent" && !/^reviewer(-neon)?$/i.test(trim(i.subagent_type))) {
+    return /\btmp\/[^\s"'`]*\.md\b|\btmp\/rewrites\b/i.test(String(i.prompt ?? ""));
+  }
+  return false;
+};
+const isPlanScratchEdit = (tool: string, i: Rec): boolean =>
+  /^(edit|write)$/.test(tool) && /(^|[\\/])plans[\\/].*\.md$/i.test(String(i.path ?? ""));
+function hasTmpMarkdownDraft(cwd?: string): boolean {
+  if (!cwd) return false;
+  const walk = (dir: string, depth: number): boolean => {
+    try {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.isFile() && /\.md$/i.test(e.name)) return true;
+        if (e.isDirectory() && depth > 0 && walk(join(dir, e.name), depth - 1)) return true;
+      }
+    } catch {}
+    return false;
+  };
+  return walk(join(cwd, "tmp"), 2);
+}
+
 export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
   const s = { build: false, plan: false, rev: false, pr: false, dr: false, stop: false, ui: 0, cmp: false, str: 0 };
   const t = { r: 0, l: 0, s: 0, d: false, td: false, pf: false, u: 0, id: null as string | null };
@@ -338,12 +371,28 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (hasGoAheadDirective(v)) s.stop = false;
     else if (hasStopDirective(v)) s.stop = true;
   };
-  const syncStopFromBranch = (ctx?: Partial<ExtensionContext>) => {
+  const applyPlanTool = (tool: string, i: Rec, cwd?: string) => {
+    const ticketDraftEdit = isPlanDraftEdit(tool, i);
+    const draftEdit = ticketDraftEdit || isPlanScratchEdit(tool, i);
+    const role = tool === "Agent" ? trim(i.subagent_type) : "";
+    const isFreshTicketReviewer = /^reviewer(-neon)?$/.test(role) && !trim(i.resume) && !isPlanDepthPrompt(i.prompt);
+    if (ticketDraftEdit) s.dr = true;
+    if (isFreshTicketReviewer) s.pr = s.dr || hasTmpMarkdownDraft(cwd);
+    else if (draftEdit) s.pr = false;
+  };
+  const syncFromBranch = (ctx?: Partial<ExtensionContext>) => {
     const mgr = ctx?.sessionManager as { getBranch?: () => unknown[] } | undefined;
     for (const entry of mgr?.getBranch?.() ?? []) {
       const r = entry as Rec | undefined;
       const m = r?.role ? r : r?.type === "message" && sh.isRecord(r.message) ? r.message : undefined;
       if (m?.role === "user") applyMergeMode(sh.extractText(m.content));
+      else if (m?.role === "assistant" && Array.isArray(m.content)) {
+        for (const p of m.content) {
+          if (sh.isRecord(p) && p.type === "toolCall" && typeof p.name === "string" && sh.isRecord(p.arguments)) {
+            applyPlanTool(p.name, p.arguments, ctx?.cwd);
+          }
+        }
+      }
     }
   };
   const sync = (ctx?: Partial<ExtensionContext>, sys?: unknown, user?: unknown) => {
@@ -366,7 +415,7 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       cmp: false,
       str: 0,
     }),
-      syncStopFromBranch(ctx),
+      syncFromBranch(ctx),
       resetT());
   });
   pi.on("session_compact", (_e, ctx) => {
@@ -418,10 +467,6 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (s.build && preflightEdit) t.pf = true;
     const hasPreflightPlan = t.pf || Boolean(ctx?.cwd && existsSync(join(ctx.cwd, "tmp", "preflight-plan.md")));
     const codeEdit = /^(edit|write)$/.test(tool) && !/(^|[\\/])tmp[\\/]/.test(editPath);
-    const ticketDraftEdit =
-      (/^(edit|write)$/.test(tool) && /(^|[\\/])tmp[\\/].*\.(md|json)$/i.test(editPath)) ||
-      (tool === "bash" && /(?:>|tee\s+).*tmp\/\S+\.(?:md|json)\b/.test(String(i.command ?? "")));
-    const draftEdit = ticketDraftEdit || (/^(edit|write)$/.test(tool) && /(^|[\\/])plans[\\/].*\.md$/i.test(editPath));
     const role = tool === "Agent" ? trim(i.subagent_type) : "";
     const isReviewerAgent = /^reviewer(-neon)?$/.test(role);
     const cfg = role && setup ? resolveAgentConfig(setup, role) : undefined;
@@ -440,7 +485,7 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       !sh.isSubagentChild(ctx, deps.env) &&
       !s.pr &&
       tool === "bash" &&
-      /\btickets\.(ts|mjs)\s+(file|batch)\b/.test(String(i.command ?? ""));
+      /\btickets\.(ts|mjs)\s+(file|edit|batch)\b/.test(String(i.command ?? ""));
     const bad = cfg && mismatch(i, cfg) ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}` : "";
     const refusal =
       (s.build && !hasPreflightPlan && codeEdit && PREFLIGHT_REQUIRED_REFUSED) ||
@@ -465,9 +510,8 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (tool === "bash") (preservePipeFailure(i), injectRepoPathIntoCommand(i, ctx?.cwd, (d) => deps.config.load(d)));
     if (s.build && codeEdit) t.td = true;
     t.d = s.build && codeEdit ? true : isReviewerAgent ? false : t.d;
-    // Only a fresh reviewer spawned after a ticket draft (tmp/*.md|json) unlocks filing: Step 0's depth reviewer (or resuming it) never unlocks it.
-    if (s.plan && ticketDraftEdit) s.dr = true;
-    if (s.plan) s.pr = isReviewerAgent && !trim(i.resume) ? s.dr : draftEdit ? false : s.pr;
+    // Fresh non-depth reviewer after ticket drafts (including script/subagent-generated tmp/**/*.md) unlocks filing/batch; .json manifests never invalidate review.
+    if (s.plan) applyPlanTool(tool, i, ctx?.cwd);
     if (cfg) {
       (!i.model && cfg.model && (i.model = cfg.model), !i.thinking && cfg.thinking && (i.thinking = cfg.thinking));
       if (cfg.rules.length && typeof i.prompt === "string" && !i.prompt.includes("<repo_agent_rules>"))

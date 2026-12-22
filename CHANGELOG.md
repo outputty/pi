@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.60.1
+
+### Patch Changes
+
+- Fix plan reviewer guard false-positives on script/subagent-generated drafts and JSON batch manifests, auto-sync `ready` / `needs-planning` labels on `tickets.ts edit` and `tickets.ts batch`, and require one dedicated subagent per ticket when rewriting other tickets during planning.
+
 ## 0.60.0
 
 ### Minor Changes

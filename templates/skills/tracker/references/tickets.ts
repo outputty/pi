@@ -59,9 +59,43 @@ async function fileTicket(o: Record<string, any>) {
   const url = await gh("issue create --title", o.title, "--body-file", o.bodyFile, "--label", labels, ...extra);
   return { ticket: Number(url.split("/").at(-1)), label: labels, url };
 }
-const EF: [string, string][] = JSON.parse(
-  '[["title","--title"],["bodyFile","--body-file"],["addLabel","--add-label"],["removeLabel","--remove-label"],["addBlockedBy","--add-blocked-by"],["removeBlockedBy","--remove-blocked-by"]]',
+const EF_NO_LBL: [string, string][] = JSON.parse(
+  '[["title","--title"],["bodyFile","--body-file"],["addBlockedBy","--add-blocked-by"],["removeBlockedBy","--remove-blocked-by"]]',
 );
+const READINESS_COLORS: Record<string, string> = { ready: "0e8a16", "needs-planning": "fbca04" };
+async function editTicket(op: Record<string, any>) {
+  const [id, t] = [String(op.ticket), Number(op.ticket)];
+  const baseArgs = EF_NO_LBL.flatMap(([k, f]) => (op[k] ? [f, String(op[k])] : []));
+  let label: "ready" | "needs-planning" | undefined;
+  let labelArgs: string[];
+  if (op.bodyFile) {
+    const cur = await ghJson<{ title?: string; labels?: Array<{ name: string }> }>(
+      "issue view",
+      id,
+      "--json",
+      "title,labels",
+    );
+    const curLabels = pick(cur.labels ?? [], "name");
+    label = tk.labelFor(readFileSync(op.bodyFile, "utf8"), op.title ?? cur.title ?? "");
+    labelArgs = tk.computeEditLabelArgs(curLabels, label, {
+      addLabel: op.addLabel,
+      removeLabel: op.removeLabel,
+      keepLabels: Boolean(op.keepLabels),
+    });
+    for (let i = 0; i < labelArgs.length; i += 2) {
+      if (labelArgs[i] === "--add-label" && labelArgs[i + 1] in READINESS_COLORS) {
+        await mkLbl(labelArgs[i + 1], READINESS_COLORS[labelArgs[i + 1]]);
+      }
+    }
+  } else {
+    labelArgs = [
+      ...(op.addLabel ? ["--add-label", String(op.addLabel)] : []),
+      ...(op.removeLabel ? ["--remove-label", String(op.removeLabel)] : []),
+    ];
+  }
+  await gh("issue edit", id, ...baseArgs, ...labelArgs);
+  return { ticket: t, edited: true, ...(label && { label }) };
+}
 async function batch(opsFile: string) {
   const ops = JSON.parse(readFileSync(opsFile, "utf8"));
   if (!Array.isArray(ops)) throw new Error("batch file must be a JSON array of operations");
@@ -69,10 +103,8 @@ async function batch(opsFile: string) {
   for (const op of ops) {
     const [id, t] = [String(op.ticket), Number(op.ticket)];
     if (op.action === "file") results.push(await fileTicket({ ...op, stack: Boolean(op.stack) }));
-    else if (op.action === "edit") {
-      const a = EF.flatMap(([k, f]) => (op[k] ? [f, String(op[k])] : []));
-      results.push((await gh("issue edit", id, ...a), { ticket: t, edited: true }));
-    } else if (op.action === "close") {
+    else if (op.action === "edit") results.push(await editTicket(op));
+    else if (op.action === "close") {
       const [r, c] = [op.reason || "completed", op.comment ? ["--comment", op.comment] : []];
       results.push((await gh("issue close", id, "--reason", r, ...c), { ticket: t, closed: true }));
     } else throw new Error(`unknown batch action: ${op.action}`);
@@ -81,11 +113,11 @@ async function batch(opsFile: string) {
 }
 const o = (s: string, type: "string" | "boolean") => Object.fromEntries(s.split(" ").map((k) => [k, { type }]));
 const opts = {
-  ...o("why what title body-file blocked-by feature file priority", "string"),
-  ...o("parked stack", "boolean"),
+  ...o("why what title body-file blocked-by feature file priority add-label remove-label", "string"),
+  ...o("parked stack keep-labels", "boolean"),
 };
 const USAGE =
-  "usage: tickets.ts features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--priority <high|medium|low>] [--stack] | batch --file <ops.json>";
+  "usage: tickets.ts features | list [--parked] [--feature <branch>] | park <n> | unpark <n> | read <n> | claim <n> | send-back <n> --why <text> --what <text> | tag <n> --feature <branch> | edit <n> [--title <t>] [--body-file <f>] [--add-label <l>] [--remove-label <l>] [--keep-labels] | file --title <t> --body-file <f> --feature <branch> [--blocked-by <n,m>] [--priority <high|medium|low>] [--stack] | batch --file <ops.json>";
 const parse = () => {
   try {
     return parseArgs({ allowPositionals: true, options: opts as any });
@@ -129,10 +161,19 @@ const CMDS: Record<string, () => Promise<unknown>> = {
     return { ticket: +num, commented: !posted, prompt: tk.planPrompt(num, v.why ?? "", v.what ?? "") };
   },
   tag: () => ensureLabel(v.feature).then((label) => edit("--add-label", label, { label })),
+  edit: () =>
+    editTicket({
+      ticket: num,
+      title: v.title,
+      bodyFile: v["body-file"],
+      addLabel: v["add-label"],
+      removeLabel: v["remove-label"],
+      keepLabels: v["keep-labels"] === true,
+    }),
   file: () => fileTicket({ ...v, bodyFile: v["body-file"], blockedBy: v["blocked-by"], stack: v.stack === true }),
   batch: () => batch(v.file),
 };
 const ok: Record<string, boolean> = { features: true, list: true, batch: !!v.file, tag: !!(num && v.feature) };
-const numOk = ["park", "unpark", "read", "claim", "send-back"].includes(command) && !!num;
+const numOk = ["park", "unpark", "read", "claim", "send-back", "edit"].includes(command) && !!num;
 if (!(ok[command] || numOk || (command === "file" && v.title && v["body-file"] && v.feature))) throw new Error(USAGE);
 print(await CMDS[command]());

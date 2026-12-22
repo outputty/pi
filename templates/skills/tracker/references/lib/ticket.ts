@@ -50,6 +50,32 @@ export function labelFor(body: string, title = ""): "needs-planning" | "ready" {
   }
   return "ready";
 }
+export function computeEditLabelArgs(
+  currentLabels: readonly string[],
+  nextLabel: "ready" | "needs-planning",
+  opts: { addLabel?: string; removeLabel?: string; keepLabels?: boolean } = {},
+): string[] {
+  const split = (s?: string) =>
+    (s ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const add = new Set(split(opts.addLabel));
+  const rem = new Set(split(opts.removeLabel));
+  const explicitReadiness = [...add, ...rem].some((l) => l === "ready" || l === "needs-planning");
+  if (!opts.keepLabels && !explicitReadiness) {
+    const cur = new Set(currentLabels);
+    if (nextLabel === "ready") {
+      if (!cur.has("ready")) add.add("ready");
+      if (cur.has("needs-planning")) rem.add("needs-planning");
+      if (cur.has("parked")) rem.add("parked");
+    } else {
+      if (!cur.has("needs-planning")) add.add("needs-planning");
+      if (cur.has("ready")) rem.add("ready");
+    }
+  }
+  return [...[...add].flatMap((l) => ["--add-label", l]), ...[...rem].flatMap((l) => ["--remove-label", l])];
+}
 export function featureLabel(branch?: string): string {
   const slug = (branch ?? "").replace(/^feature\//, "");
   if (!slug) throw new Error("a ticket needs the feature it targets, as --feature feature/<slug>");
