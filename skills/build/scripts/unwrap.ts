@@ -2,21 +2,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { classifyIssue, finalizeClassification, type IssueInput } from "./classify.ts";
-import { checkDrift } from "./drift.ts";
 import { detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
 import { loadRepoSetup, type RepoSetup } from "./lib/setup.ts";
-import {
-  cli,
-  commonDir as getCommonDir,
-  ensureWorktree,
-  findScript,
-  ghJson,
-  git,
-  isMain,
-  print,
-  run,
-} from "./lib/shell.ts";
-import { draftedAgainst, pathsIn } from "./lib/ticket-body.ts";
+import { cli, commonDir as getCommonDir, ensureWorktree, findScript, ghJson, isMain, print, run } from "./lib/shell.ts";
+import { areasIn, baseOf, outcomesIn } from "./lib/ticket-body.ts";
 export const worktreePathFor = (repoRoot: string, ticket: number | string, isStack: boolean, layer = 1): string =>
   join(repoRoot, ".worktrees", `ticket-${ticket}${isStack ? `-L${layer}` : ""}`);
 export function buildKickoffBrief(opts: {
@@ -31,41 +20,30 @@ export function buildKickoffBrief(opts: {
   cfg: RepoSetup;
 }): string {
   const { ticket, title, body, worktree, base, ticketFile, codingBar, runtimeBin, cfg } = opts;
-  const targets = pathsIn(body).slice(0, 25);
-  const fileLines = targets.map((p) => {
-    const abs = join(worktree, p);
-    if (!existsSync(abs)) return `- ${p} (new/missing)`;
-    try {
-      const n = readFileSync(abs, "utf8").split("\n").length;
-      return `- ${p} (${n} lines)`;
-    } catch {
-      return `- ${p} (dir)`;
-    }
-  });
-  const drafted = draftedAgainst(body);
-  let driftSummary = "(no Drafted against commit or no target paths)";
-  if (drafted && targets.length) {
-    try {
-      const stat = git(["diff", "--stat", `${drafted}..origin/${base}`, "--", ...targets], { cwd: worktree }).trim();
-      driftSummary = stat || "0 changes on ticket target files since drafted commit.";
-    } catch {
-      driftSummary = "(could not diff drafted commit against base)";
-    }
-  }
-  const dwMatch = /###\s+Done when\s*\n([\s\S]*?)(?=\n##|\n###|$)/i.exec(body);
-  const doneWhen = dwMatch?.[1]?.trim() || "(see ticketFile)";
-  const bar = codingBar.map((f) => `- ${join(worktree, f)}`).join("\n") || "- (none)";
-  const reads = [ticketFile, ...codingBar.map((f) => join(worktree, f))];
-  for (const p of targets) if (existsSync(join(worktree, p))) reads.push(join(worktree, p));
+  const areas = areasIn(body);
+  const outcomes = outcomesIn(body) || "(see ticketFile)";
+  const specPaths = [
+    ...codingBar.map((f) => join(worktree, f)),
+    ...cfg.skills.coding.map((s) => join(worktree, s)).filter((p) => existsSync(p)),
+  ];
+  const bar = specPaths.map((f) => `- ${f}`).join("\n") || "- (none)";
+  const reads = [ticketFile, ...specPaths];
   const batch = [
     `const paths = ${JSON.stringify(reads.slice(0, 16))};`,
-    "const r = await Promise.allSettled(paths.map((path) => tools.read({ path, limit: 200 })));",
+    "const r = await Promise.allSettled(paths.map((path) => tools.read({ path, limit: 300 })));",
     'return r.map((x, i) => `## ${paths[i]}\\n${x.status === "fulfilled" ? x.value : x.reason}`).join("\\n\\n");',
   ].join("\n");
   const chks = Object.entries(cfg.checks)
     .filter(([, v]) => v && (!Array.isArray(v) || v.length))
     .map(([k, v]) => `- ${k}: ${Array.isArray(v) ? v.join(" && ") : v}`)
     .join("\n");
+  const preflight =
+    `\n## Build Pre-flight (mandatory before editing any repo file)\n` +
+    `1. Read the ticket and fresh \`prd.md\` / \`trd.md\` / \`glossary.md\` / \`code.md\` anew on live \`origin/${base}\` (treat every ticket as a clean-slate rewrite, never a draft-time patch).\n` +
+    `2. Check whether the ticket still makes sense:\n` +
+    `   - **Already fixed on Base**: prove positive + negative outcomes already pass on Base -> comment proof -> \`gh issue close ${ticket}\` -> notify orchestrator -> \`VERDICT: CLOSED #${ticket} - already fixed on ${base}\`.\n` +
+    `   - **Conflicts with current \`prd.md\` / \`trd.md\` / \`glossary.md\`**: quote exact \`spec:line\` -> raise to user (\`mcp__piqado__ask\` + \`tickets.ts send-back ${ticket}\` + notify orchestrator) -> \`VERDICT: NEEDS-USER #${ticket} - premise conflicts with <spec>:<line>\` (zero code edits).\n` +
+    `3. Valid -> write \`tmp/preflight-plan.md\` (spec alignment, clean-slate rewrite design, deletion inventory, verification plan) + \`tmp/review-verify.mjs\` (runnable positive + negative \`test ! -e\` / repo-wide \`rg = 0\` / positive caller checks), and run \`node tmp/review-verify.mjs\` to prove it **FAILS** on untouched Base before editing any repo file.\n`;
   const cliCheat =
     `\n## Key CLI Flags\n` +
     `- \`step-check.ts --base ${base} --typecheck --test <path>\`\n` +
@@ -74,13 +52,12 @@ export function buildKickoffBrief(opts: {
     `- \`tickets.ts file --title "<t>" --body-file tmp/issue.md --feature ${base}\`\n`;
   return (
     `# Build Kickoff: #${ticket} ${title}\n` +
-    `Worktree: ${worktree}\nBase: origin/${base} | Ticket: ${ticketFile} | Runtime bin: ${runtimeBin ?? "system PATH"}\n\n` +
-    `## Coding Bar (read once)\n${bar}\n\n` +
-    `## Target Files (${targets.length})\n${fileLines.join("\n") || "- (none listed)"}\n\n` +
-    `## Scoped Drift Since Drafted (${drafted || "n/a"}..origin/${base})\n\`\`\`\n${driftSummary}\n\`\`\`\n\n` +
-    `## Done When\n${doneWhen}\n\n` +
-    `## First Read (one codemode turn)\nRead the ticket, coding bar and existing targets together, then page only what you need:\n\`\`\`js\n${batch}\n\`\`\`\n\n` +
-    `## Repo Checks\n${chks || "- (none configured)"}\n` +
+    `Worktree: ${worktree}\nBase: origin/${base} | Area: ${areas.join(", ") || "(unspecified)"} | Ticket: ${ticketFile} | Runtime bin: ${runtimeBin ?? "system PATH"}\n\n` +
+    `## Fresh Specs & Coding Bar (read anew every session)\n${bar}\n\n` +
+    `## Outcomes (behavioral contract)\n${outcomes}\n\n` +
+    `## First Read (one codemode turn)\nRead the ticket and all fresh specs/coding bar together, then inspect live code via lsp/codemode:\n\`\`\`js\n${batch}\n\`\`\`\n` +
+    preflight +
+    `\n## Repo Checks\n${chks || "- (none configured)"}\n` +
     cliCheat
   );
 }
@@ -90,15 +67,15 @@ if (isMain(import.meta.url)) {
   const ticket = positionals[0] ?? v.ticket;
   if (!ticket) throw new Error("usage: unwrap.ts <ticket> --base <branch>");
   if (v.cwd) process.chdir(resolve(v.cwd));
-  const baseArg = v.base ?? v.feature;
   const commonDir = getCommonDir();
   const repoRoot = dirname(commonDir);
   const labels = (v.labels ?? "").split(",").flatMap((s: string) => (s.trim() ? [{ name: s.trim() }] : []));
   const issue: IssueInput & { comments?: Array<{ body?: string }> } = v["body-file"]
     ? { title: `Ticket ${ticket}`, body: readFileSync(v["body-file"], "utf8"), labels }
     : ghJson(["issue", "view", ticket, "--json", "title,body,labels,comments"]);
-  const drift = checkDrift({ ticket, body: issue.body ?? "", base: baseArg });
-  if (drift.stale) [print({ ...drift, title: issue.title, repoRoot }), process.exit(0)];
+  const body = issue.body ?? "";
+  const targetBase = v.base ?? v.feature ?? baseOf(body);
+  const areas = areasIn(body);
   const cFile = v["classification-file"];
   const classification = cFile
     ? finalizeClassification(JSON.parse(readFileSync(cFile, "utf8")), ticket, issue.labels ?? [], commonDir)
@@ -109,7 +86,7 @@ if (isMain(import.meta.url)) {
   const inTicketWt = !v.layer && resolve(process.cwd()) === join(repoRoot, ".worktrees", `ticket-${ticket}`);
   const wtName = `ticket-${ticket}${classification.stack && !inTicketWt ? `-L${v.layer ? Number(v.layer) : 1}` : ""}`;
   const wtOpts = { detach: true, link: rootCfg.worktree.link };
-  const worktree = v["no-worktree"] ? "" : ensureWorktree(repoRoot, wtName, v.start || drift.base, wtOpts);
+  const worktree = v["no-worktree"] ? "" : ensureWorktree(repoRoot, wtName, v.start || targetBase, wtOpts);
   const [envRoot, cfg] = [worktree || repoRoot, worktree ? loadRepoSetup(worktree) : rootCfg];
   let ticketFile = "";
   if (worktree) {
@@ -118,7 +95,7 @@ if (isMain(import.meta.url)) {
     const rawComments = (issue.comments ?? []).map((c) => (c?.body ?? "").trim()).filter(Boolean);
     const comments = rawComments.map((b, i) => `### Comment ${i + 1}\n\n${b}`);
     const sec = comments.length ? `\n\n## Ticket Comments\n\n${comments.join("\n\n")}\n` : "";
-    writeFileSync(ticketFile, `# #${ticket} ${issue.title}\n\n${issue.body ?? ""}${sec}\n`);
+    writeFileSync(ticketFile, `# #${ticket} ${issue.title}\n\n${body}${sec}\n`);
   }
   const { nodeBin, runtimeBin } = resolveRuntimeBins(envRoot, cfg);
   const codingBar = detectCodingBar(envRoot, cfg);
@@ -128,9 +105,9 @@ if (isMain(import.meta.url)) {
     const brief = buildKickoffBrief({
       ticket,
       title: issue.title ?? "",
-      body: issue.body ?? "",
+      body,
       worktree,
-      base: drift.base,
+      base: targetBase,
       ticketFile,
       codingBar,
       runtimeBin,
@@ -141,7 +118,7 @@ if (isMain(import.meta.url)) {
   const missing = cfg.worktree.link.filter((e) => !existsSync(join(envRoot, e)));
   const hint = missing.length && cfg.checks.bootstrapHint;
   const bootstrapHint = hint ? `${nodeBin ? `PATH="${nodeBin}:$PATH" ` : ""}${cfg.checks.bootstrapHint}` : undefined;
-  const a = { ticket: Number(ticket), title: issue.title, base: drift.base, stale: false, classification };
+  const a = { ticket: Number(ticket), title: issue.title, base: targetBase, areas, classification };
   const b = {
     claimed,
     worktree,

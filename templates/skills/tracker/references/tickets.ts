@@ -117,7 +117,7 @@ const CMDS: Record<string, () => Promise<unknown>> = {
     const [i, open] = await Promise.all([view, openBlockers(num)]);
     const labels = pick(i.labels, "name");
     const a = { number: i.number, title: i.title, labels, assignees: pick(i.assignees, "login"), openBlockers: open };
-    const b = { base: tk.baseOf(i.body), hasDoneWhen: tk.hasDoneWhen(i.body), stack: labels.includes("stack") };
+    const b = { base: tk.baseOf(i.body), hasOutcomes: tk.hasOutcomes(i.body), stack: labels.includes("stack") };
     return { ...a, ...b, body: i.body, comments: pick(i.comments, "body") };
   },
   "send-back": async () => {

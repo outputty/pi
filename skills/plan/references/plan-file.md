@@ -35,7 +35,7 @@ Picked: <rung> - "<user's words>"
 
 ## Deletions
 
-- <old file, symbol, compat shim, or underlying mechanism being deleted + runnable non-existence check; "None" only for pure greenfield additions>
+- <legacy behavior, compat shim, fallback path, or underlying mechanism to eliminate conceptually (Build Pre-flight derives exact `test ! -e` / `rg = 0` checks on live Base); "None" only for pure greenfield additions>
 
 ## Spikes
 

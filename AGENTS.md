@@ -16,7 +16,7 @@ The npm package `@outputty/pi`: `extensions/index.ts` is the single DI compositi
 - **Oracle** - the `oracle` agent in `agents/`: a rare last-resort subagent (target `0` ruling calls on most tickets, capped at `1` per ticket by `extensions/builder-runs.ts` / `.pi/setup.json`) with two modes: (1) read-only rulings for unresolved cross-cutting HALT/`prd.md`/`trd.md`/`glossary.md` conflicts or twice-failed blockers, and (2) headless auto re-planning (`auto`) via the `plan` skill's Auto mode (opening a Herdr plan tab only when it ends `NEEDS USER`).
 - **Scout** - the `scout` agent in `agents/`: a read-only subagent for parallel research questions and read-only code audits.
 - **Complexity** - `simple`, `standard` or `high`, rated for each layer by `classify.ts`; the labels `stack`, `no-stack` and `high` override it.
-- **Done when** - a ticket's runnable checks, each failing on Base before the build and passing after; the build's whole bar.
+- **Outcomes & Pre-flight** - a ticket's behavioral contract (positive desired states + negative legacy mechanisms to eliminate); Build Pre-flight reads fresh `prd.md`/`trd.md`/`glossary.md`/`code.md` on live Base and derives runnable checks in `tmp/preflight-plan.md` + `tmp/review-verify.mjs` proved failing on Base before coding.
 - **Ticket**, **Layer**, **Stack**, **Halt** - as the `build` and `plan` skills use them.
 
 ## This repo

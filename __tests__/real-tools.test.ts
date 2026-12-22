@@ -15,6 +15,7 @@ import {
   isRootFindCommand,
   LAYER_NEEDS_STEPS_REFUSED,
   normalizeTodoInput,
+  PREFLIGHT_REQUIRED_REFUSED,
   STEP_MISSING_DOD_REFUSED,
   STEP_TOO_COARSE_REFUSED,
 } from "../extensions/builder-runs.ts";
@@ -279,6 +280,21 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
         parentCtx,
       );
       assert.equal(createLayer, undefined);
+
+      const blockedEditBeforePreflight = await parent.runToolCall(
+        { toolName: "edit", toolCallId: "ed-0", input: { path: "src/app.ts" } },
+        parentCtx,
+      );
+      assert.equal(blockedEditBeforePreflight?.block, true);
+      assert.equal(blockedEditBeforePreflight?.reason, PREFLIGHT_REQUIRED_REFUSED);
+
+      assert.equal(
+        await parent.runToolCall(
+          { toolName: "write", toolCallId: "pf-1", input: { path: "tmp/preflight-plan.md" } },
+          parentCtx,
+        ),
+        undefined,
+      );
 
       const blockedEditBeforeSteps = await parent.runToolCall(
         { toolName: "edit", toolCallId: "ed-1", input: { path: "src/app.ts" } },

@@ -22,7 +22,7 @@ Record `Inferred: <ruling> - <source>` in the PR's Assumptions and report. Leave
 Whenever a review `VERDICT: HALT` or mid-build discovery is caused by **change size** (`> 600` / `> 1000` lines), missed sibling callers/files, cleanup, refactoring, or extra technical scope where **user input is not required**, execute those changes inside **the same ticket `#<n>`**:
 
 1. **Add a visible `kind: "layer"` todo (with specific end-state conditions)**: create a new `kind: "layer"` subtask under `#<n>`'s ticket item in `mcp__piqado__todo_manage` (plus atomic `kind: "step"` subtasks, wired with `blocked_by`), writing concrete, runnable **end-state conditions (`Definition of Done`)** in `description` (e.g., exact test command, positive caller grep `rg ... > 0`, negative grep `rg ... = 0`, typecheck/lint check) so progress and completion criteria stay visible and verifiable.
-2. **Modify ticket `#<n>` in place**: update `#<n>` via `gh issue edit <n>` (and update `<worktree>/tmp/ticket-<n>.md`) to append those specific runnable end-state conditions under `### Done when`, any technical ruling under `### Decisions`, and newly touched paths under `## Next`, and post a brief `gh issue comment <n>` recording the added layer (never call `tickets.ts send-back`).
+2. **Update Pre-flight artifacts (and `#<n>` only if behavioral outcomes/decisions changed)**: append the added runnable checks to `<worktree>/tmp/review-verify.mjs` and `<worktree>/tmp/preflight-plan.md`, update `#<n>` via `gh issue edit <n>` only if behavioral `### Outcomes` or `### Decisions` changed, and post a brief `gh issue comment <n>` recording the added layer (never call `tickets.ts send-back`).
 3. **Execute, check, review, and finish `#<n>`**: implement the new layer in this session (committing milestones on the branch, or extending a stack `L<k+1>` on `#<n>` via `layer.ts` when needed), verify every tracked end-state condition on `HEAD` with `step-check.ts`, review the new layer, and merge `#<n>` only once all end-state checks pass.
 
 ## 2. Only when user input is required - file `needs-planning` and finish as-is
@@ -33,10 +33,10 @@ Whenever a review `VERDICT: HALT` or mid-build discovery is caused by **change s
 2. **Draft a crystal-clear `needs-planning` ticket (`<worktree>/tmp/blocker.md`)**: write in plain English so the reader immediately knows **what user decision is needed**, why it blocked `#<n>`, and what options exist:
    - `## Problem`: 2-3 plain sentences stating what happened while building `#<n>` (link `#<n>` and PR URL if opened), **what product/design question needs the user**, and what `#<n>` shipped as-is.
    - `## Assumptions`: concrete bulleted open questions and candidate options (what each choice changes for the user). Listing non-empty items here makes `tickets.ts file` automatically apply `needs-planning`.
-   - `## Solution` & `### Done when`: intended user-facing behavior and check to complete once decided.
+   - `## Solution` & `### Outcomes`: intended user-facing desired-state behavior and positive/negative outcomes to complete once decided.
    - `### Decisions`: `None` (or settled constraints from `prd.md` / `trd.md` / `glossary.md`).
    - `## Attempted`: exact `file:line` references, spec citations, ruling rationale, and command results already checked.
-   - `## Next`: affected `Files:`, `Base: <feature branch>`, and `Drafted against: <HEAD SHA>`.
+   - `## Next`: coarse `Area: <subsystem/domain>` and `Base: <feature branch>` (never `Files:` or `Drafted against:`).
 3. **File `#<m>` automatically**:
    - Run `node "$(git rev-parse --path-format=absolute --git-common-dir)/../.agents/skills/tracker/references/tickets.ts" file --title "<plain-English summary of decision needed>" --body-file tmp/blocker.md --feature <feature branch>`.
    - Record `Deferred: <plain-English 1-sentence summary of decision needed> - #<m>` in `<worktree>/tmp/report.md` and the PR body.

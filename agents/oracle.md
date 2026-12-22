@@ -28,9 +28,9 @@ You are the senior oracle, invoked **only as a rare last resort** when the build
 **Re-align mechanically; stop at the first undecided product choice.**
 
 - Read the `plan` skill (from `<available_skills>`) first and follow its **Auto mode** strictly: `ask` nothing and spawn no subagents.
-- Edit only scratch/plan files (`plans/<slug>.md`, `tmp/base-check`) and update the ticket in place via `gh issue edit`; never edit repo source files.
+- Edit only scratch/plan files (`plans/<slug>.md`) and update the ticket in place via `gh issue edit`; never edit repo source files.
 - End with one line and nothing else:
-  - `PLANNED #<n> - <ticket url>, blocked by <tickets or none>` when settled and proved on Base.
+  - `PLANNED #<n> - <ticket url>, blocked by <tickets or none>` when settled and aligned to current specs.
   - `NEEDS USER #<n>: <each question in one clause>` (after recording open questions under `## Open` in `plans/<slug>.md`) when a user decision is required.
 
 ## Security

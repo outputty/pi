@@ -36,6 +36,7 @@ import {
   ORACLE_RULING_LIMIT_REFUSED,
   PLAN_INLINE_REFUSED,
   PLAN_NEEDS_REVIEWER_REFUSED,
+  PREFLIGHT_REQUIRED_REFUSED,
   preservePipeFailure,
   readsBuildSkill,
   readsPlanSkill,
@@ -532,11 +533,17 @@ test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and 
   assert.equal(tooCoarse?.block, true);
   assert.equal(tooCoarse.reason, STEP_TOO_COARSE_REFUSED);
 
-  // Even before creating a layer (zero todos), editing code is blocked while tmp/ writes remain allowed.
+  // Before Build Pre-flight (tmp/preflight-plan.md), editing repo code is blocked while tmp/ writes remain allowed.
+  const preflightBlocked = await call({ path: "src/app.ts" }, "edit", "tc-edit-no-pf", buildCtx);
+  assert.equal(preflightBlocked?.block, true);
+  assert.equal(preflightBlocked.reason, PREFLIGHT_REQUIRED_REFUSED);
+  assert.equal(await call({ path: "tmp/scratch.md" }, "write", "tc-tmp-zero", buildCtx), undefined);
+  assert.equal(await call({ path: "tmp/preflight-plan.md" }, "write", "tc-pf-1", buildCtx), undefined);
+
+  // After Pre-flight plan exists, editing code before creating atomic step todos is still blocked.
   const zeroTodoEdit = await call({ path: "src/app.ts" }, "edit", "tc-edit-zero", buildCtx);
   assert.equal(zeroTodoEdit?.block, true);
   assert.equal(zeroTodoEdit.reason, LAYER_NEEDS_STEPS_REFUSED);
-  assert.equal(await call({ path: "tmp/scratch.md" }, "write", "tc-tmp-zero", buildCtx), undefined);
 
   // Creating a layer without steps still blocks edit/write on code files, while allowing tmp/ writes.
   assert.equal(
@@ -625,11 +632,15 @@ test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and 
   assert.equal(mergeReblocked?.block, true);
   assert.equal(mergeReblocked.reason, MERGE_NEEDS_VALIDATOR_REFUSED);
 
-  // Unwrapping a distinct new ticket resets layer/step counters.
+  // Unwrapping a distinct new ticket resets preflight and layer/step counters.
   assert.equal(
     await call({ command: "node ../build/scripts/unwrap.ts 99 --base feature/x" }, "bash", "tc-unwrap-99", buildCtx),
     undefined,
   );
+  const blockedPreflightAgain = await call({ path: "src/app.ts" }, "edit", "tc-edit-3a", buildCtx);
+  assert.equal(blockedPreflightAgain?.block, true);
+  assert.equal(blockedPreflightAgain.reason, PREFLIGHT_REQUIRED_REFUSED);
+  assert.equal(await call({ path: "tmp/preflight-plan.md" }, "write", "tc-pf-2", buildCtx), undefined);
   assert.equal(
     await call(
       { action: "create", kind: "layer", subject: "L1: Next ticket" },
@@ -707,7 +718,8 @@ test("agent_before_settle coordinates subagents and compaction via deps.bus, act
   assert.equal(hasTerminalBuildVerdict("VERDICT: MERGED #2740 PR #2744 - done\nStill more to do"), false);
   assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done\nStill more to do")?.continue, true);
   assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done"), undefined);
-  assert.equal(settleEvent("VERDICT: CLOSED #2740 - filed #2745 (needs-planning): undecided"), undefined);
+  assert.equal(settleEvent("VERDICT: CLOSED #2740 - already fixed on feature/x"), undefined);
+  assert.equal(settleEvent("VERDICT: NEEDS-USER #2740 - premise conflicts with prd.md:14"), undefined);
   assert.equal(settleEvent("Missing .pi/skills/review/SKILL.md — run /skill:init review."), undefined);
   assert.equal(settleEvent("Aborted", { stopReason: "aborted" }), undefined);
   assert.equal(settleEvent("Non-completed", { outcome: "error" }), undefined);

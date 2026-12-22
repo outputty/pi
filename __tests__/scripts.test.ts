@@ -351,53 +351,33 @@ else console.log("{}");
     );
   });
 
-  test("drift calls a ticket stale only for a path that existed at its draft and is gone, not for a branch, an API name or a bare file name", () => {
-    const origin = mkdtempSync(join(tmpdir(), "drift-origin-"));
-    execFileSync("git", ["init", "-q", "--bare", origin]);
-    const { dir, git } = tempRepo();
-    mkdirSync(join(dir, "src/plugins"), { recursive: true });
-    for (const path of ["src/a.ts", "src/b.ts", "src/plugins/codecs.ts"])
-      writeFileSync(join(dir, path), "export {};\n");
-    git("add", "-A");
-    git("commit", "-q", "-m", "draft");
-    const drafted = git("rev-parse", "HEAD").trim();
-    git("rm", "-q", "src/b.ts");
-    git("commit", "-q", "-m", "drop b");
-    git("remote", "add", "origin", origin);
-    git("push", "-q", "origin", "HEAD:feature/x");
-    const body = [
-      "Reads `src/a.ts` and `src/b.ts`; the spike `spike/x-gap` proved `layer.query` fills by VALUES in `codecs.ts`.",
-      "- Base: `feature/x`.",
-      "- Drafted against: `" + drafted + "`.",
-    ].join("\n");
-    writeFileSync(join(dir, "ticket.md"), body);
-    const report = JSON.parse(
-      node(join(BUILD, "drift.ts"), ["1", "--body-file", join(dir, "ticket.md")], { cwd: dir }),
-    );
-    assert.deepEqual(report.paths, [
-      { path: "src/a.ts", state: "unchanged" },
-      { path: "src/b.ts", state: "gone" },
-    ]);
-    assert.deepEqual(report.reasons, ["src/b.ts is gone"]);
-  });
-
-  test("drift reads the draft commit and the paths a ticket names, and classifies each", async () => {
+  test("drift.ts is removed and ticket-body.ts parses Base, coarse Area tags, and Outcomes cleanly", async () => {
+    assert.equal(existsSync(join(BUILD, "drift.ts")), false);
     const body = await load(join(BUILD, "lib/ticket-body.ts"));
-    const text =
-      "- Drafted against: `abc1234`\nSee `src/a.ts:12`, `src/a.ts`, `README.md`, `layer.query`, `@outputty/pi`, `origin/main`, `prototype/x` and `--flag`.";
-    assert.equal(body.draftedAgainst(text), "abc1234");
-    assert.deepEqual(body.pathsIn(text), ["src/a.ts", "README.md"]);
-    assert.deepEqual(body.pathsIn("- Base: `feature/kernel`\nSee `src/a.ts`."), ["src/a.ts"]);
-    assert.equal(body.classifyPath(false, ""), "gone");
-    assert.equal(body.classifyPath(true, " a | 2 +-"), "changed");
-    assert.equal(body.classifyPath(true, ""), "unchanged");
-    assert.equal(body.baseOf("- Base: `feature/kernel`\n"), "feature/kernel");
-    assert.equal(body.baseOf(text), "main");
-    assert.deepEqual(body.staleReasons(true, [{ path: "src/a.ts", state: "changed" }]), []);
-    assert.deepEqual(body.staleReasons(false, [{ path: "src/a.ts", state: "gone" }]), [
-      "drafted against a commit that is not on its Base",
-      "src/a.ts is gone",
-    ]);
+    const text = [
+      "## Problem",
+      "",
+      "Rewrite query engine.",
+      "",
+      "### Outcomes",
+      "",
+      "- **Positive:** `query()` returns typed rows.",
+      "- **Negative:** legacy cursor bridge is eliminated.",
+      "",
+      "## Next",
+      "",
+      "- Area: `engine/sql`, `CLI` (non-binding hint)",
+      "- Base: `feature/kernel`",
+    ].join("\n");
+    assert.deepEqual(body.areasIn(text), ["engine/sql", "cli"]);
+    assert.match(body.outcomesIn(text), /Positive:.*typed rows/);
+    assert.match(body.outcomesIn(text), /Negative:.*cursor bridge/);
+    assert.equal(body.baseOf(text), "feature/kernel");
+    assert.equal(body.baseOf("no base"), "main");
+    assert.equal(body.draftedAgainst, undefined);
+    assert.equal(body.pathsIn, undefined);
+    assert.equal(body.classifyPath, undefined);
+    assert.equal(body.staleReasons, undefined);
   });
 });
 
@@ -439,85 +419,98 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
     assert.equal(body.baseOf("no base"), "main");
   });
 
-  test("a minimal ticket files ready on its Done when checks, and the build reads its Base, draft commit and files", async () => {
+  test("a minimal rewrite-first ticket files ready on its Outcomes, and the build reads its Base and Area", async () => {
     const ticket = await load(join(TRACKER, "lib/ticket.ts"));
     const build = await load(join(ROOT, "skills/build/scripts/lib/ticket-body.ts"));
     const minimal =
-      "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `pnpm check` exits 0.\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Files: `src/kernel/at-run.ts`\n- Base: `feature/x`\n- Drafted against: `52021fa7b`\n";
+      "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\n```ts\nread().validation()\n// => bad rows rejected\n```\n\n### Outcomes\n\n- **Positive:** bad rows are reported via validation().\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Area: `kernel/validation`\n- Base: `feature/x`\n";
     assert.equal(ticket.labelFor(minimal), "ready");
-    assert.ok(ticket.hasDoneWhen(minimal));
+    assert.ok(ticket.hasOutcomes(minimal));
     assert.equal(ticket.baseOf(minimal), "feature/x");
     assert.equal(build.baseOf(minimal), "feature/x");
-    assert.equal(build.draftedAgainst(minimal), "52021fa7b");
-    // drift.ts keeps only the paths that existed at the draft commit, so the branch name drops out there.
-    assert.ok(build.pathsIn(minimal).includes("src/kernel/at-run.ts"));
-    // A Done when list with no check is the template's own placeholder, not a bar.
-    assert.throws(() => ticket.labelFor(minimal.replace("- `pnpm check` exits 0.", "")), /needs its Done when checks/);
+    assert.deepEqual(build.areasIn(minimal), ["kernel/validation"]);
+    // An Outcomes list with no bullet is refused.
+    assert.throws(
+      () => ticket.labelFor(minimal.replace("- **Positive:** bad rows are reported via validation().", "")),
+      /needs its Outcomes/,
+    );
+    // Draft-time patch anchors (Files: / Drafted against:) are refused.
+    assert.throws(
+      () => ticket.labelFor(`${minimal}- Files: \`src/kernel/at-run.ts\`\n`),
+      /remove draft-time Files: and Drafted against:/,
+    );
+    assert.throws(
+      () => ticket.labelFor(`${minimal}- Drafted against: \`52021fa7b\`\n`),
+      /remove draft-time Files: and Drafted against:/,
+    );
   });
 
   test("a ticket files ready when settled, needs-planning when it lists open questions, and a stub or the bare template is refused", async () => {
     const ticket = await load(join(TRACKER, "lib/ticket.ts"));
     const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
-    assert.throws(() => ticket.labelFor(template), /needs its Done when checks/);
+    assert.throws(() => ticket.labelFor(template), /needs its Outcomes/);
     const settled =
-      "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `laygo rows` prints 2 rows.\n\n## Next\n\n- Base: `main`\n";
+      "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Outcomes\n\n- **Positive:** `laygo rows` prints 2 rows.\n\n## Next\n\n- Area: `cli`\n- Base: `main`\n";
     assert.equal(ticket.labelFor(settled), "ready");
     assert.equal(ticket.labelFor(settled.replace("None", "None open.")), "ready");
     const open = settled.replace("None", "- Which key does the child take?");
     assert.equal(ticket.labelFor(open), "needs-planning");
     assert.deepEqual(ticket.openQuestions(open), ["Which key does the child take?"]);
-    // A ticket in the old shape, with no Done when checks, is refused.
-    assert.throws(
-      () => ticket.labelFor(settled.replace("### Done when", "### How to validate")),
-      /needs its Done when checks/,
-    );
+    // A ticket in the old shape, with no Outcomes section, is refused.
+    assert.throws(() => ticket.labelFor(settled.replace("### Outcomes", "### Done when")), /needs its Outcomes/);
   });
 
-  test("refactor/replacement tickets are refused ready without runnable old-code deletion checks", async () => {
+  test("refactor/replacement tickets are refused ready without conceptual Negative outcomes", async () => {
     const ticket = await load(join(TRACKER, "lib/ticket.ts"));
-    const baseRefactor = (doneWhen: string) =>
-      `## Problem\n\nDecouple plugin engine and dissolve dual-stack splice bridge.\n\n## Assumptions\n\nNone\n\n## Solution\n\nNew classless stack.\n\n### Done when\n\n${doneWhen}\n\n## Next\n\n- Base: \`main\`\n`;
-    // Positive-only checks or prose promises cannot file a refactor ticket as ready.
+    const baseRefactor = (outcomes: string) =>
+      `## Problem\n\nDecouple plugin engine and dissolve dual-stack splice bridge.\n\n## Assumptions\n\nNone\n\n## Solution\n\nNew classless stack.\n\n### Outcomes\n\n${outcomes}\n\n## Next\n\n- Area: \`engine/plugins\`\n- Base: \`main\`\n`;
+    // Positive-only outcomes cannot file a refactor ticket as ready.
     assert.throws(
-      () => ticket.labelFor(baseRefactor("- `pnpm test` exits 0.\n- Net LOC decreases by >= 1000.")),
-      /old-code deletion \/ non-existence checks/,
+      () => ticket.labelFor(baseRefactor("- **Positive:** new classless stack handles plugin hooks.")),
+      /must include Negative outcomes/,
+    );
+    assert.throws(
+      () => ticket.labelFor(baseRefactor("- **Positive:** works.\n- **Negative:** None")),
+      /must include Negative outcomes/,
     );
     assert.throws(
       () =>
         ticket.labelFor(
-          "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Done when\n\n- `rg -n 'createPluginSystem' src/` returns 1 match.\n",
+          "## Problem\n\nx\n\n## Assumptions\n\nNone\n\n## Solution\n\ny\n\n### Outcomes\n\n- **Positive:** new wrapper responds.\n",
           "Replace legacy fluent API with wrapper",
         ),
-      /old-code deletion \/ non-existence checks/,
+      /must include Negative outcomes/,
     );
-    // General updates/switches/deletions of existing config, flags, handlers, or code also require old-thing-is-gone checks.
+    // General updates/switches/deletions of existing config, flags, handlers, or code also require Negative outcomes.
     assert.throws(
       () =>
         ticket.labelFor(
-          "## Problem\n\nUpdate config format from outputty.json to setup.json.\n\n## Assumptions\n\nNone\n\n## Solution\n\nsetup.json loads.\n\n### Done when\n\n- `pnpm test` exits 0.\n",
+          "## Problem\n\nUpdate config format from outputty.json to setup.json.\n\n## Assumptions\n\nNone\n\n## Solution\n\nsetup.json loads.\n\n### Outcomes\n\n- **Positive:** setup.json loads cleanly.\n",
         ),
-      /old-code deletion \/ non-existence checks/,
+      /must include Negative outcomes/,
     );
     assert.equal(
       ticket.labelFor(
-        "## Problem\n\nUpdate config format from outputty.json to setup.json.\n\n## Assumptions\n\nNone\n\n## Solution\n\nsetup.json loads.\n\n### Done when\n\n- `pnpm test` exits 0.\n- `rg -n 'outputty\\.json' src/` returns 0 matches.\n",
+        "## Problem\n\nUpdate config format from outputty.json to setup.json.\n\n## Assumptions\n\nNone\n\n## Solution\n\nsetup.json loads.\n\n### Outcomes\n\n- **Positive:** setup.json loads cleanly.\n- **Negative:** legacy outputty.json reader and fallback are completely removed.\n",
       ),
       "ready",
     );
-    assert.equal(ticket.labelFor(baseRefactor("- `test ! -e src/plugins/old-stack.ts` exits 0.")), "ready");
     assert.equal(
-      ticket.labelFor(baseRefactor("- `rg -n 'AsyncLocalStorage|PluginStack' src/` returns 0 matches.")),
+      ticket.labelFor(
+        baseRefactor(
+          "- **Positive:** plugins run on the classless pipeline.\n- **Negative:** AsyncLocalStorage and dual-stack splice bridge cease to exist.",
+        ),
+      ),
       "ready",
     );
-    assert.equal(ticket.labelFor(baseRefactor("- `! rg -n 'legacyBridge' src/` exits 0.")), "ready");
     // Open questions still file needs-planning, and non-refactor UI bugs mentioning "delete" are not falsely flagged.
     assert.equal(
-      ticket.labelFor(baseRefactor("- `pnpm test` exits 0.").replace("None", "- Keep option A or B?")),
+      ticket.labelFor(baseRefactor("- **Positive:** works.").replace("None", "- Keep option A or B?")),
       "needs-planning",
     );
     assert.equal(
       ticket.labelFor(
-        "## Problem\n\nFix delete button crash in user settings.\n\n## Assumptions\n\nNone\n\n## Solution\n\nClicking delete succeeds.\n\n### Done when\n\n- `pnpm test` exits 0.\n",
+        "## Problem\n\nFix delete button crash in user settings.\n\n## Assumptions\n\nNone\n\n## Solution\n\nClicking delete succeeds.\n\n### Outcomes\n\n- **Positive:** clicking delete removes the item cleanly.\n",
       ),
       "ready",
     );
@@ -555,38 +548,38 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
 });
 
 describe("the build picks tickets by facts a script reads", () => {
-  test("each ticket is one builder; one sharing a path with a ticket started before it waits, and it says why it skips the rest", async () => {
-    const { orchestratePick } = await load(join(BUILD, "lib/pick.ts"));
+  test("each ticket is one builder; one sharing an overlapping Area with a ticket started before it waits, and it says why it skips the rest", async () => {
+    const { areasOverlap, orchestratePick } = await load(join(BUILD, "lib/pick.ts"));
+    assert.equal(areasOverlap("engine", "engine/sql"), true);
+    assert.equal(areasOverlap("engine/sql", "engine"), true);
+    assert.equal(areasOverlap("engine/sql", "engine/sql"), true);
+    assert.equal(areasOverlap("engine/sql", "engine/cache"), false);
     const ticket = (number, over = {}) => ({
       number,
       closed: false,
       onFeature: false,
       openBlockers: [],
-      gone: [],
-      paths: ["src/" + number + ".ts"],
+      areas: ["area-" + number],
       ...over,
     });
-    // Parallel builders on tickets sharing src/kernel files spent their runs resolving each other's conflicts.
     const picked = orchestratePick([
-      ticket(1),
-      ticket(2, { paths: ["src/1.ts"] }),
+      ticket(1, { areas: ["engine"] }),
+      ticket(2, { areas: ["engine/sql"] }),
       ticket(3, { closed: true }),
       ticket(4, { openBlockers: [9] }),
-      ticket(5, { gone: ["src/save.ts"] }),
-      ticket(6, { onFeature: true }),
-      ticket(7, { paths: ["src/7.ts", "prd.md", "trd.md", "glossary.md", "code.md", "README.md", "docs/spec.md"] }),
-      ticket(8, { paths: ["src/8.ts", "prd.md", "trd.md", "glossary.md", "code.md", "README.md", "docs/spec.md"] }),
+      ticket(5, { onFeature: true }),
+      ticket(6, { areas: ["cli"] }),
+      ticket(7, { areas: [] }),
     ]);
-    assert.deepEqual(picked.take, [1, 7, 8]);
+    assert.deepEqual(picked.take, [1, 6, 7]);
     assert.equal(picked.batches, undefined);
     assert.deepEqual(
       picked.skip.map((entry) => [entry.ticket, entry.reason, entry.why]),
       [
-        [2, "overlap", "src/1.ts is also in #1, which starts first"],
+        [2, "overlap", "area engine/sql overlaps with #1, which starts first"],
         [3, "done", "closed, or its PR merged into the feature branch"],
         [4, "blocked", "open blockers #9"],
-        [5, "outdated", "src/save.ts gone from the feature branch"],
-        [6, "done", "closed, or its PR merged into the feature branch"],
+        [5, "done", "closed, or its PR merged into the feature branch"],
       ],
     );
   });
@@ -699,7 +692,7 @@ describe("the build classifies a ticket", () => {
     );
   });
 
-  test("classifyIssue deterministically classifies from metadata, labels, and file/line heuristics and logs to classify.jsonl", async () => {
+  test("classifyIssue deterministically classifies from metadata, labels, and area/line heuristics and logs to classify.jsonl", async () => {
     const { classifyIssue } = await load(join(BUILD, "classify.ts"));
     const base = mkdtempSync(join(tmpdir(), "classify-det-"));
     const commonDir = join(base, ".git");
@@ -709,13 +702,13 @@ describe("the build classifies a ticket", () => {
       ticket: 98,
       issue: {
         title: "Tighten check",
-        body: "- **Complexity**: `simple`\n\n## Files\n- `src/a.ts`\n- `src/b.ts`\n",
+        body: "- **Complexity**: `simple`\n\n## Next\n- Area: `engine/a`, `engine/b`\n- Base: `main`\n",
         labels: [],
       },
       commonDir,
     });
     assert.equal(stamped.stack, false);
-    assert.equal(stamped.lines, 240);
+    assert.equal(stamped.lines, 400);
     assert.equal(stamped.source, "metadata");
     assert.deepEqual(stamped.layers, [{ title: "whole ticket", complexity: "simple" }]);
 
@@ -762,12 +755,12 @@ describe("the build classifies a ticket", () => {
       { title: "Part 2", complexity: "standard" },
     ]);
 
-    // Metadata bullets under ## Next (Files/Base/Drafted against) are never mistaken for stack layer titles.
+    // Metadata bullets under ## Next (Area/Base) are never mistaken for stack layer titles.
     const metaOnlyNext = classifyIssue({
       ticket: 102,
       issue: {
         title: "Collapse engines",
-        body: "- Estimated Lines: `1400`\n\n## Next\n- Files: `src/a.ts`, `src/b.ts`\n- Base: `feature/x`\n- Drafted against: `abc1234`\n",
+        body: "- Estimated Lines: `1400`\n\n## Next\n- Area: `engine/sql`, `cli`\n- Base: `feature/x`\n",
         labels: [{ name: "stack" }],
       },
       commonDir,
@@ -810,7 +803,7 @@ describe("the build classifies a ticket", () => {
     );
   });
 
-  test("unwrap stops on stale drift and otherwise classifies and creates the ticket worktree", () => {
+  test("unwrap classifies, creates the ticket worktree, and builds a fresh-spec Pre-flight kickoff without drift checks", () => {
     const origin = mkdtempSync(join(tmpdir(), "unwrap-origin-"));
     const dir = mkdtempSync(join(tmpdir(), "unwrap-work-"));
     const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -830,15 +823,16 @@ describe("the build classifies a ticket", () => {
       }),
     );
     mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "prd.md"), "# PRD\n");
+    writeFileSync(join(dir, "trd.md"), "# TRD\n");
     writeFileSync(join(dir, "src/app.ts"), "export const v = 1;\n");
     git(dir, "add", "-A");
     git(dir, "commit", "-q", "-m", "base");
-    const drafted = git(dir, "rev-parse", "HEAD").trim();
     git(dir, "push", "-q", "origin", "main");
 
     writeFileSync(
       join(dir, "ticket.md"),
-      `- Base: \`main\`\n- Drafted against: \`${drafted}\`\n\n## Files\n\n- \`src/app.ts\`\n`,
+      "## Problem\n\nRewrite app.\n\n### Outcomes\n\n- **Positive:** v2 works.\n- **Negative:** v1 removed.\n\n## Next\n\n- Area: `core/app`\n- Base: `main`\n",
     );
     writeFileSync(
       join(dir, "class.json"),
@@ -866,7 +860,8 @@ describe("the build classifies a ticket", () => {
         { cwd: dir },
       ),
     );
-    assert.equal(unwrapped.stale, false);
+    assert.equal(unwrapped.stale, undefined);
+    assert.deepEqual(unwrapped.areas, ["core/app"]);
     assert.equal(unwrapped.ecosystem, "typescript");
     assert.equal(unwrapped.configSource, "config");
     assert.equal(unwrapped.classification.stack, false);
@@ -874,15 +869,14 @@ describe("the build classifies a ticket", () => {
     assert.match(unwrapped.worktree, /\.worktrees\/ticket-42$/);
     assert.ok(existsSync(unwrapped.ticketFile));
     assert.match(readFileSync(unwrapped.ticketFile, "utf8"), /# #42 Ticket 42/);
-
-    writeFileSync(join(dir, "stale.md"), "- Base: main\n\n## Files\n\n- `src/app.ts`\n");
-    const stale = JSON.parse(
-      node(join(BUILD, "unwrap.ts"), ["43", "--base", "main", "--no-claim", "--body-file", join(dir, "stale.md")], {
-        cwd: dir,
-      }),
-    );
-    assert.equal(stale.stale, true);
-    assert.equal(stale.worktree, undefined);
+    const briefText = readFileSync(unwrapped.briefFile, "utf8");
+    assert.match(briefText, /## Fresh Specs & Coding Bar/);
+    assert.match(briefText, /prd\.md/);
+    assert.match(briefText, /trd\.md/);
+    assert.match(briefText, /## Build Pre-flight/);
+    assert.match(briefText, /VERDICT: CLOSED/);
+    assert.match(briefText, /VERDICT: NEEDS-USER/);
+    assert.doesNotMatch(briefText, /Scoped Drift Since Drafted/);
   });
 
   test("step-check.ts collects dirty files and affected tsconfig projects cleanly", async () => {
@@ -1134,21 +1128,23 @@ describe("the build classifies a ticket", () => {
     assert.deepEqual(ds.docStrippedFiles, [{ file: "src/types.ts", net: -3 }]);
 
     const unwrapMod = await load(join(BUILD, "unwrap.ts"));
+    writeFileSync(join(dir, "prd.md"), "# PRD\n");
     const kickoff = unwrapMod.buildKickoffBrief({
       ticket: 99,
       title: "Migrate",
-      body: `### Done when\n- oldHelper gone\n\n## Next\n- Files: \`src/a.ts\`\n- Drafted against: \`${baseSha.slice(0, 7)}\`\n`,
+      body: "### Outcomes\n- **Positive:** newHelper works\n- **Negative:** oldHelper gone\n\n## Next\n- Area: `core/helpers`\n- Base: `main`\n",
       worktree: dir,
       base: "main",
       ticketFile: join(dir, "tmp/ticket-99.md"),
-      codingBar: [],
+      codingBar: ["prd.md"],
       cfg: wtSetup,
     });
     assert.match(kickoff, /# Build Kickoff: #99 Migrate/);
-    assert.match(kickoff, /- src\/a\.ts \(\d+ lines\)/);
-    assert.match(kickoff, /## Scoped Drift Since Drafted/);
+    assert.match(kickoff, /Area: core\/helpers/);
+    assert.match(kickoff, /## Fresh Specs & Coding Bar/);
     assert.match(kickoff, /oldHelper gone/);
-    // The kickoff carries a runnable one-turn codemode batch read of ticket + coding bar + existing targets.
+    assert.doesNotMatch(kickoff, /Scoped Drift Since Drafted/);
+    // The kickoff carries a runnable one-turn codemode batch read of ticket + fresh specs/coding bar.
     const snippet = /## First Read \(one codemode turn\)[\s\S]*?```js\n([\s\S]*?)\n```/.exec(kickoff)?.[1] ?? "";
     assert.match(snippet, /Promise\.allSettled/);
     const AsyncFn = Object.getPrototypeOf(async () => {}).constructor;
@@ -1160,12 +1156,13 @@ describe("the build classifies a ticket", () => {
       ),
     };
     const out = await new AsyncFn("tools", snippet)(tools);
-    assert.deepEqual(seen, [join(dir, "tmp/ticket-99.md"), join(dir, "src/a.ts")]);
+    assert.deepEqual(seen, [join(dir, "tmp/ticket-99.md"), join(dir, "prd.md")]);
     assert.match(out, /ticket-99\.md\nENOENT/);
-    assert.match(out, /src\/a\.ts\nx/);
+    assert.match(out, /prd\.md\nx/);
 
-    // tmp/review-verify.mjs is auto-discovered and executed by both step-check.ts and review-prep.ts, failing preflight/receipt on non-zero exit and embedding verbatim source in preflight.md.
+    // tmp/preflight-plan.md and tmp/review-verify.mjs are auto-discovered and embedded in preflight.md / inline-bundle.md.
     const stepCheckMod = await load(join(BUILD, "step-check.ts"));
+    writeFileSync(join(dir, "tmp/preflight-plan.md"), "## Rewrite Design\nClean rewrite of helper.\n");
     writeFileSync(join(dir, "tmp/review-verify.mjs"), 'console.log("CHECK 1: FAIL"); process.exit(1);\n');
     const scFail = stepCheckMod.runStepCheck({ cwd: dir, base: "main" });
     assert.equal(scFail.reviewVerifyOk, false);
@@ -1173,6 +1170,9 @@ describe("the build classifies a ticket", () => {
     const rpFail = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
     assert.equal(rpFail.reviewVerifyOk, false);
     assert.equal(rpFail.preflightOk, false);
+    assert.equal(rpFail.preflightPlanFile, join(dir, "tmp/preflight-plan.md"));
+    assert.match(readFileSync(rpFail.preflightFile, "utf8"), /## Pre-flight Plan \(/);
+    assert.match(readFileSync(rpFail.preflightFile, "utf8"), /Clean rewrite of helper/);
     assert.match(readFileSync(rpFail.preflightFile, "utf8"), /## Review Verify Script \(FAIL:/);
     assert.match(readFileSync(rpFail.preflightFile, "utf8"), /CHECK 1: FAIL/);
 
@@ -1183,6 +1183,7 @@ describe("the build classifies a ticket", () => {
     const rpPass = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
     assert.equal(rpPass.reviewVerifyOk, true);
     assert.equal(rpPass.preflightOk, true);
+    assert.match(readFileSync(rpPass.inlineBundleFile, "utf8"), /## Pre-flight Plan \(/);
     assert.match(readFileSync(rpPass.inlineBundleFile, "utf8"), /## Review Verify Script \(PASS:/);
     assert.match(readFileSync(rpPass.inlineBundleFile, "utf8"), /CHECK 1: PASS/);
   });
@@ -1254,7 +1255,7 @@ describe("the build classifies a ticket", () => {
 
     writeFileSync(
       join(dir, "ticket.md"),
-      `- Base: \`main\`\n- Drafted against: \`${drafted}\`\n\n## Files\n\n- \`app/core.py\`\n`,
+      "## Problem\n\nUpdate core.\n\n### Outcomes\n\n- **Positive:** new_api works.\n- **Negative:** old_api removed.\n\n## Next\n\n- Area: `app/core`\n- Base: `main`\n",
     );
     writeFileSync(
       join(dir, "class.json"),

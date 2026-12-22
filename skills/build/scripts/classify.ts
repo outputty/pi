@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { cli, commonDir as getCommonDir, ghJson, isMain, print } from "./lib/shell.ts";
-import { pathsIn } from "./lib/ticket-body.ts";
+import { areasIn } from "./lib/ticket-body.ts";
 const RATINGS = ["simple", "standard", "high"] as const;
 const [STACK_ABOVE, LAYER_LINES] = [1000, 600];
 export type Complexity = (typeof RATINGS)[number];
@@ -92,20 +92,27 @@ export function classifyIssue({ ticket, issue, commonDir }: ClassifyOpts): Ticke
   const stamped = /^\s*(?:[-*]\s*)?(?:\*\*)?Complexity(?:\*\*)?:\s*`?(simple|standard|high)`?\b/im.exec(body);
   const c = (stamped?.[1].toLowerCase() as Complexity | undefined) ?? "standard";
   const META =
-    /^(?:\*\*)?(?:Files|Base|Drafted against|Complexity|Gating|Estimated Lines|Lines|Follow-?up|Blocked by|Depends on|Note)(?:\*\*)?:/i;
+    /^(?:\*\*)?(?:Areas?|Domain|Base|Complexity|Gating|Estimated Lines|Lines|Follow-?up|Blocked by|Depends on|Note)(?:\*\*)?:/i;
   const explicitLayers = sectionBullets(body, /^#{1,3}\s*Layers\b/i);
   const next = explicitLayers.length
     ? explicitLayers
     : sectionBullets(body, /^#{1,3}\s*Next\b/i).filter((l) => !META.test(l));
-  const files = Math.max(pathsIn(body).length, sectionBullets(body, /^(?:#{1,3}\s*)?Files\s*:?$/i).length);
+  const areas = areasIn(body).length;
+  const outcomes = sectionBullets(body, /^#{2,3}\s*Outcomes\b/i).length;
   const exp = /^\s*(?:[-*]\s*)?(?:Estimated\s+)?Lines:\s*`?(\d+)`?/im.exec(body);
-  const est = files ? Math.max(50, files * 120) : next.length ? Math.max(50, next.length * 150) : 200;
+  const est = areas
+    ? Math.max(80, areas * 200)
+    : outcomes
+      ? Math.max(80, outcomes * 100)
+      : next.length
+        ? Math.max(50, next.length * 150)
+        : 200;
   const lines = exp ? Math.max(1, Number(exp[1])) : est;
   const stack = (names.has("stack") || lines > STACK_ABOVE) && !names.has("no-stack");
   const n = Math.max(2, Math.ceil(lines / LAYER_LINES));
   const titles = next.length >= 2 ? next : Array.from({ length: n }, (_, i) => `Layer ${i + 1}`);
   const layers = (stack ? titles : ["whole ticket"]).map((title) => ({ title, complexity: c }));
-  const reason = stamped ? `ticket metadata Complexity: ${c}` : `heuristic (${files} files, ~${lines} lines)`;
+  const reason = stamped ? `ticket metadata Complexity: ${c}` : `heuristic (${areas} areas, ~${lines} lines)`;
   const draft = { stack, lines, layers, reason, source: stamped ? "metadata" : "heuristic" };
   return finalizeClassification(draft, ticket, labels, commonDir);
 }

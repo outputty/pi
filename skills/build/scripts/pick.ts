@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-import { checkDrift } from "./drift.ts";
 import { orchestratePick } from "./lib/pick.ts";
 import { cli, isMain, print, runAsync } from "./lib/shell.ts";
-import { closingTickets, pathsIn } from "./lib/ticket-body.ts";
+import { areasIn, closingTickets } from "./lib/ticket-body.ts";
 export async function orchestrateBuildPick(argv: string[]) {
   const { positionals, values } = cli("feature base", "", "", argv);
   const feature = (values.feature ?? values.base) as string;
@@ -18,8 +17,7 @@ export async function orchestrateBuildPick(argv: string[]) {
     const openBlockers = blkRaw.split("\n").filter(Boolean).map(Number);
     return { t, issue: JSON.parse(issueRaw) as { body: string; state: string }, openBlockers };
   };
-  const [, mergedRaw, rows] = await Promise.all([
-    runAsync("git", ["fetch", "origin", feature]),
+  const [mergedRaw, rows] = await Promise.all([
     ghOut("pr", "list", "--base", feature, "--state", "merged", "--limit", "200", "--json", "body"),
     Promise.all(tickets.map(fetchRow)),
   ]);
@@ -27,13 +25,13 @@ export async function orchestrateBuildPick(argv: string[]) {
     (JSON.parse(mergedRaw) as Array<{ body: string }>).flatMap((pr) => closingTickets(pr.body)),
   );
   return orchestratePick(
-    rows.map(({ t, issue, openBlockers }) => {
-      const [closed, onFeature] = [issue.state === "CLOSED", closedSet.has(t)];
-      const skip = closed || onFeature || openBlockers.length > 0;
-      const dPaths = skip ? [] : checkDrift({ ticket: t, body: issue.body, base: feature, skipFetch: true }).paths;
-      const gone = dPaths.filter((e) => e.state === "gone").map((e) => e.path);
-      return { number: t, closed, onFeature, openBlockers, gone, paths: pathsIn(issue.body) };
-    }),
+    rows.map(({ t, issue, openBlockers }) => ({
+      number: t,
+      closed: issue.state === "CLOSED",
+      onFeature: closedSet.has(t),
+      openBlockers,
+      areas: areasIn(issue.body),
+    })),
   );
 }
 if (isMain(import.meta.url)) print(await orchestrateBuildPick(process.argv.slice(2)));

@@ -1,5 +1,16 @@
 # @outputty/pi
 
+## 0.60.0
+
+### Minor Changes
+
+- Shift tickets to rewrite-first behavioral contracts and move fresh-spec planning, obsolete/spec-conflict gates, and runnable positive/negative verification into Build Pre-flight:
+
+  - Replace draft-time `Files:`, `Drafted against:`, `tmp/base-check`, and shell-based `Done when` checks with desired-state `## Solution` examples, conceptual `### Outcomes` (positive + required negative outcomes for updates/refactors/deletions), and coarse `- Area:` scheduling tags.
+  - Remove `skills/build/scripts/drift.ts` and switch `pick.ts` parallel scheduling to coarse `Area:` overlap checks (`areasOverlap`).
+  - Add Build Pre-flight (`tmp/preflight-plan.md` + `tmp/review-verify.mjs` proved failing on Base before coding), with explicit obsolete-ticket handling (`VERDICT: CLOSED` when already fixed on Base; `VERDICT: NEEDS-USER` with `ask` + `send-back` + orchestrator notification when current `prd.md`/`trd.md`/`glossary.md` contradicts the ticket premise).
+  - Mechanically gate repo edits in `extensions/builder-runs.ts` behind `tmp/preflight-plan.md`, embed `tmp/preflight-plan.md` into `review-prep.ts` bundles, and instruct `reviewer`/`reviewer-neon` to audit both rewrite cleanliness and complete deletion.
+
 ## 0.59.0
 
 ### Minor Changes
