@@ -252,13 +252,9 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     return started;
   };
 
-  const ensureApi = async (repo: string, profile: setup.LspConfig) => {
+  const ensureApi = async (repo: string, profile: setup.LspConfig): Promise<API<true> | undefined> => {
     const existing = apis.get(repo);
-    if (existing) {
-      const server = await ensureServer(repo, profile).catch(() => undefined);
-      const api = await existing.catch(() => undefined);
-      return server && api ? { server, api } : undefined;
-    }
+    if (existing) return existing.catch(() => undefined);
     const started = (async () => {
       const server = await ensureServer(repo, profile);
       const session = await server.request<{ pipe?: string } | null>("custom/initializeAPISession", {});
@@ -269,11 +265,7 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
       return Promise.reject(err);
     });
     apis.set(repo, started);
-    const [server, api] = await Promise.all([
-      ensureServer(repo, profile).catch(() => undefined),
-      started.catch(() => undefined),
-    ]);
-    return server && api ? { server, api } : undefined;
+    return started.catch(() => undefined);
   };
 
   const diagOf = async (repo: string, files: string[]) => {
@@ -290,19 +282,23 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     proposed: string,
     importers: string[],
   ): Promise<Located[]> => {
-    const session = await ensureApi(repo, profile);
-    if (!session) return [];
-    const { server, api } = session;
+    const api = await ensureApi(repo, profile);
+    if (!api) return [];
     const absTarget = join(repo, relTarget);
     const existsOnDisk = existsSync(absTarget);
-    const existingRelFiles = [relTarget, ...importers].filter((file) => existsSync(join(repo, file)));
     const existingImporters = importers.map((file) => join(repo, file)).filter((abs) => existsSync(abs));
-    const existingFiles = existingRelFiles.map((file) => join(repo, file));
+    const existingFiles = existsOnDisk ? [absTarget, ...existingImporters] : existingImporters;
     const run = async (): Promise<Located[]> => {
-      existingRelFiles.forEach(server.syncDocument);
-      await using base = await api.getCurrentLanguageServerSnapshot(
+      await using rawBase = await api.getCurrentLanguageServerSnapshot(
         existingFiles.length ? { openFiles: existingFiles } : undefined,
       );
+      await using overlaidBase = existingFiles.length
+        ? await rawBase.update({
+            fileSystem: createFileSystemLayer(existingFiles.map((abs) => [abs, readFileSync(abs, "utf8")])),
+            ensurePrograms: true,
+          })
+        : undefined;
+      const base = overlaidBase ?? rawBase;
       const baseErrors = existingFiles.length
         ? await collectSnapshotDiagnostics(repo, api, base, existingFiles)
         : new Map<string, LspDiagnostic[]>();
