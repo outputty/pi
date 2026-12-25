@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -120,7 +120,7 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
       /function stateFor\(name: string\): string/,
     );
     assert.equal(await lsp({ action: "find", name: "MemoryStore" }), "src/memory-store.ts:3:14  MemoryStore");
-    assert.equal(await lsp({ action: "symbols", file: "src/memory-store.ts" }), "1  Store\n3  MemoryStore\n  4  read");
+    assert.equal(await lsp({ action: "symbols", file: "src/memory-store.ts" }), "3  MemoryStore\n  4  read");
   });
 
   test("refs, callers, def, impls, and hover work in one shot without passing file when the symbol is declared in the repo", async () => {
@@ -170,77 +170,89 @@ describe("the lsp tool navigates TypeScript by symbol name through tsc --lsp", (
   });
 });
 
-describe("an edit or write ends with where TypeScript stands on the file and the files that import it", () => {
+describe("a TypeScript edit or write is checked speculatively before disk write", () => {
   const repo = makeRepo();
   const loaded = loadTool();
   after(() => loaded.session_shutdown());
-  // pi runs tool_call before the tool and tool_result after it; the write between them stands in for the edit.
-  async function change(file: string, text: string, toolName = "edit") {
-    const event = { toolName, toolCallId: "call-" + Math.random(), input: { path: file } };
-    await loaded.tool_call(event, { cwd: repo });
-    writeFileSync(join(repo, file), text);
+  async function change(file: string, text: string, toolName: "edit" | "write" = "edit") {
+    const abs = join(repo, file);
+    const input =
+      toolName === "write"
+        ? { path: file, content: text }
+        : { path: file, edits: [{ oldText: readFileSync(abs, "utf8"), newText: text }] };
+    const event = { toolName, toolCallId: "call-" + Math.random(), input };
+    const gate = await loaded.tool_call(event, { cwd: repo });
+    if (gate?.block) return { blocked: true as const, reason: gate.reason as string };
+    writeFileSync(abs, text);
     const done = { ...event, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false };
-    return loaded.tool_result(done, { cwd: repo });
+    const result = await loaded.tool_result(done, { cwd: repo });
+    return { blocked: false as const, result };
   }
-  const reportOf = (result: any) => result.content.at(-1).text;
 
   test(
-    "a changed signature reports the callers it broke, then what remains, then that none are left",
+    "a changed signature blocks before disk write with the callers it would break, while valid edits proceed without post-edit TS diagnostics",
     { timeout: 60_000 },
     async () => {
-      const changed = await change(
+      const beforeDisk = readFileSync(join(repo, "src/engine.ts"), "utf8");
+      const blocked = await change(
         "src/engine.ts",
         'export function stateFor(id: number): string {\n  return "state-" + id;\n}\n\nexport interface Store {\n  read(): string;\n}\n',
       );
-      assert.equal(changed.content[0].text, "Successfully replaced 1 block(s).");
+      assert.equal(blocked.blocked, true);
       assert.match(
-        reportOf(changed),
-        /^TypeScript after this change, in src\/engine\.ts and the 4 files that import it: 3 new errors\./,
+        blocked.reason,
+        /^Blocked edit to src\/engine\.ts — TypeScript after this change, in src\/engine\.ts and the 4 files that import it: 3 new errors\./,
       );
-      assert.match(reportOf(changed), /src\/layer\.ts:4 TS2345/);
-      assert.match(reportOf(changed), /src\/claims\.ts:3 TS2345/);
-      const fixed = await change(
+      assert.match(blocked.reason, /src\/layer\.ts:4 TS2345/);
+      assert.match(blocked.reason, /src\/claims\.ts:3 TS2345/);
+      assert.equal(readFileSync(join(repo, "src/engine.ts"), "utf8"), beforeDisk);
+
+      const valid = await change(
         "src/layer.ts",
-        'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): string {\n  return stateFor(1);\n}\n',
+        'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): string {\n  return stateFor("ok");\n}\n',
       );
-      assert.match(
-        reportOf(fixed),
-        /^TypeScript after this change, in src\/layer\.ts and the 0 files that import it: no errors\.$/,
-      );
-      const claims = await change(
-        "src/claims.ts",
-        'import { stateFor } from "./engine.ts";\n\nexport const claims = stateFor(2);\n',
-      );
-      assert.match(reportOf(claims), /no errors\.$/);
+      assert.equal(valid.blocked, false);
+      assert.equal(valid.result, undefined);
     },
   );
 
   test(
-    "an edit that breaks its own file gets the new error, and the same error moved down a line is not new",
+    "an edit introducing a new error is blocked, while shifting a pre-existing error down a line is allowed",
     { timeout: 60_000 },
     async () => {
       const broken =
-        'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): number {\n  return stateFor(1);\n}\n';
+        'import { stateFor } from "./engine.ts";\n\nexport function buildLayer(): number {\n  return stateFor("1");\n}\n';
+      const blocked = await change("src/layer.ts", broken);
+      assert.equal(blocked.blocked, true);
       assert.match(
-        reportOf(await change("src/layer.ts", broken)),
+        blocked.reason,
         /1 new error\.\nsrc\/layer\.ts:4 TS2322 Type 'string' is not assignable to type 'number'\./,
       );
-      assert.match(
-        reportOf(await change("src/layer.ts", "// layer\n" + broken)),
-        /no new errors; 1 remain\.\nsrc\/layer\.ts:5 TS2322/,
-      );
+
+      // Put the pre-existing error on disk, then shift it down a line: no new errors, so allowed.
+      writeFileSync(join(repo, "src/layer.ts"), broken);
+      const shifted = await change("src/layer.ts", "// layer\n" + broken);
+      assert.equal(shifted.blocked, false);
+      assert.equal(shifted.result, undefined);
     },
   );
 
   test(
-    "a new file is checked, and a file outside TypeScript leaves the result as written",
+    "a new TypeScript file with errors is blocked before disk write, valid TS and non-TS files succeed",
     { timeout: 60_000 },
     async () => {
-      assert.match(
-        reportOf(await change("src/fresh.ts", "export const fresh: number = 'x';\n", "write")),
-        /src\/fresh\.ts:1 TS2322/,
-      );
-      assert.equal(await change("notes.md", "# notes\n", "write"), undefined);
+      const blocked = await change("src/fresh.ts", "export const fresh: number = 'x';\n", "write");
+      assert.equal(blocked.blocked, true);
+      assert.match(blocked.reason, /src\/fresh\.ts:1 TS2322/);
+      assert.equal(existsSync(join(repo, "src/fresh.ts")), false);
+
+      const valid = await change("src/fresh.ts", "export const fresh: number = 1;\n", "write");
+      assert.equal(valid.blocked, false);
+      assert.equal(valid.result, undefined);
+
+      const md = await change("notes.md", "# notes\n", "write");
+      assert.equal(md.blocked, false);
+      assert.equal(md.result, undefined);
     },
   );
 });
@@ -320,43 +332,41 @@ describe("sibling ticket worktrees get edit diagnostics and lsp queries from the
   });
 
   test(
-    "editing an absolute path in a sibling worktree from build-loop reports TypeScript diagnostics",
+    "editing an absolute path in a sibling worktree from build-loop blocks broken TypeScript edits before disk write",
     { timeout: 60_000 },
     async () => {
       const absFile = join(ticketWt, "src/ticket-only.ts");
-      const event = { toolName: "edit", toolCallId: "wt-edit-1", input: { path: absFile } };
-      await loaded.tool_call(event, { cwd: buildLoop });
-      writeFileSync(
-        absFile,
-        'import { stateFor } from "./engine.ts";\n\nexport function ticketOnlyHelper(id: number): string {\n  return stateFor(String(id));\n}\n',
-      );
-      const result = await loaded.tool_result(
-        { ...event, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false },
-        { cwd: buildLoop },
-      );
-      assert.ok(result, "expected TypeScript diagnostic footer on sibling worktree edit");
+      const beforeDisk = readFileSync(absFile, "utf8");
+      const brokenText =
+        'import { stateFor } from "./engine.ts";\n\nexport function ticketOnlyHelper(id: number): string {\n  return stateFor(String(id));\n}\n';
+      const event = {
+        toolName: "edit",
+        toolCallId: "wt-edit-1",
+        input: { path: absFile, edits: [{ oldText: beforeDisk, newText: brokenText }] },
+      };
+      const gate = await loaded.tool_call(event, { cwd: buildLoop });
+      assert.ok(gate?.block, "expected speculative pre-edit block on sibling worktree edit");
       assert.match(
-        result.content.at(-1).text,
-        /^TypeScript after this change, in src\/ticket-only\.ts and the 1 file that imports it: 1 new error\./,
+        gate.reason,
+        /^Blocked edit to src\/ticket-only\.ts — TypeScript after this change, in src\/ticket-only\.ts and the 1 file that imports it: 1 new error\./,
       );
-      assert.match(result.content.at(-1).text, /src\/ticket-caller\.ts:3 TS2345/);
+      assert.match(gate.reason, /src\/ticket-caller\.ts:3 TS2345/);
+      assert.equal(readFileSync(absFile, "utf8"), beforeDisk);
 
-      // Fix the caller so subsequent tests see a clean worktree.
-      const fixEvent = {
+      const validText = beforeDisk.replace("return stateFor(id);", "return stateFor(id.trim());");
+      const validEvent = {
         toolName: "edit",
         toolCallId: "wt-edit-2",
-        input: { path: join(ticketWt, "src/ticket-caller.ts") },
+        input: { path: absFile, edits: [{ oldText: beforeDisk, newText: validText }] },
       };
-      await loaded.tool_call(fixEvent, { cwd: buildLoop });
-      writeFileSync(
-        join(ticketWt, "src/ticket-caller.ts"),
-        'import { ticketOnlyHelper } from "./ticket-only.ts";\n\nexport const used = ticketOnlyHelper(42);\n',
-      );
-      const fixed = await loaded.tool_result(
-        { ...fixEvent, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false },
+      const validGate = await loaded.tool_call(validEvent, { cwd: buildLoop });
+      assert.equal(validGate, undefined);
+      writeFileSync(absFile, validText);
+      const validResult = await loaded.tool_result(
+        { ...validEvent, content: [{ type: "text", text: "Successfully replaced 1 block(s)." }], isError: false },
         { cwd: buildLoop },
       );
-      assert.match(fixed.content.at(-1).text, /no errors\.$/);
+      assert.equal(validResult, undefined);
     },
   );
 
@@ -455,6 +465,49 @@ test("checkedTarget and lsp execute honor .pi/setup.json lsp config (disable and
     );
     assert.deepEqual(checkedTarget(dir, "edit", { path: "app/main.py" }), { repo: dir, file: "app/main.py" });
     assert.equal(checkedTarget(dir, "edit", { path: "src/app.ts" }), undefined);
+  } finally {
+    await loaded.session_shutdown();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("non-TypeScript LSPs continue receiving post-edit textDocument/diagnostic feedback on tool_result", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lsp-non-ts-"));
+  let calls = 0;
+  const loaded = loadTool({
+    lsp: {
+      async start(repo) {
+        return {
+          repo,
+          uriOf: (file) => `file://${join(repo, file)}`,
+          syncDocument: () => {},
+          request: (async () => null) as <T = unknown>() => Promise<T>,
+          diagnostics: async () =>
+            calls++ === 0
+              ? []
+              : [{ range: { start: { line: 0, character: 0 } }, code: "E1", severity: 1, message: "NameError" }],
+          stop: () => {},
+        };
+      },
+    },
+  });
+  try {
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    mkdirSync(join(dir, "app"), { recursive: true });
+    writeFileSync(
+      join(dir, ".pi/setup.json"),
+      JSON.stringify({ lsp: { command: ["pyright-langserver", "--stdio"], extensions: [".py"] } }),
+    );
+    writeFileSync(join(dir, "app/main.py"), "x = 1\n");
+    const event = { toolName: "edit", toolCallId: "py-1", input: { path: "app/main.py" } };
+    const gate = await loaded.tool_call(event, { cwd: dir });
+    assert.equal(gate, undefined);
+    const result = await loaded.tool_result(
+      { ...event, content: [{ type: "text", text: "Edited app/main.py" }], isError: false },
+      { cwd: dir },
+    );
+    assert.match(result.content.at(-1).text, /^LSP after this change[\s\S]*app\/main\.py:1 \[E1\] NameError/);
   } finally {
     await loaded.session_shutdown();
     rmSync(dir, { recursive: true, force: true });
