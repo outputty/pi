@@ -1,10 +1,12 @@
-/** Repo-configured LSP navigation (`lsp` tool) and post-edit diagnostics (`edit`/`write`) via `vscode-jsonrpc/node`. */
+/** Repo-configured LSP navigation (`lsp` tool), speculative TypeScript pre-edit checking (`edit`/`write`), and non-TS post-edit diagnostics. */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Type } from "typebox";
+import { API, DiagnosticCategory, type Project, type Snapshot } from "typescript/async";
+import { createFileSystemLayer } from "typescript/fs";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import * as setup from "../skills/build/scripts/lib/setup.ts";
 import type { LspConnection, LspDiagnostic, LspPort, OutputtyDeps } from "./lib/deps.ts";
@@ -215,29 +217,95 @@ async function lookupSymbol(server: LspConnection, { extensions: exts }: setup.L
 
 export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
   const servers = new Map<string, Promise<LspConnection>>();
+  const apis = new Map<string, Promise<API<true>>>();
   const before = new Map<string, { repo: string; files: string[]; errors: Map<string, LspDiagnostic[]> }>();
   const load = (repo: string) => deps.config.load(repo);
-  const stop = (e: Promise<LspConnection>) => e.then((s) => s.stop()).catch(() => undefined);
-  const ensureServer = async (repo: string, p = lspProfileFor(repo, load)): Promise<LspConnection> => {
-    if (!p.enabled) fail("lsp is disabled for this repo in .pi/setup.json");
+  const stopServer = (entry: Promise<LspConnection>) => entry.then((server) => server.stop()).catch(() => undefined);
+  const stopApi = (entry: Promise<API<true>> | undefined) =>
+    entry ? entry.then((api) => api[Symbol.asyncDispose]()).catch(() => undefined) : Promise.resolve();
+  const isTypeScriptProfile = (profile: setup.LspConfig) =>
+    !profile.command?.length || basename(profile.command[0]) === "tsc";
+
+  const ensureServer = async (repo: string, profile = lspProfileFor(repo, load)): Promise<LspConnection> => {
+    if (!profile.enabled) fail("lsp is disabled for this repo in .pi/setup.json");
     const existing = servers.get(repo);
     if (existing) return (servers.delete(repo), servers.set(repo, existing), existing);
     const started: Promise<LspConnection> = deps.lsp
-      .start(repo, p)
-      .catch((e) => (servers.get(repo) === started && servers.delete(repo), Promise.reject(e)));
+      .start(repo, profile)
+      .catch((err) => (servers.get(repo) === started && servers.delete(repo), Promise.reject(err)));
     servers.set(repo, started);
-    const active = new Set([repo, ...[...before.values()].map((b) => b.repo)]);
-    const drop = (k: string) => (void stop(servers.get(k)!), servers.delete(k));
-    for (const k of [...servers.keys()]) if (!active.has(k) && !existsSync(k)) drop(k);
-    for (const k of [...servers.keys()]) if (servers.size > 4 && !active.has(k)) drop(k);
+    const active = new Set([repo, ...[...before.values()].map((entry) => entry.repo)]);
+    const drop = (key: string) => {
+      void stopApi(apis.get(key));
+      apis.delete(key);
+      void stopServer(servers.get(key)!);
+      servers.delete(key);
+    };
+    for (const key of [...servers.keys()]) if (!active.has(key) && !existsSync(key)) drop(key);
+    for (const key of [...servers.keys()]) if (servers.size > 4 && !active.has(key)) drop(key);
     return started;
   };
+
+  const ensureApi = async (repo: string, profile: setup.LspConfig): Promise<API<true> | undefined> => {
+    const existing = apis.get(repo);
+    if (existing) return existing.catch(() => undefined);
+    const started = (async () => {
+      const server = await ensureServer(repo, profile);
+      const session = await server.request<{ pipe?: string } | null>("custom/initializeAPISession", {});
+      if (!session?.pipe) fail("tsc --lsp did not return an API session pipe");
+      return API.fromLSPConnection({ pipe: session.pipe });
+    })().catch((err) => {
+      if (apis.get(repo) === started) apis.delete(repo);
+      return Promise.reject(err);
+    });
+    apis.set(repo, started);
+    return started.catch(() => undefined);
+  };
+
   const diagOf = async (repo: string, files: string[]) => {
     const server = await ensureServer(repo).catch(() => undefined);
     if (!server) return undefined;
-    const { errors, timedOut } = await collectDiagnosticsWithinBudget(repo, files, (f) => server.diagnostics(f));
+    const { errors, timedOut } = await collectDiagnosticsWithinBudget(repo, files, (file) => server.diagnostics(file));
     return timedOut && !errors.has(files[0]) ? undefined : errors;
   };
+
+  const speculativeTsCheck = async (
+    repo: string,
+    profile: setup.LspConfig,
+    relTarget: string,
+    proposed: string,
+    importers: string[],
+  ): Promise<Located[]> => {
+    const api = await ensureApi(repo, profile);
+    if (!api) return [];
+    const absTarget = join(repo, relTarget);
+    const existsOnDisk = existsSync(absTarget);
+    const existingImporters = importers.map((file) => join(repo, file)).filter((abs) => existsSync(abs));
+    const existingFiles = existsOnDisk ? [absTarget, ...existingImporters] : existingImporters;
+    const run = async (): Promise<Located[]> => {
+      await using base = await api.getCurrentLanguageServerSnapshot(
+        existingFiles.length ? { openFiles: existingFiles } : undefined,
+      );
+      using _batch = api.batchContext();
+      const baseErrors = existingFiles.length
+        ? await collectSnapshotDiagnostics(repo, base, existingFiles)
+        : new Map<string, LspDiagnostic[]>();
+      await using spec = await base.update({
+        fileSystem: createFileSystemLayer([[absTarget, proposed]]),
+        openFiles: existsOnDisk ? undefined : [absTarget],
+        ensurePrograms: true,
+      });
+      const specErrors = await collectSnapshotDiagnostics(repo, spec, [absTarget, ...existingImporters]);
+      return [relTarget, ...importers].flatMap((file) =>
+        newDiagnostics(baseErrors.get(file) ?? [], specErrors.get(file) ?? []).map((diagnostic) => ({
+          file,
+          diagnostic,
+        })),
+      );
+    };
+    return withTimeout(run(), DIAGNOSTIC_BUDGET_MS, () => [] as Located[]).catch(() => []);
+  };
+
   const opt = (description: string) => Type.Optional(Type.String({ description }));
   const lits = ACTIONS.map((a) => Type.Literal(a));
   pi.registerTool({
@@ -268,13 +336,25 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     },
   });
   pi.on("tool_call", async (ev, ctx) => {
-    const t = checkedTarget(ctx.cwd, ev.toolName, ev.input as { path?: unknown }, load);
-    if (!t) return;
-    const pat = `from ['"][^'"]*/${escRe(t.file.replace(/^.*\//, "").replace(CHECKED_FILE, ""))}(\\.[cm]?[jt]sx?)?['"]`;
-    const imps = gitLines(t.repo, ["grep", "-l", "-E", "-e", pat, "--", ...TS_GLOBS]).filter((f) => f !== t.file);
-    const files = [t.file, ...imps.slice(0, MAX_IMPORTERS)];
-    const errors = await diagOf(t.repo, files);
-    if (errors) before.set(ev.toolCallId, { repo: t.repo, files: files.filter((f) => errors.has(f)), errors });
+    const rawInput = (ev.input ?? {}) as Record<string, unknown>;
+    const target = checkedTarget(ctx.cwd, ev.toolName, rawInput, load);
+    if (!target) return;
+    const pat = `from ['"][^'"]*/${escRe(target.file.replace(/^.*\//, "").replace(CHECKED_FILE, ""))}(\\.[cm]?[jt]sx?)?['"]`;
+    const importers = gitLines(target.repo, ["grep", "-l", "-E", "-e", pat, "--", ...TS_GLOBS])
+      .filter((file) => file !== target.file)
+      .slice(0, MAX_IMPORTERS);
+    const profile = lspProfileFor(target.repo, load);
+    if (isTypeScriptProfile(profile)) {
+      const proposed = proposedFileContent(join(target.repo, target.file), ev.toolName, rawInput);
+      if (proposed === undefined) return;
+      const fresh = await speculativeTsCheck(target.repo, profile, target.file, proposed, importers);
+      if (!fresh.length) return;
+      const report = diagnosticReport(target.file, importers.length, fresh, [], "TypeScript");
+      return { block: true, reason: `Blocked ${ev.toolName} to ${target.file} — ${report}` };
+    }
+    const files = [target.file, ...importers];
+    const errors = await diagOf(target.repo, files);
+    if (errors) before.set(ev.toolCallId, { repo: target.repo, files: files.filter((file) => errors.has(file)), errors });
   });
   pi.on("tool_result", async (ev, ctx) => {
     if (ev.toolName === "bash" && !ev.isError && !ev.parentToolCallId && ctx?.cwd) {
@@ -290,16 +370,70 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const [was] = [before.get(ev.toolCallId), before.delete(ev.toolCallId)];
     const after = !was || ev.isError ? undefined : await diagOf(was.repo, was.files);
     if (!was || !after) return;
-    const checked = was.files.filter((f) => after.has(f));
-    const toLoc = (f: string) => (diagnostic: LspDiagnostic) => ({ file: f, diagnostic });
-    const fresh = checked.flatMap((f) => newDiagnostics(was.errors.get(f) ?? [], after.get(f) ?? []).map(toLoc(f)));
-    const rem = checked.flatMap((f) => (after.get(f) ?? []).map(toLoc(f)));
-    const label = lspProfileFor(was.repo, load).command?.length ? "LSP" : "TypeScript";
-    const text = diagnosticReport(checked[0], checked.length - 1, fresh, rem, label);
+    const checked = was.files.filter((file) => after.has(file));
+    const toLoc = (file: string) => (diagnostic: LspDiagnostic) => ({ file, diagnostic });
+    const fresh = checked.flatMap((file) => newDiagnostics(was.errors.get(file) ?? [], after.get(file) ?? []).map(toLoc(file)));
+    const rem = checked.flatMap((file) => (after.get(file) ?? []).map(toLoc(file)));
+    const text = diagnosticReport(checked[0], checked.length - 1, fresh, rem, "LSP");
     return { content: [...ev.content, { type: "text", text }] };
   });
   pi.on("session_shutdown", async () => {
-    await Promise.all([...servers.values()].map(stop));
-    (servers.clear(), before.clear());
+    await Promise.all([...apis.values()].map(stopApi));
+    await Promise.all([...servers.values()].map(stopServer));
+    (apis.clear(), servers.clear(), before.clear());
   });
+}
+
+function proposedFileContent(absPath: string, toolName: string, input: Record<string, unknown>): string | undefined {
+  if (toolName === "write") return typeof input.content === "string" ? input.content : undefined;
+  if (toolName !== "edit" || !existsSync(absPath)) return undefined;
+  const edits = Array.isArray(input.edits)
+    ? input.edits
+    : typeof input.oldText === "string" && typeof input.newText === "string"
+      ? [{ oldText: input.oldText, newText: input.newText }]
+      : [];
+  if (!edits.length) return undefined;
+  let text = readFileSync(absPath, "utf8");
+  for (const entry of edits) {
+    if (!entry || typeof entry.oldText !== "string" || typeof entry.newText !== "string") return undefined;
+    const index = text.indexOf(entry.oldText);
+    if (index < 0) return undefined;
+    text = text.slice(0, index) + entry.newText + text.slice(index + entry.oldText.length);
+  }
+  return text;
+}
+
+async function collectSnapshotDiagnostics(
+  repo: string,
+  snapshot: Snapshot,
+  absFiles: string[],
+): Promise<Map<string, LspDiagnostic[]>> {
+  const byProject = new Map<string, { project: Project; files: string[] }>();
+  for (const abs of absFiles) {
+    const project = await snapshot.getDefaultProjectForFile(abs);
+    if (!project) continue;
+    const group = byProject.get(project.id) ?? { project, files: [] };
+    group.files.push(abs);
+    byProject.set(project.id, group);
+  }
+  const errors = new Map<string, LspDiagnostic[]>();
+  for (const { project, files } of byProject.values()) {
+    const [syntactic, semantic] = await Promise.all([
+      project.program.getSyntacticDiagnostics(files),
+      project.program.getSemanticDiagnostics(files),
+    ]);
+    for (const diag of [...syntactic, ...semantic]) {
+      if (diag.category !== DiagnosticCategory.Error || !diag.fileName) continue;
+      const rel = relative(repo, diag.fileName);
+      const list = errors.get(rel) ?? [];
+      list.push({
+        range: { start: { line: diag.startPosition?.line ?? 0, character: diag.startPosition?.character ?? 0 } },
+        code: diag.code,
+        severity: 1,
+        message: diag.text,
+      });
+      errors.set(rel, list);
+    }
+  }
+  return errors;
 }
