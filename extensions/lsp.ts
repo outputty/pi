@@ -222,7 +222,13 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
   const load = (repo: string) => deps.config.load(repo);
   const stopServer = (entry: Promise<LspConnection>) => entry.then((server) => server.stop()).catch(() => undefined);
   const stopApi = (entry: Promise<API<true>> | undefined) =>
-    entry ? entry.then((api) => api[Symbol.asyncDispose]()).catch(() => undefined) : Promise.resolve();
+    entry
+      ? withTimeout(
+          entry.then((api) => api[Symbol.asyncDispose]()),
+          1_000,
+          () => undefined,
+        ).catch(() => undefined)
+      : Promise.resolve();
   const isTypeScriptProfile = (profile: setup.LspConfig) =>
     !profile.command?.length || basename(profile.command[0]) === "tsc";
 
@@ -246,9 +252,13 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     return started;
   };
 
-  const ensureApi = async (repo: string, profile: setup.LspConfig): Promise<API<true> | undefined> => {
+  const ensureApi = async (repo: string, profile: setup.LspConfig) => {
     const existing = apis.get(repo);
-    if (existing) return existing.catch(() => undefined);
+    if (existing) {
+      const server = await ensureServer(repo, profile).catch(() => undefined);
+      const api = await existing.catch(() => undefined);
+      return server && api ? { server, api } : undefined;
+    }
     const started = (async () => {
       const server = await ensureServer(repo, profile);
       const session = await server.request<{ pipe?: string } | null>("custom/initializeAPISession", {});
@@ -259,7 +269,11 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
       return Promise.reject(err);
     });
     apis.set(repo, started);
-    return started.catch(() => undefined);
+    const [server, api] = await Promise.all([
+      ensureServer(repo, profile).catch(() => undefined),
+      started.catch(() => undefined),
+    ]);
+    return server && api ? { server, api } : undefined;
   };
 
   const diagOf = async (repo: string, files: string[]) => {
@@ -276,26 +290,28 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     proposed: string,
     importers: string[],
   ): Promise<Located[]> => {
-    const api = await ensureApi(repo, profile);
-    if (!api) return [];
+    const session = await ensureApi(repo, profile);
+    if (!session) return [];
+    const { server, api } = session;
     const absTarget = join(repo, relTarget);
     const existsOnDisk = existsSync(absTarget);
+    const existingRelFiles = [relTarget, ...importers].filter((file) => existsSync(join(repo, file)));
     const existingImporters = importers.map((file) => join(repo, file)).filter((abs) => existsSync(abs));
-    const existingFiles = existsOnDisk ? [absTarget, ...existingImporters] : existingImporters;
+    const existingFiles = existingRelFiles.map((file) => join(repo, file));
     const run = async (): Promise<Located[]> => {
+      existingRelFiles.forEach(server.syncDocument);
       await using base = await api.getCurrentLanguageServerSnapshot(
         existingFiles.length ? { openFiles: existingFiles } : undefined,
       );
-      using _batch = api.batchContext();
       const baseErrors = existingFiles.length
-        ? await collectSnapshotDiagnostics(repo, base, existingFiles)
+        ? await collectSnapshotDiagnostics(repo, api, base, existingFiles)
         : new Map<string, LspDiagnostic[]>();
       await using spec = await base.update({
         fileSystem: createFileSystemLayer([[absTarget, proposed]]),
         openFiles: existsOnDisk ? undefined : [absTarget],
         ensurePrograms: true,
       });
-      const specErrors = await collectSnapshotDiagnostics(repo, spec, [absTarget, ...existingImporters]);
+      const specErrors = await collectSnapshotDiagnostics(repo, api, spec, [absTarget, ...existingImporters]);
       return [relTarget, ...importers].flatMap((file) =>
         newDiagnostics(baseErrors.get(file) ?? [], specErrors.get(file) ?? []).map((diagnostic) => ({
           file,
@@ -354,7 +370,8 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     }
     const files = [target.file, ...importers];
     const errors = await diagOf(target.repo, files);
-    if (errors) before.set(ev.toolCallId, { repo: target.repo, files: files.filter((file) => errors.has(file)), errors });
+    if (errors)
+      before.set(ev.toolCallId, { repo: target.repo, files: files.filter((file) => errors.has(file)), errors });
   });
   pi.on("tool_result", async (ev, ctx) => {
     if (ev.toolName === "bash" && !ev.isError && !ev.parentToolCallId && ctx?.cwd) {
@@ -372,7 +389,9 @@ export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (!was || !after) return;
     const checked = was.files.filter((file) => after.has(file));
     const toLoc = (file: string) => (diagnostic: LspDiagnostic) => ({ file, diagnostic });
-    const fresh = checked.flatMap((file) => newDiagnostics(was.errors.get(file) ?? [], after.get(file) ?? []).map(toLoc(file)));
+    const fresh = checked.flatMap((file) =>
+      newDiagnostics(was.errors.get(file) ?? [], after.get(file) ?? []).map(toLoc(file)),
+    );
     const rem = checked.flatMap((file) => (after.get(file) ?? []).map(toLoc(file)));
     const text = diagnosticReport(checked[0], checked.length - 1, fresh, rem, "LSP");
     return { content: [...ev.content, { type: "text", text }] };
@@ -405,6 +424,7 @@ function proposedFileContent(absPath: string, toolName: string, input: Record<st
 
 async function collectSnapshotDiagnostics(
   repo: string,
+  api: API<true>,
   snapshot: Snapshot,
   absFiles: string[],
 ): Promise<Map<string, LspDiagnostic[]>> {
@@ -418,10 +438,14 @@ async function collectSnapshotDiagnostics(
   }
   const errors = new Map<string, LspDiagnostic[]>();
   for (const { project, files } of byProject.values()) {
-    const [syntactic, semantic] = await Promise.all([
-      project.program.getSyntacticDiagnostics(files),
-      project.program.getSemanticDiagnostics(files),
-    ]);
+    let syntacticPromise: ReturnType<Project["program"]["getSyntacticDiagnostics"]>;
+    let semanticPromise: ReturnType<Project["program"]["getSemanticDiagnostics"]>;
+    {
+      using _batch = api.batchContext();
+      syntacticPromise = project.program.getSyntacticDiagnostics(files);
+      semanticPromise = project.program.getSemanticDiagnostics(files);
+    }
+    const [syntactic, semantic] = await Promise.all([syntacticPromise, semanticPromise]);
     for (const diag of [...syntactic, ...semantic]) {
       if (diag.category !== DiagnosticCategory.Error || !diag.fileName) continue;
       const rel = relative(repo, diag.fileName);
