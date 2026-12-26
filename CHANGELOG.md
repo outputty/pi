@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.61.0
+
+### Minor Changes
+
+- Apply the Socratic method in the plan skill when testing user ideas, steering, and feedback.
+
 ## 0.60.1
 
 ### Patch Changes

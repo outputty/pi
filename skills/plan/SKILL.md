@@ -24,12 +24,16 @@ Turns an idea, a `needs-planning`/`parked` ticket, or a `prototype/<name>` branc
 
 Fast path: only after Step 0 converged on the literal ask as the root (no deletion or simplification rung above it), when the user-facing change is small, the approach is obvious, and nothing is open, skip steps 3–5. Never skip Step 0 or its `## Problem Depth` record.
 
-## 2. Ask only what no run can settle (step 4)
+## 2. Ask only what no run can settle — and test ideas Socratically (step 4)
 
-**Don't guess product calls. Don't ask what code, spikes, or `prd.md` / `trd.md` / `glossary.md` settle.**
+**Don't guess product calls. Don't agree by default. Don't ask what code, spikes, or `prd.md` / `trd.md` / `glossary.md` settle.**
 
-4. **Interview in rounds, each opened by an ASCII decision tree ([references/decision-tree.md](references/decision-tree.md), `ask` / `piqado`).**
+4. **Interview in rounds, each opened by an ASCII decision tree ([references/decision-tree.md](references/decision-tree.md), `ask` / `piqado`), and apply the Socratic method to user ideas and steering.**
    - Mark `✓` settled, `→` asked now, `○` waiting; ask **all independent ready decisions** in one round (one `ask` call each, `parent` for follow-ups) and keep researching while open.
+   - **Socratic check on user ideas, steering, and feedback (elenchus — never rubber-stamp)**: treat every user proposal, preference, or pushback as a hypothesis to test, not an automatic `✓`:
+     1. **Verify claims first**: check any factual premise against real code (`path:line`), `prd.md`/`trd.md`/`glossary.md`, or a quick spike before reacting.
+     2. **Surface tension and ask, don't flatter**: name the hidden assumption or trade-off, then ask a targeted Socratic question (via `ask` with `parent` when attached to a tree node) probing: (a) a concrete counterexample or edge case (_"If we do X, what happens when Y?"_), (b) contradiction with prior `## Settled` items or specs, or (c) the deletion/inversion test (_"What actually breaks if we drop X?"_).
+     3. **Re-open and record**: mark a branch `✓` in `## Tree` / `## Settled` only after the user resolves the surfaced tension. When feedback changes or invalidates an earlier choice, move the dropped hypothesis to `## Attempted` (with why) and re-open affected downstream branches (`✓` -> `→` / `○`) before moving to Steps 5–6.
    - Settle technical feasibility forks with a spike (step 5); record spec-settled choices under **Settled by spec** with line number. Reuse existing patterns without asking, and decide ticket sizing/stacking/scope splits yourself.
    - Show every question on the user's own program (now vs after) — never a type test, test file, or internal call.
 
