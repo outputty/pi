@@ -20,15 +20,14 @@ Sets up the machine once and each repo once for `@outputty/pi`, including the re
 **Verify prerequisites first. Never overwrite existing user config without consent.**
 
 - Run `outputty init check` (pass `--cwd <repo-root>` when running outside repo root). It verifies `pi`, `herdr`, and any models configured in `.pi/setup.json` / `.pi/setup.local.json`. Print any `machine` check that is not `ok` with its `fix`, and stop until resolved.
-- Ensure rule symlinks exist (`extensions/links.ts` creates missing ones on pi start; manual commands: `ln -s <root>/system/rules.md ~/.pi/agent/AGENTS.md` and `ln -s <root>/templates/rules.json ~/.pi/agent/rules.json`, which excludes `.claude/rules/`). If another file is there, show it and replace only on the user's yes.
+- Ensure rule symlinks exist (`extensions/links.ts` creates missing ones on pi start, or run `outputty init check --link` to link `~/.pi/agent/AGENTS.md` -> `<root>/system/rules.md` and `~/.pi/agent/rules.json` -> `<root>/templates/rules.json`). If another file is there (`conflict`), show it and replace only on the user's yes.
 - From the same `outputty init check` output, show every `missing` `config` entry (`claude-bridge` safe mode in `auth.json` with `CLAUDE_CODE_SAFE_MODE=1`, `settings.json` `hideThinkingBlock: false`, and `@tintinweb/pi-subagents` defaults in `subagents.json`). On yes, run `outputty init check --write` (adds missing entries only, keeps `.bak`, refuses invalid JSON). Show `differs` entries and leave them untouched.
 
 ## 2. Copy repo templates, write `.pi/setup.json` & ignore scratch paths
 
 **Install missing templates only; offer diffs for existing ones.**
 
-- Copy when absent (print diff and ask before updating existing files):
-  - `<root>/templates/ISSUE_TEMPLATE/task.md` and `<root>/templates/PULL_REQUEST_TEMPLATE.md` → `.github/`
+- Run `outputty init scaffold` to preview, then `outputty init scaffold --write` to copy missing templates (`<root>/templates/ISSUE_TEMPLATE/task.md` and `<root>/templates/PULL_REQUEST_TEMPLATE.md` -> `.github/`), ensure `plans/.gitkeep` exists, add `plans/`, `.worktrees/`, `tmp/`, and `.pi/setup.local.json` to `.gitignore`, and write `.pi/package.json` (`{ "type": "module" }`) when the repo uses `"type": "commonjs"`. For existing templates reported as `differs`, print the diff and apply only what the user accepts. Ensure `.pi/setup.json` and `.pi/skills/` are **not** gitignored.
 - Run `outputty init detect` to inspect the repo's ecosystem, build/test tools, source roots, existing `.pi/setup.json` / `.pi/setup.local.json`, pre-commit hook, `.gitignore` gaps, and LSP command.
 - Walk through and write `.pi/setup.json` on the user's yes (keeping personal/machine overrides in gitignored `.pi/setup.local.json`):
   - **Toolchain & layout:** `ecosystem`, `worktree.link`, `env` (`pathPrepend`, `node`), `sourceRoots`, `docsRoots`, `codingBar`, `test` (`roots`, `projects`, `extraArgs`), `lintExtensions`, `typecheckExtensions`, `checks` (`format`, `formatCheck`, `lint`, `lintOne`, `typecheck`, `testTargeted`, `testRelated`, `bootstrapHint`), and optional `lsp` (`{ command, extensions, languageIds }` or `false`).
@@ -37,9 +36,8 @@ Sets up the machine once and each repo once for `@outputty/pi`, including the re
   - **Limits (`limits`):** optional overrides (`compactAtTokens`, `compactPromptMaxBytes`, `toolOutputMaxBytes`).
   - **Skills (`skills`):** coding skills (`skills.coding`, e.g. `.pi/skills/typescript/SKILL.md`) and review entrypoint (`skills.review`, default `.pi/skills/review/SKILL.md`).
 - Whenever custom `models` or `agents.*.model` entries were added in `.pi/setup.json` or `.pi/setup.local.json`, re-run `outputty init check --cwd .` so every configured model is verified against `pi --list-models`.
-- Set up `.githooks/pre-commit` individually for this repo instead of copying a generic hook: ask what staged checks the repo wants (`format`, `lint`, stray-file checks), draft or generate it from `.pi/setup.json` (`outputty init pre-commit` to preview, `--write` or edit to customize), mark it executable, and set `git config core.hooksPath .githooks` unless hooks are already configured.
+- Set up `.githooks/pre-commit` individually for this repo instead of copying a generic hook: ask what staged checks the repo wants (`format`, `lint`, stray-file checks), preview with `outputty init pre-commit`, then run `outputty init pre-commit --write` (writes `.githooks/pre-commit`, sets mode `0o755`, and configures `core.hooksPath` when unset; edit `.githooks/pre-commit` to customize further).
 - If the repo uses language-specific rules beyond `system/code.md` (for instance copying `<root>/skills/typescript/SKILL.md` or authoring `.pi/skills/<lang>/SKILL.md`), offer to add them under `.pi/skills/` and list them under `skills.coding` in `.pi/setup.json`.
-- Ensure `plans/.gitkeep` exists and `.gitignore` includes `plans/`, `.worktrees/`, `tmp/`, and `.pi/setup.local.json`. Ensure `.pi/setup.json` and `.pi/skills/` are **not** gitignored. If the target repo uses `"type": "commonjs"`, also write `.pi/package.json` (`{ "type": "module" }`) so `.pi/skills/**/*.ts` scripts run cleanly on Node.
 
 ## 3. Draft AGENTS.md, prd.md, trd.md, glossary.md & labels
 
@@ -51,7 +49,7 @@ Sets up the machine once and each repo once for `@outputty/pi`, including the re
   - `trd.md`: technical architecture invariants (package topology & module boundaries, core architecture/DI model, execution lifecycle & state machine, engine/data-plane contracts).
   - `glossary.md`: concise canonical definitions of the repo's domain terms.
 - Mention optional `<repo>/code.md` only if the repo has repo-specific coding conventions extending `@outputty/pi`'s `system/code.md`.
-- Create tracker labels (`ready`, `priority:high`, `priority:low`, `needs-planning`, `spike`, `stack`, `no-stack`, `high`, `parked`; `feature:<slug>` is created on first feature ticket). Create no project board.
+- Bootstrap standard tracker labels (`ready`, `priority:high`, `priority:low`, `needs-planning`, `spike`, `stack`, `no-stack`, `high`, `parked`; `feature:<slug>` is created on first feature ticket) by running `outputty init labels`. Create no project board.
 
 ## 4. Set up the repo's review playbook & specialist skills
 
@@ -83,7 +81,7 @@ Read the confirmed answers back as one short list, write `tmp/review-brief.md`, 
 Write three artefacts under `.pi/skills/` with no placeholders, ensure `.pi/skills/` is **not** gitignored, and create **no `.pi/agents/` files** (`@outputty/pi`'s `agents/reviewer.md` runs in untrusted worktrees, stays read-only, and creates no `mcp__piqado__todo_manage` items):
 
 1. **Hunk helper script** `.pi/skills/review/scripts/hunks.ts`:
-   - Copy [references/hunks.ts](references/hunks.ts), make it executable, and adapt `userDocs` for any repo-specific out-of-bounds paths.
+   - Run `outputty init scaffold --write --review` to copy [references/hunks.ts](references/hunks.ts) as an executable script (`0o755`), and adapt `userDocs` for any repo-specific out-of-bounds paths.
 2. **Specialist review skills** `.pi/skills/review-<axis>/SKILL.md` (one per confirmed axis, typically 3-4):
    - Frontmatter: `name: review-<axis>` and a concise `description` naming scope, tags, and HALT/PASS role. Never set `disable-model-invocation: true` on specialist skills.
    - Give each specialist its own **Strict Out of Bounds** (zero overlap with linter `"error"` rules, builder gates, user docs, or sibling specialists), concrete commands to run in the prompt's `Worktree`, and exact output (`Done when` + `Fact` + `Findings` for done-when/breakage; `Findings` for others).

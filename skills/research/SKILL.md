@@ -38,5 +38,5 @@ Turns a topic into a source-verified reference document `docs/research/<slug>.md
 **Current, validated facts only; history belongs in the PR.**
 
 - Write `docs/research/<slug>.md`: topic, each category with validated findings (each with its source and how to verify it), and what remains unknown. Exclude unvalidated findings.
-- Commit, push, and open a PR via `github_pr_stack({ action: "publish", base: "main", branch: "...", title: "<title>", body: "..." })`.
+- Commit, push, and open a PR with `outputty research publish --slug <slug> --title "<title>"` (or `github_pr_stack({ action: "publish", base: "main", branch: "...", title: "<title>", body: "..." })`).
 - Complete the `todo_manage` tree (`complete_children: true`) and report the PR URL and document path.
