@@ -2,9 +2,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { classifyIssue, finalizeClassification, type IssueInput } from "./classify.ts";
-import { detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
-import { loadRepoSetup, type RepoSetup } from "./lib/setup.ts";
-import { cli, commonDir as getCommonDir, ensureWorktree, findScript, ghJson, isMain, print, run } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../../lib/env.ts";
+import { loadRepoSetup, type RepoSetup } from "../../lib/setup.ts";
+import { commonDir as getCommonDir, ensureWorktree, findScript, ghJson, run } from "../../lib/shell.ts";
 import { areasIn, baseOf, outcomesIn } from "./lib/ticket-body.ts";
 export const worktreePathFor = (repoRoot: string, ticket: number | string, isStack: boolean, layer = 1): string =>
   join(repoRoot, ".worktrees", `ticket-${ticket}${isStack ? `-L${layer}` : ""}`);

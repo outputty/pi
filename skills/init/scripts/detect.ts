@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /** Inspects a repository and proposes `.pi/setup.json`, `.gitignore` hygiene, and skills for `/skill:init`. Usage: node detect.ts [--cwd <dir>] */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import * as env from "../../build/scripts/lib/env.ts";
-import { DEFAULT_TS_EXTENSIONS, loadRepoSetup, readJsonOptional } from "../../build/scripts/lib/setup.ts";
-import { isMain, print } from "../../build/scripts/lib/shell.ts";
+import { isMain, print } from "../../lib/cli.ts";
+import * as env from "../../lib/env.ts";
+import { DEFAULT_TS_EXTENSIONS, discoverRepoCodingSkills, loadRepoSetup, readJsonOptional } from "../../lib/setup.ts";
 import { collectConfiguredModels } from "./check.ts";
 
 const withLint = (cmd: string) => ({ lint: `${cmd} {files}`, lintOne: `${cmd} {file}` });
@@ -13,16 +13,6 @@ const CFG: any = JSON.parse(
   '{"gi":["plans/",".worktrees/","tmp/",".pi/setup.local.json"],"locks":[["pnpm-lock.yaml","corepack pnpm install --prefer-offline (drop --frozen-lockfile if ERR_PNPM_OUTDATED_LOCKFILE)"],["package-lock.json","npm ci --prefer-offline"],["yarn.lock","yarn install --frozen-lockfile"]],"base":{"ecosystem":"generic","worktree":{"link":[]},"env":{"pathPrepend":[],"node":false},"checks":{},"limits":{"compactAtTokens":350000},"models":{},"agents":{"rules":[],"oracleMaxRulings":1}},"statics":{"go.mod":{"ecosystem":"go","sourceRoots":["."],"lintExtensions":[".go"],"typecheckExtensions":[".go"],"checks":{"format":"gofmt -w {files}","lint":"go vet ./...","testTargeted":"go test {tests}","testRelated":"go test ./..."},"lsp":false},"Cargo.toml":{"ecosystem":"rust","worktree":{"link":["target"]},"lintExtensions":[".rs"],"typecheckExtensions":[".rs"],"checks":{"format":"rustfmt {files}","lint":"cargo clippy --all-targets","typecheck":["cargo check --all-targets"],"testTargeted":"cargo test {tests}","testRelated":"cargo test"},"lsp":false}}}',
 );
 
-export function discoverRepoCodingSkills(root: string): string[] {
-  try {
-    const ok = (e: any) => e.isDirectory() && !/^review(?:$|-)/.test(e.name);
-    const rels = readdirSync(join(root, ".pi", "skills"), { withFileTypes: true }).filter(ok);
-    const paths = rels.map((e) => `.pi/skills/${e.name}/SKILL.md`);
-    return paths.filter((r) => existsSync(join(root, r))).sort();
-  } catch {
-    return [];
-  }
-}
 export function detectRepoSetupTemplate(repoRoot = process.cwd()): Record<string, any> {
   const root = resolve(repoRoot);
   const has = (...names: string[]) => names.some((n) => existsSync(join(root, n)));

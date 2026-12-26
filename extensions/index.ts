@@ -1,5 +1,5 @@
 import { createEventBus, getAgentDir, type EventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createRepoConfigPort } from "../skills/build/scripts/lib/setup.ts";
+import { createRepoConfigPort } from "../skills/lib/setup.ts";
 import { attachOutputCap } from "./bash-output.ts";
 import { attachBuildGuards } from "./builder-runs.ts";
 import { attachCompaction } from "./context-cap.ts";

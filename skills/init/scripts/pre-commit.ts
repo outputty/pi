@@ -3,8 +3,9 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadRepoSetup, type RepoSetup } from "../../build/scripts/lib/setup.ts";
-import { git, isMain } from "../../build/scripts/lib/shell.ts";
+import { isMain } from "../../lib/cli.ts";
+import { loadRepoSetup, type RepoSetup } from "../../lib/setup.ts";
+import { git } from "../../lib/shell.ts";
 import { detectRepoSetupTemplate } from "./detect.ts";
 
 type GuardOpts = { strayGuard?: boolean; snapshotGuard?: boolean };

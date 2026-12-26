@@ -3,7 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { cli, commonDir, findScript, ghJson, isMain, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { commonDir, findScript, ghJson } from "../../lib/shell.ts";
 
 export function resolveTicketsScript(cwd: string): string {
   const root = resolve(cwd);

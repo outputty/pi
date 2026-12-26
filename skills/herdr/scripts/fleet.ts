@@ -2,7 +2,8 @@
 /** Inspects Herdr agent fleet with PR status, reaps finished builder panes, and notifies orchestrators safely. */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { cli, commonDir, gh, ghJson, isMain, print, run } from "../../build/scripts/lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { commonDir, gh, ghJson, run } from "../../lib/shell.ts";
 
 type ListedAgent = { name: string; pane_id?: string; cwd?: string; agent_status?: string; workspace_id?: string };
 type PrSummary = {

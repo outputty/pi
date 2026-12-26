@@ -2,7 +2,8 @@
 /** Lists other planning drafts and open tickets, ten per line. Usage: node others.ts <plans-dir> <own-slug> */
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { ghJson, isMain } from "../../build/scripts/lib/shell.ts";
+import { isMain } from "../../lib/cli.ts";
+import { ghJson } from "../../lib/shell.ts";
 
 export function listOtherPlans(plansDir: string, ownSlug: string): string[] {
   if (!existsSync(plansDir)) return [];

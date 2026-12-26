@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import writeFileAtomic from "write-file-atomic";
-import { readJsonOptional, runCommandTemplate } from "./setup.ts";
+import { join, resolve } from "node:path";
+import { writeJsonAtomic } from "../../../lib/fs.ts";
+import { readJsonOptional, runCommandTemplate } from "../../../lib/setup.ts";
 type S = string;
 type B = boolean;
 type Env = Record<S, S | undefined>;
@@ -47,8 +47,7 @@ export function updateReceipt(root: S, patch: Partial<VerifyReceipt>, preserve =
     const dims = ["formatted", "linted", "typechecked", "tested", "rgZeroOk", "verifyScriptOk"] as const;
     for (const k of dims) if (base[k] === false && patch[k] !== true) ((next[k] = false), (next.ok = false));
   }
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic.sync(path, JSON.stringify(next, null, 2) + "\n");
+  writeJsonAtomic(path, next);
   return next;
 }
 export const rgPatch = (ran: B, rg: { ok: B; passed: S[]; failed: RgFail[] }) =>

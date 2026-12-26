@@ -3,8 +3,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildChildEnv } from "../../build/scripts/lib/env.ts";
-import { cli, gh, ghJson, git, isMain, print } from "../../build/scripts/lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { buildChildEnv } from "../../lib/env.ts";
+import { gh, ghJson, git } from "../../lib/shell.ts";
 
 const SPEC_FILES = ["prd.md", "trd.md", "glossary.md", "code.md"];
 

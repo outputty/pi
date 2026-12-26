@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { buildChildEnv } from "./lib/env.ts";
-import { loadRepoSetup, matchesExtensions } from "./lib/setup.ts";
-import { cli, git, isMain, porcelainPath, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { buildChildEnv } from "../../lib/env.ts";
+import { loadRepoSetup, matchesExtensions } from "../../lib/setup.ts";
+import { git, porcelainPath } from "../../lib/shell.ts";
 import {
   computeDiffDocStats,
   rgPatch,

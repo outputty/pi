@@ -2,9 +2,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
-import { loadRepoSetup, matchesExtensions } from "./lib/setup.ts";
-import { cli, commonDir, findScript, git, isMain, print, run } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../../lib/env.ts";
+import { loadRepoSetup, matchesExtensions } from "../../lib/setup.ts";
+import { commonDir, findScript, git, run } from "../../lib/shell.ts";
 import {
   computeDiffDocStats,
   rgPatch,

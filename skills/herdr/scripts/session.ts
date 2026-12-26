@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /** Starts a pi session in Herdr for one case: build, orchestrator, research, plan, or proto. */
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import writeFileAtomic from "write-file-atomic";
 import * as ps from "./lib/plan-session.ts";
 import { readCachedComplexity } from "../../build/scripts/classify.ts";
-import { buildChildEnv } from "../../build/scripts/lib/env.ts";
-import { loadRepoSetup } from "../../build/scripts/lib/setup.ts";
-import { ensureWorktree, ghJson, git, print, run } from "../../build/scripts/lib/shell.ts";
+import { print } from "../../lib/cli.ts";
+import { buildChildEnv } from "../../lib/env.ts";
+import { writeJsonAtomic } from "../../lib/fs.ts";
+import { loadRepoSetup } from "../../lib/setup.ts";
+import { ensureWorktree, ghJson, git, run } from "../../lib/shell.ts";
 
 type ListedAgent = { name: string; pane_id?: string; workspace_id?: string; tab_id?: string; cwd?: string };
 const herdr = (cmd: string, ...a: string[]) => JSON.parse(run("herdr", [...cmd.split(" "), ...a]));
@@ -45,10 +46,7 @@ const listed: ListedAgent[] | null =
 const own = listed?.find((a) => a.pane_id === process.env.HERDR_PANE_ID);
 function writeOrchPtr(name: string, paneId: string, workspaceId = wsId ?? "", tabId = ""): void {
   try {
-    const dir = join(commonDir, "outputty-feed");
-    mkdirSync(dir, { recursive: true });
-    const data = JSON.stringify({ name, paneId, workspaceId, tabId }, null, 2) + "\n";
-    writeFileAtomic.sync(join(dir, "orchestrator.json"), data);
+    writeJsonAtomic(join(commonDir, "outputty-feed", "orchestrator.json"), { name, paneId, workspaceId, tabId });
   } catch {}
 }
 if (listed && (request.case === "build" || request.case === "orchestrator")) {

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /** Runs a verification script/command against an ephemeral detached origin/<base> worktree and removes it. */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { buildChildEnv } from "./lib/env.ts";
-import { loadRepoSetup } from "./lib/setup.ts";
-import { cli, commonDir, git, isMain, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { buildChildEnv } from "../../lib/env.ts";
+import { linkWorktreeEntries } from "../../lib/fs.ts";
+import { loadRepoSetup } from "../../lib/setup.ts";
+import { commonDir, git } from "../../lib/shell.ts";
 
 export function verifyOnBase(opts: {
   cwd: string;
@@ -23,10 +25,7 @@ export function verifyOnBase(opts: {
   try {
     git(["fetch", "origin", opts.base], { cwd: mainRoot });
     git(["worktree", "add", "--detach", tmpWt, `origin/${opts.base}`], { cwd: mainRoot });
-    for (const entry of setup.worktree.link) {
-      const src = join(mainRoot, entry);
-      if (existsSync(src) && !existsSync(join(tmpWt, entry))) symlinkSync(src, join(tmpWt, entry), "dir");
-    }
+    linkWorktreeEntries(mainRoot, tmpWt, setup.worktree.link);
     const env = buildChildEnv(tmpWt);
     let runCmd = opts.cmd?.length ? opts.cmd : ["node", "tmp/review-verify.mjs"];
     if (opts.script) {

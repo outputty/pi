@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { attachFileTools, lintEditedFile, numberReadLines } from "../extensions/file-changes.ts";
 import type { OutputtyDeps } from "../extensions/lib/deps.ts";
-import { createRepoConfigPort } from "../skills/build/scripts/lib/setup.ts";
+import { createRepoConfigPort } from "../skills/lib/setup.ts";
 
 function loaded() {
   let toolResultHandler: ((event: any, ctx?: any) => any) | undefined;

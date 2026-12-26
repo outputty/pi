@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.63.0
+
+### Minor Changes
+
+- Extract shared skill helpers (`cli.ts`, `fs.ts`, `shell.ts`, `env.ts`, `setup.ts`) into `skills/lib/` and add `citty`, `tinyglobby`, `picomatch`, and `es-module-lexer` dependencies.
+
 ## 0.62.0
 
 ### Minor Changes

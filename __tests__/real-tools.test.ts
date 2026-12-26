@@ -31,7 +31,7 @@ import { OUTPUTTY_EVENTS, type OutputtyDeps } from "../extensions/lib/deps.ts";
 import { attachLsp, diagnosticReport } from "../extensions/lsp.ts";
 import { AGENT_UPDATE_ENTRY_TYPE, RESPOND_TOOL_NAME } from "../extensions/respond.ts";
 import { verifyBeforeMerge } from "../skills/build/scripts/layer.ts";
-import { createRepoConfigPort } from "../skills/build/scripts/lib/setup.ts";
+import { createRepoConfigPort } from "../skills/lib/setup.ts";
 import { prepareReview, splitDiffChunks } from "../skills/build/scripts/review-prep.ts";
 import { dirtyFiles } from "../skills/build/scripts/step-check.ts";
 import { planSession } from "../skills/herdr/scripts/lib/plan-session.ts";
