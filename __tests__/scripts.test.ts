@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -11,15 +11,19 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD = join(ROOT, "cli/build");
 const SKILLS_LIB = join(ROOT, "cli/lib");
-const TRACKER = join(ROOT, "templates/skills/tracker/references");
+const GITHUB_EXT = join(ROOT, "extensions/github");
 const HERDR = join(ROOT, "cli/herdr");
 const load = (path) => import(path);
 const node = (script, args, options = {}) =>
@@ -285,21 +289,17 @@ describe("the build scripts read state and do only what is missing", () => {
       /last verification on HEAD failed/,
     );
 
-    // Full CLI publish + merge with fake `gh` verifying exact subcommands & ticket close.
+    // Full CLI merge with local mock GitHub API verifying Octokit PR merge & ticket close.
     const origin = mkdtempSync(join(tmpdir(), "layer-origin-"));
     execFileSync("git", ["init", "-q", "--bare", origin]);
-    git("remote", "add", "origin", origin);
-    git("push", "-q", "origin", "main");
+    git("remote", "add", "origin", "https://github.com/o/r.git");
     git("checkout", "-q", "-b", "feat/l1");
     writeFileSync(join(dir, "a.txt"), "changed\n");
     git("add", "a.txt");
     git("commit", "-q", "-m", "feat");
-    git("push", "-q", "origin", "feat/l1");
     const l1Head = verify.headShaOf(dir);
     verify.updateReceipt(dir, { ok: true, typechecked: true, tested: true });
 
-    const bin = mkdtempSync(join(tmpdir(), "layer-gh-"));
-    const logFile = join(bin, "gh.log");
     mkdirSync(join(dir, "tmp"), { recursive: true });
     const bodyFile = join(dir, "tmp/pr.md");
     writeFileSync(
@@ -307,36 +307,55 @@ describe("the build scripts read state and do only what is missing", () => {
       readFileSync(join(ROOT, ".github/PULL_REQUEST_TEMPLATE.md"), "utf8").replace("Closes #", "Closes #42\n"),
     );
     const validPrBody = readFileSync(bodyFile, "utf8");
-    const prRecord = [
-      {
-        number: 88,
-        headRefName: "feat/l1",
-        baseRefName: "feature/x",
-        headRefOid: l1Head,
-        body: validPrBody,
-        url: "https://github.com/o/r/pull/88",
-      },
-    ];
-    writeFileSync(
-      join(bin, "gh"),
-      `#!/usr/bin/env node
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(logFile)}, args.join(" ") + "\\n");
-if (args[0] === "pr" && args[1] === "list") console.log(${JSON.stringify(JSON.stringify(prRecord))});
-else if (args[0] === "repo") console.log(JSON.stringify({ defaultBranchRef: { name: "main" } }));
-else if (args[0] === "issue" && args[1] === "view") console.log(JSON.stringify({ state: "OPEN" }));
-else console.log("{}");
-`,
-    );
-    chmodSync(join(bin, "gh"), 0o755);
-
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
-    const merged = JSON.parse(node(join(BUILD, "layer.ts"), ["merge", "88"], { cwd: dir, env }));
-    assert.deepEqual(merged, { merged: 88, into: "feature/x", closed: [42] });
-    const calls = readFileSync(logFile, "utf8");
-    assert.match(calls, /pr merge 88 --merge/);
-    assert.match(calls, /issue close 42 --reason completed/);
+    const apiCalls: string[] = [];
+    const server = createServer((req, res) => {
+      apiCalls.push(`${req.method} ${req.url}`);
+      res.setHeader("Content-Type", "application/json");
+      if (req.method === "GET" && req.url?.startsWith("/repos/o/r/pulls")) {
+        res.end(
+          JSON.stringify([
+            {
+              number: 88,
+              head: { ref: "feat/l1", sha: l1Head },
+              base: { ref: "feature/x" },
+              body: validPrBody,
+              html_url: "https://github.com/o/r/pull/88",
+            },
+          ]),
+        );
+      } else if (req.method === "GET" && req.url === "/repos/o/r/issues/42") {
+        res.end(JSON.stringify({ number: 42, state: "open" }));
+      } else {
+        res.end(JSON.stringify({ merged: true, state: "closed" }));
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    try {
+      const bin = mkdtempSync(join(tmpdir(), "layer-gh-"));
+      writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(bin, "gh"), 0o755);
+      const env = {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        GITHUB_TOKEN: "test-token",
+        GITHUB_API_URL: `http://127.0.0.1:${port}`,
+      };
+      const { stdout } = await execFileAsync("node", [join(BUILD, "layer.ts"), "merge", "88"], {
+        cwd: dir,
+        env,
+        encoding: "utf8",
+      });
+      const merged = JSON.parse(stdout);
+      assert.deepEqual(merged, { merged: 88, into: "feature/x", closed: [42] });
+      assert.ok(apiCalls.some((c) => c === "PUT /repos/o/r/pulls/88/merge"));
+      assert.ok(apiCalls.some((c) => c === "PATCH /repos/o/r/issues/42"));
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      rmSync(origin, { recursive: true, force: true });
+    }
   });
 
   test("the ledger keeps one line per ticket, in ticket order, and rewrites its section of a PR body", async () => {
@@ -395,7 +414,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
   });
 
   test("buildable tickets come first by priority", async () => {
-    const order = await load(join(TRACKER, "lib/order.ts"));
+    const order = await load(join(GITHUB_EXT, "ticket-body.ts"));
     const tickets = [
       ticket(1, { labels: ["ready", "priority:low"] }),
       ticket(2, { labels: [] }),
@@ -412,7 +431,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
   });
 
   test("a send-back needs both parts, and a plan prompt carries them", async () => {
-    const body = await load(join(TRACKER, "lib/ticket.ts"));
+    const body = await load(join(GITHUB_EXT, "ticket-body.ts"));
     assert.throws(() => body.sendBackComment("a reason", "  "), /needs a Why and a What/);
     assert.equal(body.sendBackComment("r.", "w."), "needs-planning:\n**Why:** r.\n**What:** w.");
     assert.equal(body.planPrompt("7", "r.", "w"), "/skill:plan 7 Why: r. What: w.");
@@ -421,7 +440,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
   });
 
   test("a minimal rewrite-first ticket files ready on its Outcomes, and the build reads its Base and Area", async () => {
-    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const ticket = await load(join(GITHUB_EXT, "ticket-body.ts"));
     const build = await load(join(ROOT, "cli/build/lib/ticket-body.ts"));
     const minimal =
       "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\n```ts\nread().validation()\n// => bad rows rejected\n```\n\n### Outcomes\n\n- **Positive:** bad rows are reported via validation().\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Area: `kernel/validation`\n- Base: `feature/x`\n";
@@ -447,7 +466,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
   });
 
   test("a ticket files ready when settled, needs-planning when it lists open questions, and a stub or the bare template is refused", async () => {
-    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const ticket = await load(join(GITHUB_EXT, "ticket-body.ts"));
     const template = readFileSync(join(ROOT, "templates/ISSUE_TEMPLATE/task.md"), "utf8");
     assert.throws(() => ticket.labelFor(template), /needs its Outcomes/);
     const settled =
@@ -462,7 +481,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
   });
 
   test("refactor/replacement tickets are refused ready without conceptual Negative outcomes", async () => {
-    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const ticket = await load(join(GITHUB_EXT, "ticket-body.ts"));
     const baseRefactor = (outcomes: string) =>
       `## Problem\n\nDecouple plugin engine and dissolve dual-stack splice bridge.\n\n## Assumptions\n\nNone\n\n## Solution\n\nNew classless stack.\n\n### Outcomes\n\n${outcomes}\n\n## Next\n\n- Area: \`engine/plugins\`\n- Base: \`main\`\n`;
     // Positive-only outcomes cannot file a refactor ticket as ready.
@@ -517,7 +536,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
     );
   });
   test("show me tickets lists the features with a buildable ticket now, the most buildable first", async () => {
-    const order = await load(join(TRACKER, "lib/order.ts"));
+    const order = await load(join(GITHUB_EXT, "ticket-body.ts"));
     const tickets = [
       ticket(1, { labels: ["ready", "feature:kernel"] }),
       ticket(2, { labels: ["ready", "feature:kernel"], openBlockers: [1] }),
@@ -537,41 +556,31 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
   });
 
   test("a ticket is labelled with the feature it targets, and filing refuses one without it", async () => {
-    const ticket = await load(join(TRACKER, "lib/ticket.ts"));
+    const ticket = await load(join(GITHUB_EXT, "ticket-body.ts"));
     assert.equal(ticket.featureLabel("feature/consistency-pass"), "feature:consistency-pass");
     assert.throws(() => ticket.featureLabel("feature/"), /needs the feature it targets/);
-    // A ticket filed with no feature would show in no feature's list, so the script refuses it before any gh call.
-    assert.throws(
-      () => node(join(TRACKER, "tickets.ts"), ["file", "--title", "t", "--body-file", "issue.md"]),
-      /file --title <t> --body-file <f> --feature <branch>/,
-    );
-    // computeEditLabelArgs automatically flips needs-planning/parked -> ready when edited body is settled, and ready -> needs-planning when assumptions are open.
-    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning", "feature:x"], "ready"), [
-      "--add-label",
-      "ready",
-      "--remove-label",
-      "needs-planning",
-    ]);
-    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning", "parked"], "ready"), [
-      "--add-label",
-      "ready",
-      "--remove-label",
-      "needs-planning",
-      "--remove-label",
-      "parked",
-    ]);
-    assert.deepEqual(ticket.computeEditLabelArgs(["ready", "feature:x"], "ready"), []);
-    assert.deepEqual(ticket.computeEditLabelArgs(["ready", "feature:x"], "needs-planning"), [
-      "--add-label",
-      "needs-planning",
-      "--remove-label",
-      "ready",
-    ]);
-    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning"], "ready", { keepLabels: true }), []);
-    assert.deepEqual(ticket.computeEditLabelArgs(["needs-planning"], "ready", { addLabel: "needs-planning" }), [
-      "--add-label",
-      "needs-planning",
-    ]);
+    // computeEditLabels automatically flips needs-planning/parked -> ready when edited body is settled, and ready -> needs-planning when assumptions are open.
+    assert.deepEqual(ticket.computeEditLabels(["needs-planning", "feature:x"], "ready"), {
+      add: ["ready"],
+      remove: ["needs-planning"],
+    });
+    assert.deepEqual(ticket.computeEditLabels(["needs-planning", "parked"], "ready"), {
+      add: ["ready"],
+      remove: ["needs-planning", "parked"],
+    });
+    assert.deepEqual(ticket.computeEditLabels(["ready", "feature:x"], "ready"), { add: [], remove: [] });
+    assert.deepEqual(ticket.computeEditLabels(["ready", "feature:x"], "needs-planning"), {
+      add: ["needs-planning"],
+      remove: ["ready"],
+    });
+    assert.deepEqual(ticket.computeEditLabels(["needs-planning"], "ready", { keepLabels: true }), {
+      add: [],
+      remove: [],
+    });
+    assert.deepEqual(ticket.computeEditLabels(["needs-planning"], "ready", { addLabels: ["needs-planning"] }), {
+      add: ["needs-planning"],
+      remove: [],
+    });
   });
 });
 
@@ -614,9 +623,9 @@ describe("the build picks tickets by facts a script reads", () => {
 });
 
 describe("every script a skill names exists", () => {
-  test("the build and tracker skills name only scripts that sit in a scripts or references folder", () => {
-    const folders = [BUILD, TRACKER, HERDR];
-    const docDirs = [join(ROOT, "skills/build"), join(ROOT, "templates/skills/tracker")];
+  test("the build skill names only scripts that sit in a scripts or references folder", () => {
+    const folders = [BUILD, HERDR];
+    const docDirs = [join(ROOT, "skills/build")];
     const files = docDirs.flatMap((dir) =>
       [
         join(dir, "SKILL.md"),
@@ -1085,7 +1094,13 @@ describe("the build classifies a ticket", () => {
     // Prior failed test receipt on HEAD stays failed even if review-prep preflight passes.
     const verify = await load(join(BUILD, "lib/verify.ts"));
     verify.updateReceipt(dir, { ok: false, tested: false });
-    const prepared = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, rgZero: ["oldHelper"] });
+    const prepared = await reviewPrep.prepareReview({
+      pr: 0,
+      ticket: 99,
+      base: "main",
+      cwd: dir,
+      rgZero: ["oldHelper"],
+    });
     assert.equal(prepared.preflightOk, true);
     assert.equal(verify.readReceipt(dir).ok, false);
     assert.equal(prepared.totalLines, 2);
@@ -1107,7 +1122,7 @@ describe("the build classifies a ticket", () => {
     writeFileSync(join(dir, "src/b.ts"), "export const fix = 2;\n");
     git("add", "src/b.ts");
     git("commit", "-q", "-m", "fix finding");
-    const inc = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, since: prevHead });
+    const inc = await reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir, since: prevHead });
     assert.equal(inc.since, prevHead);
     assert.deepEqual(
       inc.files.map((f) => f.file),
@@ -1195,7 +1210,7 @@ describe("the build classifies a ticket", () => {
     const scFail = stepCheckMod.runStepCheck({ cwd: dir, base: "main" });
     assert.equal(scFail.reviewVerifyOk, false);
     assert.equal(scFail.ok, false);
-    const rpFail = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
+    const rpFail = await reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
     assert.equal(rpFail.reviewVerifyOk, false);
     assert.equal(rpFail.preflightOk, false);
     assert.equal(rpFail.preflightPlanFile, join(dir, "tmp/preflight-plan.md"));
@@ -1208,7 +1223,7 @@ describe("the build classifies a ticket", () => {
     const scPass = stepCheckMod.runStepCheck({ cwd: dir, base: "main" });
     assert.equal(scPass.reviewVerifyOk, true);
     assert.equal(scPass.ok, true);
-    const rpPass = reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
+    const rpPass = await reviewPrep.prepareReview({ pr: 0, ticket: 99, base: "main", cwd: dir });
     assert.equal(rpPass.reviewVerifyOk, true);
     assert.equal(rpPass.preflightOk, true);
     assert.match(readFileSync(rpPass.inlineBundleFile, "utf8"), /## Pre-flight Plan \(/);
@@ -1337,7 +1352,7 @@ describe("the build classifies a ticket", () => {
     assert.match(checked.testOutput ?? "", /1 passed/);
 
     const reviewPrep = await load(join(BUILD, "review-prep.ts"));
-    const prepared = reviewPrep.prepareReview({
+    const prepared = await reviewPrep.prepareReview({
       pr: 0,
       ticket: 77,
       base: "main",
@@ -1368,10 +1383,6 @@ test("unknown CLI options exit 2 with a one-line error and the valid options, no
   assert.equal(unwrap.status, 2);
   assert.match(unwrap.stderr, /^Unknown option '--bogus'\nValid options: --base <value>, .*--no-claim, .*--help\n$/);
   assert.doesNotMatch(unwrap.stderr, /ERR_PARSE_ARGS|at parseArgs|node:internal/);
-  const tickets = spawnSync("node", [join(TRACKER, "tickets.ts"), "list", "--nope"], { encoding: "utf8" });
-  assert.equal(tickets.status, 2);
-  assert.match(tickets.stderr, /^Unknown option '--nope'\nusage: tickets\.ts features/);
-  assert.doesNotMatch(tickets.stderr, /ERR_PARSE_ARGS|at parseArgs|node:internal/);
 });
 
 test("forensic restorations: runtime ecosystem detect, preserve failing receipts across --since, and safe ensureWorktree", async () => {

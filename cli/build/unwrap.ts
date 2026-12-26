@@ -2,10 +2,12 @@
 /** Claims a ticket, classifies complexity, creates worktree, and emits build kickoff brief. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../extensions/github/client.ts";
+import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../lib/env.ts";
 import { loadRepoSetup, type RepoSetup } from "../lib/setup.ts";
-import { commonDir as getCommonDir, ensureWorktree, findScript, ghJson, run } from "../lib/shell.ts";
+import { commonDir as getCommonDir, ensureWorktree } from "../lib/shell.ts";
 import { classifyIssue, finalizeClassification, type IssueInput } from "./classify.ts";
 import { areasIn, baseOf, outcomesIn } from "./lib/ticket-body.ts";
 
@@ -47,15 +49,15 @@ export function buildKickoffBrief(opts: {
     `\n## Build Pre-flight (mandatory before editing any repo file)\n` +
     `1. Read the ticket and fresh \`prd.md\` / \`trd.md\` / \`glossary.md\` / \`code.md\` anew on live \`origin/${base}\` (treat every ticket as a clean-slate rewrite, never a draft-time patch).\n` +
     `2. Check whether the ticket still makes sense:\n` +
-    `   - **Already fixed on Base**: prove positive + negative outcomes already pass on Base -> comment proof -> \`gh issue close ${ticket}\` -> notify orchestrator -> \`VERDICT: CLOSED #${ticket} - already fixed on ${base}\`.\n` +
-    `   - **Conflicts with current \`prd.md\` / \`trd.md\` / \`glossary.md\`**: quote exact \`spec:line\` -> raise to user (\`mcp__piqado__ask\` + \`tickets.ts send-back ${ticket}\` + notify orchestrator) -> \`VERDICT: NEEDS-USER #${ticket} - premise conflicts with <spec>:<line>\` (zero code edits).\n` +
+    `   - **Already fixed on Base**: prove positive + negative outcomes already pass on Base -> comment proof -> \`github_ticket({ action: "close", number: ${ticket} })\` -> notify orchestrator -> \`VERDICT: CLOSED #${ticket} - already fixed on ${base}\`.\n` +
+    `   - **Conflicts with current \`prd.md\` / \`trd.md\` / \`glossary.md\`**: quote exact \`spec:line\` -> raise to user (\`mcp__piqado__ask\` + \`github_ticket({ action: "send-back", number: ${ticket}, reason: "..." })\` + notify orchestrator) -> \`VERDICT: NEEDS-USER #${ticket} - premise conflicts with <spec>:<line>\` (zero code edits).\n` +
     `3. Valid -> write \`tmp/preflight-plan.md\` (spec alignment, clean-slate rewrite design, deletion inventory, verification plan) + \`tmp/review-verify.mjs\` (runnable positive + negative \`test ! -e\` / repo-wide \`rg = 0\` / positive caller checks), and run \`node tmp/review-verify.mjs\` to prove it **FAILS** on untouched Base before editing any repo file.\n`;
   const cliCheat =
     `\n## Key CLI Flags\n` +
     `- \`outputty build step-check --base ${base} --typecheck --test <path>\`\n` +
-    `- \`outputty build layer publish --base ${base} --title "<t>" --body-file tmp/pr.md\` | \`outputty build layer merge <pr>\`\n` +
+    `- \`outputty build layer publish --base ${base} --title "<t>" --body-file tmp/pr.md\` | \`github_pr_stack({ action: "merge" })\`\n` +
     `- \`outputty build review-prep --pr <n> --ticket ${ticket} --base ${base} --todos-file tmp/todos.md [--since <sha>]\`\n` +
-    `- \`tickets.ts file --title "<t>" --body-file tmp/issue.md --feature ${base}\`\n`;
+    `- \`github_ticket({ action: "create", title: "<t>", body: "...", feature: "${base}" })\`\n`;
   return (
     `# Build Kickoff: #${ticket} ${title}\n` +
     `Worktree: ${worktree}\nBase: origin/${base} | Area: ${areas.join(", ") || "(unspecified)"} | Ticket: ${ticketFile} | Runtime bin: ${runtimeBin ?? "system PATH"}\n\n` +
@@ -84,7 +86,7 @@ export const command = {
     "no-claim": { type: "boolean" as const, description: "Skip claiming ticket" },
     "no-worktree": { type: "boolean" as const, description: "Skip creating worktree" },
   },
-  run({ args: v }: { args: Record<string, any> }) {
+  async run({ args: v }: { args: Record<string, any> }) {
     const pos = Array.isArray(v._) ? v._ : [];
     const ticket = String(v.target ?? pos[0] ?? v.ticket ?? "");
     if (!ticket) throw new Error("usage: outputty build unwrap <ticket> --base <branch>");
@@ -94,9 +96,19 @@ export const command = {
     const labels = String(v.labels ?? "")
       .split(",")
       .flatMap((s: string) => (s.trim() ? [{ name: s.trim() }] : []));
-    const issue: IssueInput & { comments?: Array<{ body?: string }> } = v["body-file"]
-      ? { title: `Ticket ${ticket}`, body: readFileSync(String(v["body-file"]), "utf8"), labels }
-      : ghJson(["issue", "view", ticket, "--json", "title,body,labels,comments"]);
+    const ghCtx = v["body-file"] ? null : await createGithubPort().resolve(repoRoot);
+    let issue: IssueInput & { comments?: Array<{ body?: string }> };
+    if (v["body-file"]) {
+      issue = { title: `Ticket ${ticket}`, body: readFileSync(String(v["body-file"]), "utf8"), labels };
+    } else {
+      const viewed = await runGithubTicket(ghCtx!, { action: "view", number: Number(ticket) });
+      issue = {
+        title: String(viewed.title ?? ""),
+        body: String(viewed.body ?? ""),
+        labels: ((viewed.labels as string[]) ?? []).map((name) => ({ name })),
+        comments: ((viewed.comments as string[]) ?? []).map((body) => ({ body })),
+      };
+    }
     const body = issue.body ?? "";
     const targetBase = v.base ?? v.feature ?? baseOf(body);
     const areas = areasIn(body);
@@ -104,10 +116,23 @@ export const command = {
     const classification = cFile
       ? finalizeClassification(JSON.parse(readFileSync(String(cFile), "utf8")), ticket, issue.labels ?? [], commonDir)
       : classifyIssue({ ticket, issue, commonDir });
-    const tsScript = findScript(repoRoot, ".agents/skills/tracker/references/tickets");
     const noClaim = Boolean(v["no-claim"]) || v.claim === false;
     const noWorktree = Boolean(v["no-worktree"]) || v.worktree === false;
-    const claimed = Boolean(!noClaim && tsScript && (run("node", [tsScript, "claim", String(ticket)]), true));
+    let claimed = false;
+    if (!noClaim && ghCtx) {
+      try {
+        const me = await ghCtx.octokit.rest.users.getAuthenticated();
+        if (me.data.login) {
+          await ghCtx.octokit.rest.issues.addAssignees({
+            owner: ghCtx.owner,
+            repo: ghCtx.repo,
+            issue_number: Number(ticket),
+            assignees: [me.data.login],
+          });
+          claimed = true;
+        }
+      } catch {}
+    }
     const rootCfg = loadRepoSetup(repoRoot);
     const inTicketWt = !v.layer && resolve(process.cwd()) === join(repoRoot, ".worktrees", `ticket-${ticket}`);
     const wtName = `ticket-${ticket}${classification.stack && !inTicketWt ? `-L${v.layer ? Number(v.layer) : 1}` : ""}`;

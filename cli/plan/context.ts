@@ -3,8 +3,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { globSync } from "tinyglobby";
+import { createGithubPort } from "../../extensions/github/client.ts";
+import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
-import { commonDir, ghJson, git } from "../lib/shell.ts";
+import { commonDir, git } from "../lib/shell.ts";
 import { listOpenTickets, listOtherPlans } from "./others.ts";
 
 /** Finds filed plan markdown files referencing `#<ticket>`. */
@@ -18,7 +20,7 @@ export function findFiledPlansForTicket(filedDir: string, ticket: number): strin
 }
 
 /** Collects planning context for `opts.cwd`, optional `ownSlug`, and optional `ticket`. */
-export function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket?: number }) {
+export async function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket?: number }) {
   const root = resolve(opts.cwd);
   const commonRoot = dirname(commonDir({ cwd: root }));
   const plansDir = join(commonRoot, "plans");
@@ -32,9 +34,8 @@ export function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket
   const headSha = git(["rev-parse", "--short", "HEAD"], { cwd: root });
   let issue: unknown = null;
   if (opts.ticket) {
-    issue = ghJson(["issue", "view", String(opts.ticket), "--json", "number,title,state,labels,body,comments"], {
-      cwd: root,
-    });
+    const ghCtx = await createGithubPort().resolve(root);
+    issue = await runGithubTicket(ghCtx, { action: "view", number: opts.ticket });
   }
   return {
     cwd: root,
@@ -47,7 +48,7 @@ export function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket
     headSha,
     ...(opts.ticket ? { filedForTicket: findFiledPlansForTicket(filedDir, opts.ticket), issue } : {}),
     otherPlans: listOtherPlans(plansDir, opts.ownSlug || ""),
-    openTickets: listOpenTickets(),
+    openTickets: await listOpenTickets(root),
   };
 }
 
@@ -58,9 +59,9 @@ export const command = {
     slug: { type: "string" as const, description: "Current plan slug" },
     ticket: { type: "string" as const, description: "Ticket number" },
   },
-  run({ args }: { args: Record<string, any> }) {
+  async run({ args }: { args: Record<string, any> }) {
     print(
-      collectPlanContext({
+      await collectPlanContext({
         cwd: args.cwd || process.cwd(),
         ownSlug: args.slug,
         ticket: args.ticket ? Number(args.ticket) : undefined,

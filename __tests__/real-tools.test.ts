@@ -250,7 +250,7 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
       registerOutputty(child.pi, childDeps);
 
       const parentCtx = {
-        cwd: testCwd,
+        cwd: agentDir,
         hasUI: true,
         ui: { notify: () => {}, setStatus: () => {} },
         sessionManager: {
@@ -567,7 +567,7 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
     }
   });
 
-  test("step-check, verifyBeforeMerge, planSession, and review-prep handle real git porcelain, feature bases, and long diffs", () => {
+  test("step-check, verifyBeforeMerge, planSession, and review-prep handle real git porcelain, feature bases, and long diffs", async () => {
     const repo = mkdtempSync(join(tmpdir(), "real-git-porcelain-"));
     try {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
@@ -609,7 +609,7 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
         writeFileSync(join(repo, "tmp/ticket-1.md"), "# #1 Title\n\n### Done when\n- ok\n");
         execFileSync("git", ["add", "alpha.ts"], { cwd: repo });
         execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-q", "-m", "c1"], { cwd: repo });
-        const prepared = prepareReview({ pr: "", ticket: 1, base: "main", cwd: repo });
+        const prepared = await prepareReview({ pr: "", ticket: 1, base: "main", cwd: repo });
         assert.equal(prepared.totalLines, 2);
       } finally {
         rmSync(origin, { recursive: true, force: true });

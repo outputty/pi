@@ -62,7 +62,14 @@ describe("single DI composition root and subagent isolation", () => {
         }),
       );
 
-      assert.deepEqual([...tools].sort(), ["compact_session", "lsp", "respond", "steer_session"]);
+      assert.deepEqual([...tools].sort(), [
+        "compact_session",
+        "github_pr_stack",
+        "github_ticket",
+        "lsp",
+        "respond",
+        "steer_session",
+      ]);
       assert.equal(
         tools.has("todo"),
         false,
@@ -137,7 +144,7 @@ describe("single DI composition root and subagent isolation", () => {
         const ctx = { cwd: "/tmp/demo", hasUI: false } as unknown as ExtensionContext;
         for (const fn of handlers.get("session_start") ?? []) await fn({}, ctx);
 
-        assert.deepEqual([...tools].sort(), ["lsp", "respond"]);
+        assert.deepEqual([...tools].sort(), ["github_pr_stack", "github_ticket", "lsp", "respond"]);
         assert.deepEqual([...commands], []);
         assert.deepEqual(mcpServers, []);
         assert.equal(connectCalls, 0);
@@ -169,14 +176,14 @@ describe("adversarial cross-package contracts", () => {
     }
   });
 
-  test("skills and tracker templates contain zero dead references and resolve both canonical and alias setup keys", () => {
+  test("skills contain zero dead references, tracker template is deleted, and setup resolves canonical and alias keys", () => {
+    assert.ok(!existsSync(join(REPO_ROOT, "templates/skills/tracker")), "templates/skills/tracker must be deleted");
     const docsToCheck = [
       "skills/build/SKILL.md",
       "skills/plan/SKILL.md",
       "skills/prototype/SKILL.md",
       "skills/herdr/SKILL.md",
       "skills/init/SKILL.md",
-      "templates/skills/tracker/SKILL.md",
       "README.md",
     ];
     for (const rel of docsToCheck) {

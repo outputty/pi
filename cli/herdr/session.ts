@@ -2,12 +2,14 @@
 /** Starts a pi session in Herdr for one case: build, orchestrator, research, plan, or proto. */
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { createGithubPort } from "../../extensions/github/client.ts";
+import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { readCachedComplexity } from "../build/classify.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { buildChildEnv } from "../lib/env.ts";
 import { writeJsonAtomic } from "../lib/fs.ts";
 import { loadRepoSetup } from "../lib/setup.ts";
-import { ensureWorktree, ghJson, git, run } from "../lib/shell.ts";
+import { ensureWorktree, git, run } from "../lib/shell.ts";
 import * as ps from "./lib/plan-session.ts";
 
 type ListedAgent = { name: string; pane_id?: string; workspace_id?: string; tab_id?: string; cwd?: string };
@@ -27,7 +29,7 @@ function findPaneId(reply: any, key: string, except = ""): string {
  * @example
  * orchestrateSession({ case: "plan", slug: "my-slug", idea: "x", dryRun: true });
  */
-export function orchestrateSession(values: Record<string, any>): void {
+export async function orchestrateSession(values: Record<string, any>): Promise<void> {
   const request: ps.SessionRequest = {
     case: String(values.case ?? ""),
     ...values,
@@ -74,10 +76,19 @@ export function orchestrateSession(values: Record<string, any>): void {
   ps.forbidBuildFrom(request.case, own?.name);
   const ticketFile = values["ticket-file"] ?? values.ticketFile;
   if (request.case === "plan" && request.ticket && !request.fork && !(request.why && request.what)) {
-    const t = ticketFile
-      ? JSON.parse(readFileSync(ticketFile, "utf8"))
-      : ghJson(["issue", "view", request.ticket, "--json", "title,body,comments"]);
-    const reason = ps.reasonFromTicket({ ...t, comments: t.comments || [] });
+    let t: { title?: string; body?: string; comments?: Array<{ body: string }> };
+    if (ticketFile) {
+      t = JSON.parse(readFileSync(ticketFile, "utf8"));
+    } else {
+      const ghCtx = await createGithubPort().resolve(mainCheckout);
+      const viewed = await runGithubTicket(ghCtx, { action: "view", number: Number(request.ticket) });
+      t = {
+        title: String(viewed.title ?? ""),
+        body: String(viewed.body ?? ""),
+        comments: ((viewed.comments as string[]) ?? []).map((body) => ({ body })),
+      };
+    }
+    const reason = ps.reasonFromTicket({ ...t, title: t.title ?? "", comments: t.comments || [] });
     if (reason) Object.assign(request, { why: request.why || reason.why, what: request.what || reason.what });
   }
 
@@ -169,8 +180,8 @@ export const command = {
     "go-ahead": { type: "boolean" as const, description: "Include GO-AHEAD in build prompt" },
     "dry-run": { type: "boolean" as const, description: "Print planned session JSON without launching" },
   },
-  run({ args }: { args: Record<string, any> }) {
-    orchestrateSession(args);
+  async run({ args }: { args: Record<string, any> }) {
+    await orchestrateSession(args);
   },
 };
 

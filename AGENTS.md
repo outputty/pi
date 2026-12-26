@@ -5,7 +5,7 @@ The npm package `@outputty/pi`: `extensions/index.ts` is the single DI compositi
 ## Where things live
 
 - Everything a user reads - the flow, the install, the sessions: `README.md`.
-- What is open: the open tickets, each labelled `feature:<slug>`, per the `tracker` skill.
+- What is open: the open tickets, each labelled `feature:<slug>`, managed via the `github_ticket` tool.
 - Behaviour: `__tests__/`.
 - Scratch: `tmp/` at the repo root, gitignored.
 

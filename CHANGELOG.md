@@ -4,6 +4,7 @@
 
 ### Minor Changes
 
+- Embed GitHub issue tracking (`github_ticket`) and PR stack management (`github_pr_stack`) directly in the Pi extension via `@octokit/rest` with reactive `pi.events` -> `piqado` todo sync, removing per-repo `tracker` templates and `gh` / `gh stack` CLI wrappers.
 - Convert `skills/*/scripts` and `skills/lib` into unified `outputty` CLI under `cli/` with `citty`, `tinyglobby`, `picomatch`, and `es-module-lexer`.
 
 ## 0.63.0

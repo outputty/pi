@@ -2,8 +2,9 @@
 /** Maintains per-feature build ledger and updates the feature PR Built section. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createGithubPort } from "../../extensions/github/client.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
-import { commonDir, ghJson, run } from "../lib/shell.ts";
+import { commonDir } from "../lib/shell.ts";
 
 /** Inserts or updates a ticket line in sorted ticket order. */
 export function upsertLine(ledger: string, ticket: number | string, line: string): string {
@@ -23,18 +24,27 @@ export function replaceSection(body: string, heading: string, content: string): 
 }
 
 /** Adds a ticket entry to the feature ledger and updates the open feature PR body if present. */
-export function addLedgerEntry(ticket: number | string, line: string, feature: string) {
+export async function addLedgerEntry(ticket: number | string, line: string, feature: string) {
   const dir = join(commonDir(), "outputty-feed");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `ledger-${feature.replace(/[^\w.-]+/g, "-")}.md`);
   const ledger = upsertLine(existsSync(file) ? readFileSync(file, "utf8") : "", ticket, line);
   writeFileSync(file, ledger);
-  const args = ["pr", "list", "--head", feature, "--state", "open", "--json", "number,body"];
-  const prs = ghJson<Array<{ number: number; body?: string }>>(args);
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+  const prsRes = await ghCtx.octokit.rest.pulls.list({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    head: `${ghCtx.owner}:${feature}`,
+    state: "open",
+  });
+  const prs = prsRes.data;
   if (prs.length) {
-    const bodyFile = join(dir, "pr-body.md");
-    writeFileSync(bodyFile, replaceSection(prs[0].body || "", "Built", ledger));
-    run("gh", ["pr", "edit", String(prs[0].number), "--body-file", bodyFile]);
+    await ghCtx.octokit.rest.pulls.update({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      pull_number: prs[0].number,
+      body: replaceSection(prs[0].body || "", "Built", ledger),
+    });
   }
   return { ticket: Number(ticket), pr: prs[0]?.number ?? null, ledger: ledger.trim().split("\n") };
 }
@@ -50,14 +60,14 @@ export const command = {
         feature: { type: "string" as const, description: "Feature branch name" },
         base: { type: "string" as const, description: "Base branch alias for --feature" },
       },
-      run({ args }: { args: Record<string, any> }) {
+      async run({ args }: { args: Record<string, any> }) {
         const feature = args.feature ?? args.base;
         const pos = Array.isArray(args._) ? args._ : [];
         const ticket = args.ticket ?? pos[0];
         const line = args.line ?? pos[1];
         if (!ticket || !line || !feature)
           throw new Error('usage: outputty build ledger add <ticket> "<one line>" --feature <branch>');
-        print(addLedgerEntry(String(ticket), String(line), String(feature)));
+        print(await addLedgerEntry(String(ticket), String(line), String(feature)));
       },
     },
   },

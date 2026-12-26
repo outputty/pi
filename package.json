@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@estebanforge/pi-antigravity-bridge": "^1.23.4",
+    "@octokit/rest": "^22.0.1",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
     "@tintinweb/pi-subagents": "^0.27.0",
     "citty": "^0.2.2",

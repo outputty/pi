@@ -2,8 +2,9 @@
 /** Inspects Herdr agent fleet with PR status, reaps finished builder panes, and notifies orchestrators safely. */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../extensions/github/client.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
-import { commonDir, gh, ghJson, run } from "../lib/shell.ts";
+import { commonDir, run } from "../lib/shell.ts";
 
 type ListedAgent = { name: string; pane_id?: string; cwd?: string; agent_status?: string; workspace_id?: string };
 type PrSummary = {
@@ -19,25 +20,26 @@ type PrSummary = {
  * Lists Herdr agents for the current repository with matching PR status.
  *
  * @example
- * const items = fleetStatus(process.cwd());
+ * const items = await fleetStatus(process.cwd());
  */
-export function fleetStatus(cwd: string) {
+export async function fleetStatus(cwd: string) {
   const root = resolve(cwd);
   const repo = basename(dirname(commonDir({ cwd: root })));
   const agents = JSON.parse(run("herdr", ["agent", "list"], { cwd: root })).result?.agents as ListedAgent[];
-  const prs = ghJson<PrSummary[]>(
-    [
-      "pr",
-      "list",
-      "--state",
-      "all",
-      "--limit",
-      "50",
-      "--json",
-      "number,headRefName,baseRefName,state,mergeStateStatus,url",
-    ],
-    { cwd: root },
-  );
+  const ghCtx = await createGithubPort().resolve(root);
+  const prsRes = await ghCtx.octokit.rest.pulls.list({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    state: "all",
+    per_page: 50,
+  });
+  const prs: PrSummary[] = prsRes.data.map((pr) => ({
+    number: pr.number,
+    headRefName: pr.head.ref,
+    baseRefName: pr.base.ref,
+    state: pr.merged_at ? "MERGED" : pr.state.toUpperCase(),
+    url: pr.html_url,
+  }));
   return agents
     .filter((a) => a.name?.startsWith(`${repo}-`) || (a.cwd && a.cwd.includes(repo)))
     .map((a) => {
@@ -57,10 +59,12 @@ export function fleetStatus(cwd: string) {
  * Closes Herdr panes whose ticket PRs are already merged.
  *
  * @example
- * const res = reapFinishedPanes(process.cwd(), true);
+ * const res = await reapFinishedPanes(process.cwd(), true);
  */
-export function reapFinishedPanes(cwd: string, dryRun = false) {
-  const items = fleetStatus(cwd).filter((a) => a.prState === "MERGED" && a.pane && !a.name.endsWith("-orchestrator"));
+export async function reapFinishedPanes(cwd: string, dryRun = false) {
+  const items = (await fleetStatus(cwd)).filter(
+    (a) => a.prState === "MERGED" && a.pane && !a.name.endsWith("-orchestrator"),
+  );
   const closed: string[] = [];
   for (const item of items) {
     if (!dryRun && item.pane) {
@@ -79,9 +83,9 @@ export function reapFinishedPanes(cwd: string, dryRun = false) {
  * Notifies the orchestrator (or target agent) and optionally posts a PR comment.
  *
  * @example
- * notifyFleet({ cwd: process.cwd(), message: "READY #1" });
+ * await notifyFleet({ cwd: process.cwd(), message: "READY #1" });
  */
-export function notifyFleet(opts: {
+export async function notifyFleet(opts: {
   cwd: string;
   message: string;
   pr?: number;
@@ -91,7 +95,13 @@ export function notifyFleet(opts: {
   const root = resolve(opts.cwd);
   const cDir = commonDir({ cwd: root });
   if (opts.pr && opts.commentFile && existsSync(resolve(root, opts.commentFile))) {
-    gh(["pr", "comment", String(opts.pr), "--body-file", resolve(root, opts.commentFile)], { cwd: root });
+    const ghCtx = await createGithubPort().resolve(root);
+    await ghCtx.octokit.rest.issues.createComment({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      issue_number: opts.pr,
+      body: readFileSync(resolve(root, opts.commentFile), "utf8"),
+    });
   }
   let target = opts.target;
   if (!target) {
@@ -118,15 +128,15 @@ export const command = {
     status: {
       meta: { name: "status", description: "List repository Herdr agents with PR status" },
       args: cwdArg,
-      run({ args }: { args: Record<string, any> }) {
-        print(fleetStatus(resolve(args.cwd || process.cwd())));
+      async run({ args }: { args: Record<string, any> }) {
+        print(await fleetStatus(resolve(args.cwd || process.cwd())));
       },
     },
     reap: {
       meta: { name: "reap", description: "Close panes for merged PRs" },
       args: { ...cwdArg, "dry-run": { type: "boolean" as const, description: "Preview without closing panes" } },
-      run({ args }: { args: Record<string, any> }) {
-        print(reapFinishedPanes(resolve(args.cwd || process.cwd()), Boolean(args["dry-run"])));
+      async run({ args }: { args: Record<string, any> }) {
+        print(await reapFinishedPanes(resolve(args.cwd || process.cwd()), Boolean(args["dry-run"])));
       },
     },
     notify: {
@@ -138,9 +148,9 @@ export const command = {
         "comment-file": { type: "string" as const, description: "Optional comment markdown file" },
         target: { type: "string" as const, description: "Target agent name" },
       },
-      run({ args }: { args: Record<string, any> }) {
+      async run({ args }: { args: Record<string, any> }) {
         print(
-          notifyFleet({
+          await notifyFleet({
             cwd: resolve(args.cwd || process.cwd()),
             message: String(args.message),
             pr: args.pr ? Number(args.pr) : undefined,

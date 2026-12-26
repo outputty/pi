@@ -2,9 +2,11 @@
 /** Classifies a ticket's complexity and layer plan from metadata, labels, and area/line heuristics. */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createGithubPort } from "../../extensions/github/client.ts";
+import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { writeJsonAtomic } from "../lib/fs.ts";
-import { commonDir as getCommonDir, ghJson } from "../lib/shell.ts";
+import { commonDir as getCommonDir } from "../lib/shell.ts";
 import { areasIn } from "./lib/ticket-body.ts";
 
 const RATINGS = ["simple", "standard", "high"] as const;
@@ -135,17 +137,22 @@ export function classifyIssue({ ticket, issue, commonDir }: ClassifyOpts): Ticke
   const draft = { stack, lines, layers, reason, source: stamped ? "metadata" : "heuristic" };
   return finalizeClassification(draft, ticket, labels, commonDir);
 }
-
 export const command = {
   meta: { name: "classify", description: "Classify a ticket's complexity and layer plan" },
   args: {
     target: { type: "positional" as const, required: false, description: "Ticket number" },
     ticket: { type: "string" as const, description: "Ticket number" },
   },
-  run({ args }: { args: Record<string, any> }) {
+  async run({ args }: { args: Record<string, any> }) {
     const ticket = args.ticket ?? args.target ?? args._?.[0];
     if (!ticket) throw new Error("usage: outputty build classify --ticket <n>");
-    const issue = ghJson<IssueInput>(["issue", "view", String(ticket), "--json", "title,body,labels"]);
+    const ghCtx = await createGithubPort().resolve(process.cwd());
+    const viewed = await runGithubTicket(ghCtx, { action: "view", number: Number(ticket) });
+    const issue: IssueInput = {
+      title: String(viewed.title ?? ""),
+      body: String(viewed.body ?? ""),
+      labels: ((viewed.labels as string[]) ?? []).map((name) => ({ name })),
+    };
     print(classifyIssue({ ticket, issue, commonDir: getCommonDir() }));
   },
 };

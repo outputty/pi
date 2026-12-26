@@ -40,7 +40,7 @@ In a repository inside Herdr:
 pi
 /skill:init                                        # once per repo: templates, .pi/setup.json, hook, labels, docs, review skills
 /skill:herdr plan CSV export on the reports page   # opens a plan tab; files ticket #12
-/skill:tracker                                     # lists buildable tickets (e.g. #12)
+github_ticket({ action: "list" })                  # lists buildable tickets (e.g. #12)
 /skill:herdr build --ticket 12 --feature feature/csv-export  # opens a build session and runs /skill:build 12
 ```
 
@@ -64,7 +64,7 @@ flowchart LR
   manifest --> rules[system/rules.md & system/code.md]
   repo[Target repo .pi/setup.json] --> ext
   repo --> skills
-  repo --> tracker[.agents/skills/tracker/]
+  repo --> github[github_ticket / github_pr_stack]
   ext --> piqado[(piqado daemon + MCP 2.0)]
   ext --> lsp[(Repo LSP via vscode-jsonrpc)]
 ```
@@ -141,8 +141,8 @@ extensions/
 ```mermaid
 flowchart LR
   you([you]) --> plan[plan session]
-  plan -->|ticket| tracker[(repo tracker)]
-  tracker --> build[build session, builds & fixes inline]
+  plan -->|ticket| github[(GitHub Issues)]
+  github --> build[build session, builds & fixes inline]
   build -->|parallel Agent calls| specialists[reviewer / reviewer-neon subagents]
   specialists -->|grouped wakeup| build
   build -.->|HALT / auto re-plan| oracle[oracle subagent]
@@ -152,7 +152,7 @@ flowchart LR
   build -.->|ask| you
 ```
 
-1. **Plan (`/skill:plan` / `/skill:herdr plan`)**: runs Step 0 depth analysis, interviews on undecided product choices, updates `prd.md`/`trd.md`/`glossary.md` when needed, reviews adversarially, and files a rewrite-first behavioral ticket (desired-state `Solution`, positive/negative `Outcomes`, coarse `Area`, `Base` — zero patch anchoring) into the repo's tracker (`.agents/skills/tracker/`).
+1. **Plan (`/skill:plan` / `/skill:herdr plan`)**: runs Step 0 depth analysis, interviews on undecided product choices, updates `prd.md`/`trd.md`/`glossary.md` when needed, reviews adversarially, and files a rewrite-first behavioral ticket (desired-state `Solution`, positive/negative `Outcomes`, coarse `Area`, `Base` — zero patch anchoring) via `github_ticket`.
 2. **Unwrap & Build Pre-flight (`cli/build/unwrap.ts`)**: picks buildable tickets in area-disjoint order (`pick.ts`), classifies complexity/layers (`classify.ts`), claims the ticket, creates its worktree under `.worktrees/`, reads fresh `prd.md`/`trd.md`/`glossary.md`/`code.md` anew on live Base, closes already-fixed tickets or raises spec conflicts to the user (`VERDICT: NEEDS-USER`), and writes `tmp/preflight-plan.md` + `tmp/review-verify.mjs` (proved failing on Base) before any repo edit.
 3. **Build & Check (`/skill:build`)**: compacts before each new ticket (never between stack layers), implements the clean-slate rewrite incrementally against `system/code.md` + fresh repo specs, runs configured typecheck/tests + `tmp/review-verify.mjs` once before review, and opens a PR.
 4. **Parallel Review & Merge**: reads `.pi/skills/review/SKILL.md`, bundles context with `review-prep.ts` (embedding `tmp/preflight-plan.md` and `tmp/review-verify.mjs` verbatim), spawns parallel read-only `reviewer` (or `reviewer-neon`) subagents (`allowed_subagents: none`) to audit both the code and complete old-mechanism deletion, validates and fixes surviving findings with one commit per `fix` todo, verifies `HEAD` receipts (`verify.ts`), executes any non-user-input scope/size additions in-ticket (adding a visible `kind: "layer"` todo and appending checks to `tmp/review-verify.mjs`), automatically files a plain-English `needs-planning` follow-up `#<m>` **only** when user input is genuinely required (finishing `#<n>` cleanly as-is), merges via `layer.ts merge`, and updates `ledger.ts`.
@@ -172,14 +172,14 @@ Subagents run through `@tintinweb/pi-subagents` configured in `~/.pi/agent/subag
 
 ## Skills
 
-- **`init`** (`/skill:init`, `/skill:init review`) - detects repo tooling (`detect.ts`), validates machine config (`check.ts`), generates `.pi/setup.json` and an individual `.githooks/pre-commit` (`pre-commit.ts`), copies templates and `.agents/skills/tracker/`, drafts `AGENTS.md` / `prd.md` / `trd.md` / `glossary.md`, and generates `.pi/skills/review/` + specialist `.pi/skills/review-*/`.
+- **`init`** (`/skill:init`, `/skill:init review`) - detects repo tooling (`detect.ts`), validates machine config (`check.ts`), generates `.pi/setup.json` and an individual `.githooks/pre-commit` (`pre-commit.ts`), copies templates, drafts `AGENTS.md` / `prd.md` / `trd.md` / `glossary.md`, and generates `.pi/skills/review/` + specialist `.pi/skills/review-*/`.
+- **`github_ticket` & `github_pr_stack`** (in `extensions/github/`) - native `@octokit/rest` tools for GitHub issues (`feature:<slug>` labels) and PR chains, emitting `pi.events` for reactive `piqado` todo sync.
 - **`plan`** - runs Step 0 depth analysis, interviews on product decisions, updates specs, reviews adversarially, files rewrite-first behavioral tickets (`Solution` + positive/negative `Outcomes`), and runs in headless `Auto mode` under `oracle` when mechanical re-alignment is needed.
 - **`build`** - orchestrates sequential ticket execution inside a build session across unwrap, incremental implementation, pre-review verification, parallel reviewer fanout, fixes, and merge.
 - **`herdr`** - opens and messages separate Herdr tabs/panes (`plan`, `build`, `research`, `prototype`, `orchestrator`) via `cli/herdr/session.ts`.
 - **`steer`** - persists confirmed workflow/process corrections outside the repo via `steer_session` and `/steer`.
 - **`typescript`** - TypeScript rules for validation, narrowing, TSDoc, and targeted tests.
 - **`research`**, **`prototype`**, **`documentation`**, **`charts`** - multi-agent repo research, isolated prototyping, Diátaxis doc authoring, and text-fence diagrams.
-- **`tracker`** (copied per repo from `templates/skills/tracker/`) - GitHub issue tracker scripts (`tickets.ts`) using `feature:<slug>` labels.
 
 ## License
 

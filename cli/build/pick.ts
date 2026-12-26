@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /** Orders unblocked buildable tickets for a feature branch by Area overlap and blockers. */
+import { createGithubPort } from "../../extensions/github/client.ts";
+import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
-import { runAsync } from "../lib/shell.ts";
 import { orchestratePick } from "./lib/pick.ts";
 import { areasIn, closingTickets } from "./lib/ticket-body.ts";
 
@@ -9,30 +10,39 @@ import { areasIn, closingTickets } from "./lib/ticket-body.ts";
 export async function orchestrateBuildPick(opts: { feature: string; tickets: number[] }) {
   const { feature, tickets } = opts;
   if (!feature || !tickets.length) throw new Error("usage: outputty build pick --feature <branch> <ticket>...");
-  const ghOut = (...args: string[]) => runAsync("gh", args).then((s) => s.trim());
-  const jq = '.[] | select(.state == "open") | .number';
-  const fetchRow = async (t: number) => {
-    const [issueRaw, blkRaw] = await Promise.all([
-      ghOut("issue", "view", String(t), "--json", "body,state"),
-      ghOut("api", `repos/{owner}/{repo}/issues/${t}/dependencies/blocked_by`, "--jq", jq),
-    ]);
-    const openBlockers = blkRaw.split("\n").filter(Boolean).map(Number);
-    return { t, issue: JSON.parse(issueRaw) as { body: string; state: string }, openBlockers };
-  };
-  const [mergedRaw, rows] = await Promise.all([
-    ghOut("pr", "list", "--base", feature, "--state", "merged", "--limit", "200", "--json", "body"),
-    Promise.all(tickets.map(fetchRow)),
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+
+  const [closedPrsRes, rows] = await Promise.all([
+    ghCtx.octokit.rest.pulls.list({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      base: feature,
+      state: "closed",
+      per_page: 100,
+    }),
+    Promise.all(
+      tickets.map(async (ticketNumber) => {
+        const viewed = await runGithubTicket(ghCtx, { action: "view", number: ticketNumber });
+        return {
+          t: ticketNumber,
+          body: String(viewed.body ?? ""),
+          closed: String(viewed.state ?? "") === "closed",
+          openBlockers: (viewed.openBlockers as number[]) ?? [],
+        };
+      }),
+    ),
   ]);
+
   const closedSet = new Set(
-    (JSON.parse(mergedRaw) as Array<{ body: string }>).flatMap((pr) => closingTickets(pr.body)),
+    closedPrsRes.data.filter((pr) => pr.merged_at).flatMap((pr) => closingTickets(pr.body ?? "")),
   );
   return orchestratePick(
-    rows.map(({ t, issue, openBlockers }) => ({
+    rows.map(({ t, body, closed, openBlockers }) => ({
       number: t,
-      closed: issue.state === "CLOSED",
+      closed,
       onFeature: closedSet.has(t),
       openBlockers,
-      areas: areasIn(issue.body),
+      areas: areasIn(body),
     })),
   );
 }

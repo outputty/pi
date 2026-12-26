@@ -2,8 +2,9 @@
 /** Scaffolds and validates tmp/pr.md against .github/PULL_REQUEST_TEMPLATE.md and layer.ts rules. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../extensions/github/client.ts";
+import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
-import { ghJson } from "../lib/shell.ts";
 import { requireTemplate } from "./layer.ts";
 import { readReceipt } from "./lib/verify.ts";
 
@@ -27,10 +28,10 @@ None
 `;
 
 /** Scaffolds `tmp/pr.md` from `.github/PULL_REQUEST_TEMPLATE.md` and the current verification receipt. */
-export function scaffoldPrBody(opts: { cwd: string; ticket: number; out?: string; base?: string }): {
+export async function scaffoldPrBody(opts: { cwd: string; ticket: number; out?: string; base?: string }): Promise<{
   out: string;
   missing: string[];
-} {
+}> {
   const root = resolve(opts.cwd);
   const out = resolve(root, opts.out || "tmp/pr.md");
   const tplPath = join(root, ".github/PULL_REQUEST_TEMPLATE.md");
@@ -45,15 +46,10 @@ export function scaffoldPrBody(opts: { cwd: string; ticket: number; out?: string
   const ticketFile = join(root, `tmp/ticket-${opts.ticket}.md`);
   if (!existsSync(ticketFile)) {
     try {
-      const issue = ghJson<{ title: string; body: string }>([
-        "issue",
-        "view",
-        String(opts.ticket),
-        "--json",
-        "title,body",
-      ]);
+      const ghCtx = await createGithubPort().resolve(root);
+      const issue = await runGithubTicket(ghCtx, { action: "view", number: opts.ticket });
       mkdirSync(dirname(ticketFile), { recursive: true });
-      writeFileSync(ticketFile, `# #${opts.ticket}: ${issue.title}\n\n${issue.body ?? ""}\n`);
+      writeFileSync(ticketFile, `# #${opts.ticket}: ${String(issue.title ?? "")}\n\n${String(issue.body ?? "")}\n`);
     } catch {}
   }
   mkdirSync(dirname(out), { recursive: true });
@@ -74,9 +70,9 @@ export const command = {
         out: { type: "string" as const, description: "Output file path" },
         base: { type: "string" as const, description: "Base branch name" },
       },
-      run({ args }: { args: Record<string, any> }) {
+      async run({ args }: { args: Record<string, any> }) {
         print(
-          scaffoldPrBody({
+          await scaffoldPrBody({
             cwd: resolve(args.cwd || process.cwd()),
             ticket: Number(args.ticket),
             out: args.out,
