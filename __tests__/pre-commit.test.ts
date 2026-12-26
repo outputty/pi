@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const { generatePreCommitHook, renderPreCommitHook } = await import(join(ROOT, "skills/init/scripts/pre-commit.ts"));
+const { generatePreCommitHook, renderPreCommitHook } = await import(join(ROOT, "cli/init/pre-commit.ts"));
 
 function repoWithGeneratedHook(setupFn) {
   const dir = mkdtempSync(join(tmpdir(), "pre-commit-gen-"));
@@ -15,7 +15,7 @@ function repoWithGeneratedHook(setupFn) {
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "t");
   setupFn(dir, git);
-  execFileSync("node", [join(ROOT, "skills/init/scripts/pre-commit.ts"), "--cwd", dir, "--write"], {
+  execFileSync("node", [join(ROOT, "cli/init/pre-commit.ts"), "--cwd", dir, "--write"], {
     encoding: "utf8",
   });
   return { dir, git };

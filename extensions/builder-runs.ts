@@ -3,8 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseShell } from "shell-quote";
-import { buildChildEnv, hasSymlinkedNodeModules } from "../skills/lib/env.ts";
-import { loadRepoSetup, resolveAgentConfig, type RepoSetup } from "../skills/lib/setup.ts";
+import { buildChildEnv, hasSymlinkedNodeModules } from "../cli/lib/env.ts";
+import { loadRepoSetup, resolveAgentConfig, type RepoSetup } from "../cli/lib/setup.ts";
 import { OUTPUTTY_EVENTS, type OutputtyDeps } from "./lib/deps.ts";
 import * as sh from "./lib/shared.ts";
 export { isBuildSessionName } from "./lib/shared.ts";
@@ -13,8 +13,8 @@ type Rec = Record<string, unknown>;
 type Env = Record<string, string | undefined>;
 type Seg = { delim: string; cmd: string; args: string[] };
 type PromptOpts = { sections?: Record<string, string>; toolGuidelines?: Record<string, string[]> };
-const HERDR = join(dirname(fileURLToPath(import.meta.url)), "../skills/herdr/scripts/session.ts");
-const LAYER_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "../skills/build/scripts/layer.ts");
+const HERDR = join(dirname(fileURLToPath(import.meta.url)), "../cli/herdr/session.ts");
+const LAYER_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "../cli/build/layer.ts");
 const TODO_K = ["tasks", "steps", "subtasks"];
 const BINS =
   /^(vitest|jest|mocha|ava|pytest|playwright|cypress|rspec|phpunit|tsc|tsgo|tsrs|eslint|oxlint|biome|prettier|knip|ruff|mypy|pyright|flake8|clippy|shellcheck)$/;
@@ -476,7 +476,10 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const revOrPub =
       s.build &&
       !s.rev &&
-      ((tool === "bash" && /\b(layer\.(ts|mjs)\s+publish|review-prep\.(ts|mjs))\b/.test(String(i.command ?? ""))) ||
+      ((tool === "bash" &&
+        /\b(?:outputty\s+build\s+layer|layer\.(?:ts|mjs))\s+publish\b|\b(?:outputty\s+build\s+review-prep|review-prep\.(?:ts|mjs))\b/.test(
+          String(i.command ?? ""),
+        )) ||
         isReviewerAgent);
     const mrg = s.build && t.d && tool === "github_pr_stack" && String(i.action ?? "") === "merge";
     const planFile =

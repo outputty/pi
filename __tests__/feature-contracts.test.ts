@@ -6,8 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createDefaultOutputtyDeps, registerOutputty } from "../extensions/index.ts";
-import { resolveAgentConfig } from "../skills/lib/setup.ts";
-import { planSession } from "../skills/herdr/scripts/lib/plan-session.ts";
+import { resolveAgentConfig } from "../cli/lib/setup.ts";
+import { planSession } from "../cli/herdr/lib/plan-session.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

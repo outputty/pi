@@ -95,7 +95,7 @@ extensions/
 
 ### Repo- and Model-Agnostic Setup (`.pi/setup.json`)
 
-`/skill:init` runs `skills/init/scripts/detect.ts` once to generate `<repo>/.pi/setup.json` (optionally overridden by gitignored `.pi/setup.local.json`). At runtime, `skills/build/scripts/lib/setup.ts` (`createRepoConfigPort()`) loads and caches `.pi/setup.json` without speculative runtime ecosystem guessing:
+`/skill:init` runs `cli/init/detect.ts` once to generate `<repo>/.pi/setup.json` (optionally overridden by gitignored `.pi/setup.local.json`). At runtime, `cli/lib/setup.ts` (`createRepoConfigPort()`) loads and caches `.pi/setup.json` without speculative runtime ecosystem guessing:
 
 - **`ecosystem`, `worktree.link`, `env`**: runtime binaries, `PATH` prepends, and symlinked worktree caches (such as `node_modules`).
 - **`sourceRoots`, `docsRoots`, `codingBar`, `skills`**: source/doc roots, coding standards (`code.md`, `prd.md`, `trd.md`, `glossary.md`), and review playbook pointers.
@@ -153,7 +153,7 @@ flowchart LR
 ```
 
 1. **Plan (`/skill:plan` / `/skill:herdr plan`)**: runs Step 0 depth analysis, interviews on undecided product choices, updates `prd.md`/`trd.md`/`glossary.md` when needed, reviews adversarially, and files a rewrite-first behavioral ticket (desired-state `Solution`, positive/negative `Outcomes`, coarse `Area`, `Base` — zero patch anchoring) via `github_ticket`.
-2. **Unwrap & Build Pre-flight (`skills/build/scripts/unwrap.ts`)**: picks buildable tickets in area-disjoint order (`pick.ts`), classifies complexity/layers (`classify.ts`), claims the ticket, creates its worktree under `.worktrees/`, reads fresh `prd.md`/`trd.md`/`glossary.md`/`code.md` anew on live Base, closes already-fixed tickets or raises spec conflicts to the user (`VERDICT: NEEDS-USER`), and writes `tmp/preflight-plan.md` + `tmp/review-verify.mjs` (proved failing on Base) before any repo edit.
+2. **Unwrap & Build Pre-flight (`cli/build/unwrap.ts`)**: picks buildable tickets in area-disjoint order (`pick.ts`), classifies complexity/layers (`classify.ts`), claims the ticket, creates its worktree under `.worktrees/`, reads fresh `prd.md`/`trd.md`/`glossary.md`/`code.md` anew on live Base, closes already-fixed tickets or raises spec conflicts to the user (`VERDICT: NEEDS-USER`), and writes `tmp/preflight-plan.md` + `tmp/review-verify.mjs` (proved failing on Base) before any repo edit.
 3. **Build & Check (`/skill:build`)**: compacts before each new ticket (never between stack layers), implements the clean-slate rewrite incrementally against `system/code.md` + fresh repo specs, runs configured typecheck/tests + `tmp/review-verify.mjs` once before review, and opens a PR.
 4. **Parallel Review & Merge**: reads `.pi/skills/review/SKILL.md`, bundles context with `review-prep.ts` (embedding `tmp/preflight-plan.md` and `tmp/review-verify.mjs` verbatim), spawns parallel read-only `reviewer` (or `reviewer-neon`) subagents (`allowed_subagents: none`) to audit both the code and complete old-mechanism deletion, validates and fixes surviving findings with one commit per `fix` todo, verifies `HEAD` receipts (`verify.ts`), executes any non-user-input scope/size additions in-ticket (adding a visible `kind: "layer"` todo and appending checks to `tmp/review-verify.mjs`), automatically files a plain-English `needs-planning` follow-up `#<m>` **only** when user input is genuinely required (finishing `#<n>` cleanly as-is), merges via `layer.ts merge`, and updates `ledger.ts`.
 
@@ -165,7 +165,7 @@ Subagents run through `@tintinweb/pi-subagents` configured in `~/.pi/agent/subag
 { "claude-bridge": { "type": "api_key", "key": "not-used", "env": { "CLAUDE_CODE_SAFE_MODE": "1" } } }
 ```
 
-`/skill:init` inspects machine config with `skills/init/scripts/check.ts` and writes missing defaults with `check.ts --write` (creating `.bak` backups and preserving custom settings).
+`/skill:init` inspects machine config with `cli/init/check.ts` and writes missing defaults with `check.ts --write` (creating `.bak` backups and preserving custom settings).
 
 - `OUTPUTTY_CONTEXT_CAP` - optional, default `750000` (overridden per repo by `.pi/setup.json` `limits.compactAtTokens`). Token threshold where settled sessions auto-compact.
 - `OUTPUTTY_MAX_ORACLE_RULINGS` - optional, default `1` (overridden per repo by `.pi/setup.json` `agents.oracleMaxRulings`). Maximum non-`auto` `oracle` ruling calls per ticket in a build session.
@@ -176,7 +176,7 @@ Subagents run through `@tintinweb/pi-subagents` configured in `~/.pi/agent/subag
 - **`github_ticket` & `github_pr_stack`** (in `extensions/github/`) - native `@octokit/rest` tools for GitHub issues (`feature:<slug>` labels) and PR chains, emitting `pi.events` for reactive `piqado` todo sync.
 - **`plan`** - runs Step 0 depth analysis, interviews on product decisions, updates specs, reviews adversarially, files rewrite-first behavioral tickets (`Solution` + positive/negative `Outcomes`), and runs in headless `Auto mode` under `oracle` when mechanical re-alignment is needed.
 - **`build`** - orchestrates sequential ticket execution inside a build session across unwrap, incremental implementation, pre-review verification, parallel reviewer fanout, fixes, and merge.
-- **`herdr`** - opens and messages separate Herdr tabs/panes (`plan`, `build`, `research`, `prototype`, `orchestrator`) via `skills/herdr/scripts/session.ts`.
+- **`herdr`** - opens and messages separate Herdr tabs/panes (`plan`, `build`, `research`, `prototype`, `orchestrator`) via `cli/herdr/session.ts`.
 - **`steer`** - persists confirmed workflow/process corrections outside the repo via `steer_session` and `/steer`.
 - **`typescript`** - TypeScript rules for validation, narrowing, TSDoc, and targeted tests.
 - **`research`**, **`prototype`**, **`documentation`**, **`charts`** - multi-agent repo research, isolated prototyping, Diátaxis doc authoring, and text-fence diagrams.

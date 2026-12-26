@@ -7,12 +7,12 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { chunk, orchestrateOthers } from "../skills/plan/scripts/others.ts";
+import { chunk, orchestrateOthers } from "../cli/plan/others.ts";
 
 const execFileAsync = promisify(execFile);
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SCRIPT = join(ROOT, "skills/plan/scripts/others.ts");
+const SCRIPT = join(ROOT, "cli/plan/others.ts");
 
 async function setup({
   plans,
@@ -119,8 +119,8 @@ describe("the plan's others script lists what a draft is checked against", () =>
       ).map((c) => c.length),
       [10, 1],
     );
-    await assert.rejects(() => orchestrateOthers("", "own"), /usage: others\.ts/);
-    await assert.rejects(() => orchestrateOthers("/tmp/plans", ""), /usage: others\.ts/);
+    await assert.rejects(async () => orchestrateOthers("", "own"), /usage: outputty plan others/);
+    await assert.rejects(async () => orchestrateOthers("/tmp/plans", ""), /usage: outputty plan others/);
 
     const ctx = await setup({ plans: [], apiFails: true });
     try {

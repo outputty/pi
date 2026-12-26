@@ -13,7 +13,7 @@ import {
   cutReadOutput,
 } from "../extensions/bash-output.ts";
 import type { OutputtyDeps } from "../extensions/lib/deps.ts";
-import { createRepoConfigPort } from "../skills/lib/setup.ts";
+import { createRepoConfigPort } from "../cli/lib/setup.ts";
 
 function loaded() {
   const handlers: Record<string, (event: any, ctx?: any) => any> = {};

@@ -21,10 +21,10 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BUILD = join(ROOT, "skills/build/scripts");
-const SKILLS_LIB = join(ROOT, "skills/lib");
+const BUILD = join(ROOT, "cli/build");
+const SKILLS_LIB = join(ROOT, "cli/lib");
 const GITHUB_EXT = join(ROOT, "extensions/github");
-const HERDR = join(ROOT, "skills/herdr/scripts");
+const HERDR = join(ROOT, "cli/herdr");
 const load = (path) => import(path);
 const node = (script, args, options = {}) =>
   execFileSync("node", [script, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options });
@@ -441,7 +441,7 @@ describe("the tracker scripts order tickets, refuse a blank send-back and label 
 
   test("a minimal rewrite-first ticket files ready on its Outcomes, and the build reads its Base and Area", async () => {
     const ticket = await load(join(GITHUB_EXT, "ticket-body.ts"));
-    const build = await load(join(ROOT, "skills/build/scripts/lib/ticket-body.ts"));
+    const build = await load(join(ROOT, "cli/build/lib/ticket-body.ts"));
     const minimal =
       "## Problem\n\nA read declares bad rows with validation().\n\n## Assumptions\n\nNone\n\n## Solution\n\n```ts\nread().validation()\n// => bad rows rejected\n```\n\n### Outcomes\n\n- **Positive:** bad rows are reported via validation().\n\n### Decisions\n\nNone\n\n## Attempted\n\nNone\n\n## Next\n\n- Area: `kernel/validation`\n- Base: `feature/x`\n";
     assert.equal(ticket.labelFor(minimal), "ready");
@@ -808,7 +808,7 @@ describe("the build classifies a ticket", () => {
     );
     // `--help` on build scripts prints usage cleanly instead of crashing with ERR_PARSE_ARGS_UNKNOWN_OPTION.
     const helpOut = execFileSync("node", [join(BUILD, "layer.ts"), "--help"], { encoding: "utf8" });
-    assert.match(helpOut, /usage: layer\.ts/);
+    assert.match(helpOut, /USAGE layer publish\|restack\|merge\|notify/);
 
     const collapsedHigh = classifyIssue({
       ticket: 101,
@@ -1264,7 +1264,7 @@ describe("the build classifies a ticket", () => {
       "if (!process.argv.some((a) => a.endsWith('test_core.py'))) process.exit(2); console.log('1 passed');",
     );
 
-    const detectScript = join(ROOT, "skills/init/scripts/detect.ts");
+    const detectScript = join(ROOT, "cli/init/detect.ts");
     const detected = JSON.parse(node(detectScript, ["--cwd", dir], { cwd: dir }));
     assert.equal(detected.hasConfig, false);
     assert.equal(detected.ecosystem, "python");
@@ -1374,7 +1374,7 @@ describe("the build classifies a ticket", () => {
     });
     assert.match(hunksOut, /src\/a\.ts:1-3 \+1\/-0/);
     const { orchestrateBuildPick } = await load(join(BUILD, "pick.ts"));
-    await assert.rejects(() => orchestrateBuildPick(["--feature", "feat"]), /usage: pick\.ts/);
+    await assert.rejects(() => orchestrateBuildPick({ feature: "feat", tickets: [] }), /usage: outputty build pick/);
   });
 });
 

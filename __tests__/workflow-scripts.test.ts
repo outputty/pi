@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { cleanReviewDirs } from "../skills/build/scripts/review-prep.ts";
-import { archivePlan } from "../skills/plan/scripts/archive.ts";
-import { validateTicketDraft } from "../skills/plan/scripts/check-draft.ts";
+import { cleanReviewDirs } from "../cli/build/review-prep.ts";
+import { archivePlan } from "../cli/plan/archive.ts";
+import { validateTicketDraft } from "../cli/plan/check-draft.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -32,7 +32,7 @@ function runRgGateOrThrow(dir: string) {
     execFileSync(
       "node",
       [
-        join(ROOT, "skills/build/scripts/rg-gate.ts"),
+        join(ROOT, "cli/build/rg-gate.ts"),
         "--cwd",
         dir,
         "--dir",
@@ -58,7 +58,7 @@ function rgGateSafe(dir: string) {
     execFileSync(
       "node",
       [
-        join(ROOT, "skills/build/scripts/rg-gate.ts"),
+        join(ROOT, "cli/build/rg-gate.ts"),
         "--cwd",
         dir,
         "--zero",
@@ -125,19 +125,33 @@ test("cleanReviewDirs removes matching /tmp/<repo>-review-pr-<pr>-* directories"
   }
 });
 
-test("all new workflow scripts support --help (exit 0) and reject unknown flags (exit 2)", () => {
+test("all CLI entrypoints support --help (exit 0) and reject unknown flags (exit 2)", () => {
   const scripts = [
-    "skills/build/scripts/exec.ts",
-    "skills/build/scripts/base-verify.ts",
-    "skills/build/scripts/rg-gate.ts",
-    "skills/build/scripts/commit.ts",
-    "skills/build/scripts/pr-draft.ts",
-    "skills/build/scripts/file-followup.ts",
-    "skills/plan/scripts/context.ts",
-    "skills/plan/scripts/archive.ts",
-    "skills/plan/scripts/check-draft.ts",
-    "skills/plan/scripts/spec-pr.ts",
-    "skills/herdr/scripts/fleet.ts",
+    "cli/index.ts",
+    "cli/build/base-verify.ts",
+    "cli/build/classify.ts",
+    "cli/build/commit.ts",
+    "cli/build/exec.ts",
+    "cli/build/file-followup.ts",
+    "cli/build/layer.ts",
+    "cli/build/ledger.ts",
+    "cli/build/pick.ts",
+    "cli/build/pr-draft.ts",
+    "cli/build/review-prep.ts",
+    "cli/build/rg-gate.ts",
+    "cli/build/step-check.ts",
+    "cli/build/unwrap.ts",
+    "cli/plan/archive.ts",
+    "cli/plan/check-draft.ts",
+    "cli/plan/context.ts",
+    "cli/plan/others.ts",
+    "cli/plan/spec-pr.ts",
+    "cli/herdr/fleet.ts",
+    "cli/herdr/session.ts",
+    "cli/init/check.ts",
+    "cli/init/detect.ts",
+    "cli/init/pre-commit.ts",
+    "cli/research/fan-out.ts",
   ];
   for (const rel of scripts) {
     const full = join(ROOT, rel);
@@ -148,4 +162,16 @@ test("all new workflow scripts support --help (exit 0) and reject unknown flags 
       `${rel} should exit 2 on unknown flag`,
     );
   }
+});
+
+test("cli/index.ts dispatches subcommands and preserves -- pass-through for build exec", () => {
+  const router = join(ROOT, "cli/index.ts");
+  for (const sub of ["build", "plan", "herdr", "init", "research"]) {
+    const help = execFileSync("node", [router, sub, "--help"], { encoding: "utf8" });
+    assert.match(help, new RegExp(`USAGE.*${sub}`));
+  }
+  const pass = execFileSync("node", [router, "build", "exec", "--", "node", "-e", "console.log('PASS_THROUGH')"], {
+    encoding: "utf8",
+  });
+  assert.match(pass, /PASS_THROUGH/);
 });

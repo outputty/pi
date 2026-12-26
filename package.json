@@ -15,12 +15,16 @@
   "homepage": "https://github.com/outputty/pi#readme",
   "files": [
     "agents",
+    "cli",
     "extensions",
     "skills",
     "system",
     "templates",
     "README.md"
   ],
+  "bin": {
+    "outputty": "./cli/index.ts"
+  },
   "publishConfig": {
     "access": "public"
   },

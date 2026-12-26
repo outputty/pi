@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { advanceFanOut, configFanOut, initFanOut } from "../skills/research/scripts/fan-out.ts";
+import { advanceFanOut, configFanOut, initFanOut } from "../cli/research/fan-out.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const SCRIPT = join(ROOT, "skills/research/scripts/fan-out.ts");
+const SCRIPT = join(ROOT, "cli/research/fan-out.ts");
 
 test("fan-out.ts defaults to depth 2, hydrogen/medium, deduplicates across levels, and stops on depth or convergence", () => {
   const dir = mkdtempSync(join(tmpdir(), "fan-out-"));
@@ -146,7 +146,10 @@ test("fan-out.ts defaults to import-graph traversal with bidirectional deps and 
   const dir = mkdtempSync(join(tmpdir(), "fan-out-graph-"));
   try {
     execFileSync("mkdir", ["-p", join(dir, "src")]);
-    writeFileSync(join(dir, "src/a.ts"), 'import { b } from "./b.ts";\nexport const a = b + 1;\n');
+    writeFileSync(
+      join(dir, "src/a.ts"),
+      'import { b } from "./b.ts";\n// import { u } from "./unrelated.ts";\nexport const a = b + 1;\n',
+    );
     writeFileSync(join(dir, "src/b.ts"), "export const b = 42;\n");
     writeFileSync(join(dir, "src/c.ts"), 'import { a } from "./a.ts";\nexport const c = a + 1;\n');
     writeFileSync(join(dir, "src/unrelated.ts"), "export const u = 0;\n");
@@ -187,6 +190,15 @@ test("fan-out.ts defaults to import-graph traversal with bidirectional deps and 
     });
     assert.equal(horiz.traversal, "horizontal");
     assert.match(horiz.agents[0]?.prompt ?? "", /Horizontal sweep \(opt-in\)/);
+
+    const globState = join(dir, "glob.json");
+    const globInit = initFanOut({
+      statePath: globState,
+      cwd: dir,
+      topic: "Glob discovery",
+      axes: ["src/{a,b}.ts"],
+    });
+    assert.deepEqual(globInit.agents[0]?.allowedPaths, ["src/a.ts", "src/b.ts"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

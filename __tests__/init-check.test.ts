@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { orchestrateInitCheck } from "../skills/init/scripts/check.ts";
-import { inspectGitignore, inspectRepoSetup } from "../skills/init/scripts/detect.ts";
+import { orchestrateInitCheck } from "../cli/init/check.ts";
+import { inspectGitignore, inspectRepoSetup } from "../cli/init/detect.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -26,7 +26,7 @@ describe("init's check script reports machine and pi config cleanly without hard
         return "";
       };
 
-      const before = orchestrateInitCheck([], { agentDir, cwd: repoDir, runner });
+      const before = orchestrateInitCheck({ agentDir, cwd: repoDir, runner });
       assert.ok(before.config.every((entry) => entry.state === "missing"));
       assert.deepEqual(
         before.machine.map((m) => [m.check, m.ok]),
@@ -38,7 +38,7 @@ describe("init's check script reports machine and pi config cleanly without hard
         ],
       );
 
-      const after = orchestrateInitCheck(["--write"], { agentDir, cwd: repoDir, runner });
+      const after = orchestrateInitCheck({ write: true, agentDir, cwd: repoDir, runner });
       assert.ok(after.config.every((entry) => entry.state === "ok"));
       assert.equal(statSync(join(agentDir, "auth.json")).mode & 0o777, 0o600);
       const subagents = JSON.parse(readFileSync(join(agentDir, "subagents.json"), "utf8"));
@@ -47,7 +47,7 @@ describe("init's check script reports machine and pi config cleanly without hard
       assert.equal(subagents.widgetMode, "all");
 
       // With no models in .pi/setup.json, no fixed Gemini model check is forced.
-      const vanilla = orchestrateInitCheck([], { agentDir, cwd: ROOT, runner });
+      const vanilla = orchestrateInitCheck({ agentDir, cwd: ROOT, runner });
       assert.deepEqual(
         vanilla.machine.map((m) => m.check),
         ["pi package @outputty/pi", "herdr pi integration"],
@@ -68,9 +68,9 @@ describe("init's check script reports machine and pi config cleanly without hard
       writeFileSync(join(agentDir, "subagents.json"), JSON.stringify(customSubagents));
 
       const runner = () => "";
-      const after = orchestrateInitCheck(["--write"], { agentDir, cwd: ROOT, runner });
-      assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type").state, "differs");
-      assert.equal(after.config.find((entry) => entry.key === "hideThinkingBlock").state, "differs");
+      const after = orchestrateInitCheck({ write: true, agentDir, cwd: ROOT, runner });
+      assert.equal(after.config.find((entry) => entry.key === "claude-bridge.type")?.state, "differs");
+      assert.equal(after.config.find((entry) => entry.key === "hideThinkingBlock")?.state, "differs");
       assert.equal(
         after.config.find((entry) => entry.key === "hideToolActivity"),
         undefined,
@@ -81,7 +81,7 @@ describe("init's check script reports machine and pi config cleanly without hard
       try {
         writeFileSync(join(brokenDir, "settings.json"), '{"defaultModel":"x/y",}');
         assert.throws(
-          () => orchestrateInitCheck(["--write"], { agentDir: brokenDir, cwd: ROOT, runner }),
+          () => orchestrateInitCheck({ write: true, agentDir: brokenDir, cwd: ROOT, runner }),
           /Invalid JSON/,
         );
         assert.equal(readFileSync(join(brokenDir, "settings.json"), "utf8"), '{"defaultModel":"x/y",}');
@@ -98,7 +98,7 @@ describe("init's check script reports machine and pi config cleanly without hard
 
       // Second --write sees nothing missing so existing .bak snapshots remain untouched.
       writeFileSync(join(agentDir, "auth.json.bak"), "sentinel");
-      orchestrateInitCheck(["--write"], { agentDir, cwd: ROOT, runner });
+      orchestrateInitCheck({ write: true, agentDir, cwd: ROOT, runner });
       assert.equal(readFileSync(join(agentDir, "auth.json.bak"), "utf8"), "sentinel");
     } finally {
       rmSync(agentDir, { recursive: true, force: true });

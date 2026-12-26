@@ -55,7 +55,7 @@ import {
 import { createDefaultOutputtyDeps } from "../extensions/index.ts";
 import { createSubagentTracker, OUTPUTTY_EVENTS, type OutputtyDeps } from "../extensions/lib/deps.ts";
 import { parseUnwrapCommand } from "../extensions/lib/shared.ts";
-import { createRepoConfigPort } from "../skills/lib/setup.ts";
+import { createRepoConfigPort } from "../cli/lib/setup.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -111,7 +111,7 @@ test("a build session refuses reading skills/plan/SKILL.md inline and resets inB
   const refused = await call({ path: "/pkg/skills/plan/SKILL.md" });
   assert.equal(refused.block, true);
   assert.equal(refused.reason, PLAN_INLINE_REFUSED);
-  assert.match(refused.reason, /skills\/herdr\/scripts\/session\.ts plan --slug/);
+  assert.match(refused.reason, /cli\/herdr\/session\.ts plan --slug/);
 
   // Starting a fresh non-build session resets sticky inBuildSession.
   handlers.session_start({}, { sessionManager: { getSessionName: () => "plan-99" } });
