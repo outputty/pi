@@ -1,7 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import picomatch from "picomatch";
 import { parse, quote } from "shell-quote";
+import { globSync } from "tinyglobby";
+import { readJsonOptional } from "./fs.ts";
+
+export { readJsonOptional };
+
 export const DEFAULT_TS_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const SHELL_META = /[|&;<>()`$]/;
 const RESERVED = new Set(["rules", "oracleMaxRulings"]);
@@ -23,14 +29,6 @@ const nonNegInt = (v: unknown) => (typeof v === "number" && Number.isInteger(v) 
 const strs = (v: unknown, fb: S[] = []): S[] =>
   Array.isArray(v) ? v.filter((x): x is S => Boolean(str(x))) : str(v) ? [str(v)!] : fb;
 const ps = (v: unknown, fb: S[]) => (v !== undefined ? strs(v) : fb);
-export function readJsonOptional(path: S): Dict | null {
-  try {
-    const p = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null;
-    return isObj(p) ? p : null;
-  } catch {
-    return null;
-  }
-}
 const arr = (): S[] => [];
 const withLintCmd = (cmd: S) => ({ lint: `${cmd} {files}`, lintOne: `${cmd} {file}` });
 const LOCK_HINTS: ReadonlyArray<[S, S]> = [
@@ -38,18 +36,32 @@ const LOCK_HINTS: ReadonlyArray<[S, S]> = [
   ["package-lock.json", "npm ci --prefer-offline"],
   ["yarn.lock", "yarn install --frozen-lockfile"],
 ];
+
+/**
+ * Discovers non-review skill markdown files under `.pi/skills/` in `root`.
+ *
+ * @example
+ * const codingSkills = discoverRepoCodingSkills(process.cwd());
+ */
 export function discoverRepoCodingSkills(root: S): S[] {
   try {
-    const ok = (e: any) => e.isDirectory() && !/^review(?:$|-)/.test(e.name);
-    const rels = readdirSync(join(root, ".pi", "skills"), { withFileTypes: true }).filter(ok);
-    return rels
-      .map((e) => `.pi/skills/${e.name}/SKILL.md`)
-      .filter((r) => existsSync(join(root, r)))
-      .sort();
+    return globSync(".pi/skills/*/SKILL.md", {
+      cwd: root,
+      dot: true,
+      onlyFiles: true,
+      ignore: [".pi/skills/review/SKILL.md", ".pi/skills/review-*/SKILL.md"],
+    }).sort();
   } catch {
     return [];
   }
 }
+
+/**
+ * Detects default ecosystem, checks, and LSP settings for a repository root.
+ *
+ * @example
+ * const defaults = detectRepoDefaults(process.cwd());
+ */
 export function detectRepoDefaults(repoRoot: S): Dict {
   const root = resolve(repoRoot);
   const has = (...names: S[]) => names.some((n) => existsSync(join(root, n)));
@@ -151,6 +163,7 @@ export function detectRepoDefaults(repoRoot: S): Dict {
     lsp: { enabled: true, extensions: [...DEFAULT_TS_EXTENSIONS], languageIds: {} } as LspConfig,
   });
 }
+
 function defaultSetup(repoRoot?: S) {
   const a = { source: "defaults" as "defaults" | "config", ecosystem: "unknown", worktree: { link: ["node_modules"] } };
   const b = { env: { pathPrepend: ["node_modules/.bin"], node: true }, sourceRoots: ["src/"], docsRoots: arr() };
@@ -163,7 +176,9 @@ function defaultSetup(repoRoot?: S) {
   const fallback = Object.assign(a, b, c, d, e, f, g);
   return repoRoot ? (Object.assign(fallback, detectRepoDefaults(repoRoot)) as typeof fallback) : fallback;
 }
+
 export type RepoSetup = ReturnType<typeof defaultSetup>;
+
 function mergeMap<T>(base: Dict, local: Dict, fn: (k: S, b: any, l: any) => T | undefined): Record<S, T> {
   const out: Record<S, T> = {};
   for (const k of new Set([...Object.keys(base), ...Object.keys(local)])) {
@@ -172,6 +187,7 @@ function mergeMap<T>(base: Dict, local: Dict, fn: (k: S, b: any, l: any) => T | 
   }
   return out;
 }
+
 function resolveLocalSetupPath(root: S): S {
   const direct = join(root, ".pi/setup.local.json");
   if (existsSync(direct)) return direct;
@@ -189,6 +205,13 @@ function resolveLocalSetupPath(root: S): S {
     return direct;
   }
 }
+
+/**
+ * Loads `.pi/setup.json` and `.pi/setup.local.json` merged over detected repository defaults.
+ *
+ * @example
+ * const setup = loadRepoSetup(process.cwd());
+ */
 export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   const root = resolve(repoRoot);
   const d = defaultSetup(root);
@@ -238,6 +261,14 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   d.skills = { coding: ps(skills.coding, d.skills.coding), review: str(skills.review) ?? d.skills.review };
   return d;
 }
+
+/**
+ * Creates a file-stat-cached port for loading repository setup configuration.
+ *
+ * @example
+ * const config = createRepoConfigPort();
+ * const setup = config.load(process.cwd());
+ */
 export function createRepoConfigPort(): RepoConfigPort {
   const cache = new Map<S, { sig: S; value: RepoSetup }>();
   const sigOf = (p: S) => {
@@ -261,6 +292,13 @@ export function createRepoConfigPort(): RepoConfigPort {
     invalidate: (cwd) => (cwd === undefined ? cache.clear() : void cache.delete(resolve(cwd))),
   };
 }
+
+/**
+ * Resolves model, thinking level, and rules for an agent role from repository setup.
+ *
+ * @example
+ * const cfg = resolveAgentConfig(loadRepoSetup(), "reviewer");
+ */
 export function resolveAgentConfig(setup: RepoSetup | undefined, role: S) {
   const [models, agents] = [setup?.models ?? { thinking: {} }, setup?.agents ?? { rules: [] }];
   const aliases = ALIASES[role] ? [role, ALIASES[role]] : [role];
@@ -270,9 +308,27 @@ export function resolveAgentConfig(setup: RepoSetup | undefined, role: S) {
   const rules = [...(agents.rules ?? []), ...(entry.rules ?? [])];
   return { ...(model && { model }), ...(thinking && { thinking }), rules };
 }
-export const matchesExtensions = (filePath: S, exts?: readonly S[]): boolean =>
-  !exts?.length || exts.some((e) => String(filePath).toLowerCase().endsWith(e.toLowerCase()));
+
+/**
+ * Matches a file path against extension suffixes or glob patterns using `picomatch`.
+ *
+ * @example
+ * matchesExtensions("src/app.ts", [".ts", ".tsx"]);
+ */
+export function matchesExtensions(filePath: S, exts?: readonly S[]): boolean {
+  if (!exts?.length) return true;
+  const patterns = exts.map((ext) => (ext.includes("*") ? ext : `**/*${ext.startsWith(".") ? ext : `.${ext}`}`));
+  return picomatch.isMatch(filePath, patterns, { nocase: true, dot: true });
+}
+
 type Tpl = S | S[] | undefined;
+
+/**
+ * Renders and executes a configured command template with placeholder substitution.
+ *
+ * @example
+ * runCommandTemplate("prettier --check {files}", { files: ["src/index.ts"] }, process.cwd());
+ */
 export function runCommandTemplate(tpl: Tpl, vars: Dict = {}, cwd = "", env: Env = process.env, ex: Dict = {}) {
   const empty = { ran: false, missing: false, ok: true, output: "", command: "" };
   if (!tpl) return empty;

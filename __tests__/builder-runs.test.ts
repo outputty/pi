@@ -55,7 +55,7 @@ import {
 import { createDefaultOutputtyDeps } from "../extensions/index.ts";
 import { createSubagentTracker, OUTPUTTY_EVENTS, type OutputtyDeps } from "../extensions/lib/deps.ts";
 import { parseUnwrapCommand } from "../extensions/lib/shared.ts";
-import { createRepoConfigPort } from "../skills/build/scripts/lib/setup.ts";
+import { createRepoConfigPort } from "../skills/lib/setup.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 

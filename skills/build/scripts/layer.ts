@@ -2,8 +2,9 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.ts";
-import { readJsonOptional } from "./lib/setup.ts";
-import { cli, commonDir, gh, ghJson, git, isMain, porcelainPath, print, run } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { readJsonOptional } from "../../lib/setup.ts";
+import { commonDir, gh, ghJson, git, porcelainPath, run } from "../../lib/shell.ts";
 import { closingTickets } from "./lib/ticket-body.ts";
 import { headShaOf, readReceipt } from "./lib/verify.ts";
 import { cleanReviewDirs } from "./review-prep.ts";

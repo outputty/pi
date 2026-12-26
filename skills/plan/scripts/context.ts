@@ -2,7 +2,8 @@
 /** Emits a single JSON context snapshot for plan Step 1-2: roots, spec paths, filed plans, and others. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { cli, commonDir, ghJson, git, isMain, print } from "../../build/scripts/lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { commonDir, ghJson, git } from "../../lib/shell.ts";
 import { listOpenTickets, listOtherPlans } from "./others.ts";
 
 export function findFiledPlansForTicket(filedDir: string, ticket: number): string[] {

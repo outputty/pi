@@ -2,7 +2,7 @@
 /** Validates drafted rewrite-first ticket files before adversarial review / filing. */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cli, isMain, print } from "../../build/scripts/lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
 
 const REQUIRED_SECTIONS = [
   "## Problem",

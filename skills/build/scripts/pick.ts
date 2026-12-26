@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { runAsync } from "../../lib/shell.ts";
 import { orchestratePick } from "./lib/pick.ts";
-import { cli, isMain, print, runAsync } from "./lib/shell.ts";
 import { areasIn, closingTickets } from "./lib/ticket-body.ts";
 export async function orchestrateBuildPick(argv: string[]) {
   const { positionals, values } = cli("feature base", "", "", argv);

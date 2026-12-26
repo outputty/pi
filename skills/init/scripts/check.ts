@@ -4,8 +4,9 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { loadRepoSetup, type RepoSetup } from "../../build/scripts/lib/setup.ts";
-import { isMain, print, run } from "../../build/scripts/lib/shell.ts";
+import { isMain, print } from "../../lib/cli.ts";
+import { loadRepoSetup, type RepoSetup } from "../../lib/setup.ts";
+import { run } from "../../lib/shell.ts";
 
 type Runner = (command: string, args: readonly string[]) => string | null;
 const CONFIG_ENTRIES: Record<string, Record<string, unknown>> = JSON.parse(

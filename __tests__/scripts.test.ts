@@ -18,6 +18,7 @@ import { describe, test } from "node:test";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD = join(ROOT, "skills/build/scripts");
+const SKILLS_LIB = join(ROOT, "skills/lib");
 const TRACKER = join(ROOT, "templates/skills/tracker/references");
 const HERDR = join(ROOT, "skills/herdr/scripts");
 const load = (path) => import(path);
@@ -982,7 +983,7 @@ describe("the build classifies a ticket", () => {
   });
 
   test("env.ts resolves .nvmrc Node bins, coding bar, test layout, and excludes symlinked node_modules", async () => {
-    const envLib = await load(join(BUILD, "lib/env.ts"));
+    const envLib = await load(join(SKILLS_LIB, "env.ts"));
     const fakeHome = mkdtempSync(join(tmpdir(), "env-home-"));
     const { dir, git } = tempRepo();
     writeFileSync(join(dir, ".nvmrc"), "26\n");
@@ -1115,8 +1116,8 @@ describe("the build classifies a ticket", () => {
     assert.match(readFileSync(inc.briefFile, "utf8"), new RegExp(`Incremental diff since ${prevHead}`));
 
     // Worktrees inherit main repo's .pi/setup.local.json and buildChildEnv sets CI=true.
-    const setupLib = await load(join(BUILD, "lib/setup.ts"));
-    const envLib = await load(join(BUILD, "lib/env.ts"));
+    const setupLib = await load(join(SKILLS_LIB, "setup.ts"));
+    const envLib = await load(join(SKILLS_LIB, "env.ts"));
     mkdirSync(join(dir, ".pi"), { recursive: true });
     writeFileSync(
       join(dir, ".pi/setup.local.json"),
@@ -1216,7 +1217,7 @@ describe("the build classifies a ticket", () => {
   });
 
   test("non-JS/Python/Go repos run end to end via .pi/setup.json + .pi/setup.local.json without inheriting unconfigured checks", async () => {
-    const setupLib = await load(join(BUILD, "lib/setup.ts"));
+    const setupLib = await load(join(SKILLS_LIB, "setup.ts"));
     const origin = mkdtempSync(join(tmpdir(), "py-origin-"));
     const dir = mkdtempSync(join(tmpdir(), "py-repo-"));
     const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
@@ -1374,9 +1375,9 @@ test("unknown CLI options exit 2 with a one-line error and the valid options, no
 });
 
 test("forensic restorations: runtime ecosystem detect, preserve failing receipts across --since, and safe ensureWorktree", async () => {
-  const setupMod = await load(join(BUILD, "lib/setup.ts"));
+  const setupMod = await load(join(SKILLS_LIB, "setup.ts"));
   const verifyMod = await load(join(BUILD, "lib/verify.ts"));
-  const shellMod = await load(join(BUILD, "lib/shell.ts"));
+  const shellMod = await load(join(SKILLS_LIB, "shell.ts"));
 
   // 1. Runtime auto-detection finds Python .venv tools without .pi/setup.json.
   const pyDir = mkdtempSync(join(tmpdir(), "outputty-py-detect-"));

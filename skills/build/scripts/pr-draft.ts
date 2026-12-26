@@ -3,7 +3,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { requireTemplate } from "./layer.ts";
-import { cli, ghJson, isMain, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { ghJson } from "../../lib/shell.ts";
 import { readReceipt } from "./lib/verify.ts";
 
 const DEFAULT_TEMPLATE = `Closes #<ticket>

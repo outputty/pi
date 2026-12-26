@@ -3,9 +3,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { buildChildEnv } from "./lib/env.ts";
-import { loadRepoSetup } from "./lib/setup.ts";
-import { cli, git, isMain, porcelainPath, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { buildChildEnv } from "../../lib/env.ts";
+import { loadRepoSetup } from "../../lib/setup.ts";
+import { git, porcelainPath } from "../../lib/shell.ts";
 
 function findSnapPairs(root: string, files: string[]): string[] {
   const out = new Set(files);

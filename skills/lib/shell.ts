@@ -1,30 +1,97 @@
 import { execFile, execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parseArgs, promisify } from "node:util";
+import { promisify } from "node:util";
 import { buildChildEnv, excludeWorktreePath } from "./env.ts";
+import { linkWorktreeEntries } from "./fs.ts";
+
 const execFileAsync = promisify(execFile);
+
 export type RunOptions = Omit<ExecFileSyncOptionsWithStringEncoding, "encoding"> & { cwd?: string; input?: string };
+
 const baseOpts = (o: RunOptions) => {
   const env = o.env ?? buildChildEnv(o.cwd ?? process.cwd());
   return { encoding: "utf8" as const, maxBuffer: 256 * 1024 * 1024, env, ...o };
 };
+
+/**
+ * Executes a command synchronously with child environment defaults and returns stdout.
+ *
+ * @example
+ * const status = run("git", ["status", "--short"]);
+ */
 export const run = (cmd: string, args: readonly string[], o: RunOptions = {}): string =>
   execFileSync(cmd, args, { stdio: [o.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"], ...baseOpts(o) });
+
+/**
+ * Executes a command asynchronously with child environment defaults and returns stdout.
+ *
+ * @example
+ * const out = await runAsync("git", ["rev-parse", "HEAD"]);
+ */
 export const runAsync = async (cmd: string, args: readonly string[], o: RunOptions = {}): Promise<string> =>
   String((await execFileAsync(cmd, args, baseOpts(o))).stdout);
+
+/**
+ * Runs a `git` subcommand and trims trailing newlines.
+ *
+ * @example
+ * const branch = git(["branch", "--show-current"]);
+ */
 export const git = (args: readonly string[], o: RunOptions = {}) => run("git", args, o).replace(/[\r\n]+$/, "");
+
+/**
+ * Runs a `gh` CLI subcommand and trims surrounding whitespace.
+ *
+ * @example
+ * const url = gh(["pr", "view", "--json", "url", "-q", ".url"]);
+ */
 export const gh = (args: readonly string[], o: RunOptions = {}) => run("gh", args, o).trim();
+
+/**
+ * Runs a `gh` CLI subcommand and parses its JSON output.
+ *
+ * @example
+ * const issue = ghJson<{ title: string }>(["issue", "view", "1", "--json", "title"]);
+ */
 export const ghJson = <T = any>(args: readonly string[], o: RunOptions = {}): T => JSON.parse(run("gh", args, o));
+
+/**
+ * Returns the absolute `--git-common-dir` path for a repository.
+ *
+ * @example
+ * const dir = commonDir({ cwd: process.cwd() });
+ */
 export const commonDir = (o: RunOptions = {}) => git(["rev-parse", "--path-format=absolute", "--git-common-dir"], o);
+
+/**
+ * Finds the first existing `.ts` or `.mjs` script at `<root>/<rel>.<ext>`.
+ *
+ * @example
+ * const script = findScript(root, ".agents/skills/tracker/references/tickets");
+ */
 export const findScript = (root: string, rel: string) =>
   ["ts", "mjs"].map((e) => join(root, `${rel}.${e}`)).find((p) => existsSync(p));
+
+/**
+ * Extracts the destination path from a `git status --porcelain` line.
+ *
+ * @example
+ * const file = porcelainPath("R  old.ts -> new.ts");
+ */
 export const porcelainPath = (line: string): string => {
   const raw = (line.length > 3 && line[2] === " " ? line.slice(3) : line.slice(2)).trim();
   return (raw.includes(" -> ") ? raw.split(" -> ").pop()! : raw).replace(/^"|"$/g, "");
 };
+
 type WtOpts = { detach?: boolean; link?: readonly string[] };
+
+/**
+ * Ensures a git worktree exists at `<main>/.worktrees/<name>` and symlinks requested shared entries.
+ *
+ * @example
+ * const wt = ensureWorktree("/repo", "ticket-1", "main", { link: ["node_modules"] });
+ */
 export function ensureWorktree(main: string, name: string, base = "main", opts: WtOpts = {}): string {
   if (!name) return main;
   const dir = join(main, ".worktrees", name);
@@ -46,48 +113,6 @@ export function ensureWorktree(main: string, name: string, base = "main", opts: 
       git(wtArgs, { cwd: main });
     }
   }
-  for (const entry of opts.link ?? []) {
-    const [src, dst] = [join(main, entry), join(dir, entry)];
-    if (!existsSync(src)) continue;
-    try {
-      if (lstatSync(dst).isSymbolicLink() && !existsSync(dst)) unlinkSync(dst);
-      else continue;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
-    mkdirSync(dirname(dst), { recursive: true });
-    symlinkSync(src, dst, "dir");
-    excludeWorktreePath(dir, entry);
-  }
+  linkWorktreeEntries(main, dir, opts.link ?? [], { exclude: excludeWorktreePath });
   return dir;
 }
-type CliRes = { positionals: string[]; values: Record<string, any> };
-export function cli(s = "", b = "", m = "", args = process.argv.slice(2)): CliRes {
-  const mk = (k: string, spec: any) =>
-    k
-      .split(" ")
-      .filter(Boolean)
-      .map((x) => [x, spec]);
-  const a = [
-    ...mk(s, { type: "string" }),
-    ...mk(b, { type: "boolean" }),
-    ...mk(m, { type: "string", multiple: true }),
-    ["help", { type: "boolean", short: "h" }],
-  ];
-  try {
-    return parseArgs({ args, allowPositionals: true, options: Object.fromEntries(a) }) as CliRes;
-  } catch (e) {
-    if (!/^ERR_PARSE_ARGS_/.test(String((e as { code?: unknown }).code))) throw e;
-    const valid = a.map(([k, o]) => `--${k}${o.type === "string" ? " <value>" : ""}`).join(", ");
-    console.error(`${String((e as Error).message).split(". To specify")[0]}\nValid options: ${valid}`);
-    return process.exit(2);
-  }
-}
-export function isMain(metaUrl: string): boolean {
-  try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl));
-  } catch {
-    return false;
-  }
-}
-export const print = (result: unknown): void => console.log(JSON.stringify(result, null, 2));

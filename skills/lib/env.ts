@@ -3,9 +3,21 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdir
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { coerce, rcompare, type SemVer } from "semver";
-import { loadRepoSetup, readJsonOptional, type RepoSetup } from "./setup.ts";
+import { globSync } from "tinyglobby";
+import { readJsonOptional } from "./fs.ts";
+import { discoverRepoCodingSkills, loadRepoSetup, type RepoSetup } from "./setup.ts";
+
+export { discoverRepoCodingSkills };
+
 type Env = Record<string, string | undefined>;
 const DEFAULT_BAR = ["code.md", "principles.md", "AGENTS.md", "prd.md", "trd.md", "glossary.md"];
+
+/**
+ * Extracts Vitest project names from repository `vitest.config.*` files.
+ *
+ * @example
+ * const projects = discoverVitestProjects(process.cwd());
+ */
 export function discoverVitestProjects(root: string): string[] {
   const out = new Set<string>();
   for (const cfg of ["vitest.config.ts", "vitest.config.mts", "vitest.config.js"]) {
@@ -14,15 +26,31 @@ export function discoverVitestProjects(root: string): string[] {
   }
   return [...out];
 }
+
+/**
+ * Discovers top-level entries inside `__tests__/`, `tests/`, and `test/` using `tinyglobby`.
+ *
+ * @example
+ * const dirs = discoverDefaultTestDirs(process.cwd());
+ */
 export function discoverDefaultTestDirs(root: string): string[] {
   const dirs: string[] = [];
-  for (const d of ["__tests__", "tests", "test"])
-    try {
-      const ents = readdirSync(join(root, d), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-      for (const e of ents) dirs.push(`${d}/${e.name}${e.isDirectory() ? "/" : ""}`);
-    } catch {}
+  for (const d of ["__tests__", "tests", "test"]) {
+    if (!existsSync(join(root, d))) continue;
+    const ents = globSync(`${d}/*`, { cwd: root, onlyFiles: false, expandDirectories: false }).sort((left, right) =>
+      left.localeCompare(right),
+    );
+    dirs.push(...ents);
+  }
   return dirs;
 }
+
+/**
+ * Reads the required Node major version from `.nvmrc` or `package.json` `engines.node`.
+ *
+ * @example
+ * const req = requiredNodeMajor(process.cwd());
+ */
 export function requiredNodeMajor(repoRoot: string): { major: number; exactPrefix: string | null } | null {
   const nvmrc = join(repoRoot, ".nvmrc");
   if (existsSync(nvmrc)) {
@@ -33,6 +61,13 @@ export function requiredNodeMajor(repoRoot: string): { major: number; exactPrefi
   const p = coerce(String(readJsonOptional(join(repoRoot, "package.json"))?.engines?.node ?? ""));
   return p ? { major: p.major, exactPrefix: null } : null;
 }
+
+/**
+ * Resolves the matching Node binary directory from nvm or mise installs for `repoRoot`.
+ *
+ * @example
+ * const bin = resolveNodeBin(process.cwd());
+ */
 export function resolveNodeBin(repoRoot: string, home = homedir()): string | null {
   const req = requiredNodeMajor(resolve(repoRoot));
   if (!req) return null;
@@ -44,18 +79,31 @@ export function resolveNodeBin(repoRoot: string, home = homedir()): string | nul
       if (sv && existsSync(join(bin, "node"))) bins.push({ name: n.replace(/^v/, ""), sv, bin });
     }
   }
-  bins.sort((a, b) => rcompare(a.sv, b.sv));
+  bins.sort((left, right) => rcompare(left.sv, right.sv));
   const pre = req.exactPrefix;
   const exact = pre && bins.find((e) => e.name === pre || e.name.startsWith(`${pre}.`));
   return (exact || bins.find((e) => e.sv.major >= req.major))?.bin ?? null;
 }
+
+/**
+ * Resolves `nodeBin` and `runtimeBin` PATH prefix for a repository setup.
+ *
+ * @example
+ * const bins = resolveRuntimeBins(process.cwd(), loadRepoSetup());
+ */
 export function resolveRuntimeBins(root: string, cfg: RepoSetup) {
   const nodeBin = cfg.env.node === false ? null : resolveNodeBin(root);
   const pre = cfg.env.pathPrepend.map((d) => join(root, d)).filter((d) => existsSync(d));
   const dirs = [...new Set([...pre, ...(nodeBin ? [nodeBin] : [])])];
   return { nodeBin, runtimeBin: dirs.length ? dirs.join(":") : null };
 }
-/** True when `<root>/node_modules` is a symlink, e.g. a worktree sharing the main checkout's install. */
+
+/**
+ * True when `<root>/node_modules` is a symlink, e.g. a worktree sharing the main checkout's install.
+ *
+ * @example
+ * if (hasSymlinkedNodeModules(worktreeRoot)) console.log("shared");
+ */
 export function hasSymlinkedNodeModules(root: string): boolean {
   try {
     return lstatSync(join(resolve(root), "node_modules")).isSymbolicLink();
@@ -63,10 +111,14 @@ export function hasSymlinkedNodeModules(root: string): boolean {
     return false;
   }
 }
+
 /**
  * Child env for repo commands: repo bins on PATH, `CI=true`, and pnpm's `verifyDepsBeforeRun` off. That check
  * reinstalls before a script whenever it distrusts `node_modules` (always for a worktree's symlinked one):
  * without a TTY it fails, and under `CI` it purges the shared install through the symlink.
+ *
+ * @example
+ * const env = buildChildEnv(process.cwd());
  */
 export function buildChildEnv(dir: string, base: Env = process.env, home = homedir(), cfg = loadRepoSetup(dir)): Env {
   const root = resolve(dir);
@@ -85,6 +137,13 @@ export function buildChildEnv(dir: string, base: Env = process.env, home = homed
     PATH: [...prefix, ...rest.filter((d) => d && !prefix.includes(d))].join(":"),
   };
 }
+
+/**
+ * Appends `entry` to a worktree's `.git/info/exclude` if not already present.
+ *
+ * @example
+ * excludeWorktreePath(worktreeDir, "node_modules");
+ */
 export function excludeWorktreePath(wtRoot: string, entry: string): void {
   const o = { cwd: wtRoot, encoding: "utf8" as const };
   const p = resolve(wtRoot, execFileSync("git", ["rev-parse", "--git-path", "info/exclude"], o).trim());
@@ -93,8 +152,22 @@ export function excludeWorktreePath(wtRoot: string, entry: string): void {
   const nl = cur && !cur.endsWith("\n") ? "\n" : "";
   if (!cur.split("\n").some((l) => l.trim() === entry)) appendFileSync(p, `${nl}${entry}\n`);
 }
+
+/**
+ * Returns existing coding-bar spec files in `root`.
+ *
+ * @example
+ * const bar = detectCodingBar(process.cwd());
+ */
 export const detectCodingBar = (root: string, cfg = loadRepoSetup(root)): string[] =>
   (cfg?.codingBar?.length ? cfg.codingBar : DEFAULT_BAR).filter((f) => existsSync(join(resolve(root), f)));
+
+/**
+ * Discovers Vitest projects and test directories for a repository.
+ *
+ * @example
+ * const layout = discoverTestLayout(process.cwd());
+ */
 export function discoverTestLayout(repoRoot: string, cfg = loadRepoSetup(repoRoot)) {
   const root = resolve(repoRoot);
   return {

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cli, commonDir, ghJson, isMain, print, run } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { commonDir, ghJson, run } from "../../lib/shell.ts";
 export function upsertLine(ledger: string, ticket: number | string, line: string): string {
   const prefix = `- #${ticket} `;
   const lines = ledger.split("\n").filter((e) => e && !e.startsWith(prefix));

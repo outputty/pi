@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import writeFileAtomic from "write-file-atomic";
-import { cli, commonDir as getCommonDir, ghJson, isMain, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { writeJsonAtomic } from "../../lib/fs.ts";
+import { commonDir as getCommonDir, ghJson } from "../../lib/shell.ts";
 import { areasIn } from "./lib/ticket-body.ts";
 const RATINGS = ["simple", "standard", "high"] as const;
 const [STACK_ABOVE, LAYER_LINES] = [1000, 600];
@@ -67,7 +68,7 @@ export function recordClassification(dir: string, ticket: number | string, r: Ti
     if (existsSync(cachePath)) cache = JSON.parse(readFileSync(cachePath, "utf8")) ?? {};
   } catch {}
   cache[String(ticket)] = { at, complexity: hardest(r.layers), stack: r.stack, lines: r.lines, layers };
-  writeFileAtomic.sync(cachePath, JSON.stringify(cache, null, 2) + "\n");
+  writeJsonAtomic(cachePath, cache);
 }
 export function finalizeClassification(draft: unknown, ticket: number | string, labels: readonly Label[], dir: string) {
   assertClassification(draft);

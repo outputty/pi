@@ -3,8 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import writeFileAtomic from "write-file-atomic";
-import { cli, isMain, print } from "../../build/scripts/lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { writeJsonAtomic } from "../../lib/fs.ts";
 
 export type FanOutMode = "research" | "review";
 export type FanOutAgentType = "scout" | "reviewer" | "reviewer-neon";
@@ -306,8 +306,7 @@ function readState(statePath: string): FanOutState {
 }
 
 function writeState(statePath: string, state: FanOutState): void {
-  mkdirSync(dirname(statePath), { recursive: true });
-  writeFileAtomic.sync(statePath, JSON.stringify(state, null, 2) + "\n");
+  writeJsonAtomic(statePath, state);
 }
 
 export function initFanOut(opts: {

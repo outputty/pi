@@ -1,5 +1,5 @@
 /** Plans a pi session in Herdr: name, tab, worktree, model/thinking from `.pi/setup.json`, and prompt. */
-import { resolveAgentConfig, type RepoSetup } from "../../../build/scripts/lib/setup.ts";
+import { resolveAgentConfig, type RepoSetup } from "../../../lib/setup.ts";
 
 type ReqA = "ticket" | "idea" | "slug" | "topic" | "why" | "what" | "base";
 type ReqB = "feature" | "fork" | "prompt" | "complexity" | "model" | "thinking";

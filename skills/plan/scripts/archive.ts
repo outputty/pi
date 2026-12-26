@@ -2,7 +2,8 @@
 /** Archives a plan scratch file to <commonRoot>/plans/filed/<slug>.md, cleans tmp/, and optionally comments on tickets. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { cli, commonDir, gh, isMain, print } from "../../build/scripts/lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { commonDir, gh } from "../../lib/shell.ts";
 
 export function archivePlan(opts: {
   cwd: string;

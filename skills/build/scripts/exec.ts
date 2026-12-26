@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /** Executes a repo command with worktree node_modules/.bin, .nvmrc Node, and CI=true env. */
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { buildChildEnv } from "./lib/env.ts";
-import { loadRepoSetup } from "./lib/setup.ts";
-import { cli, commonDir, isMain, print } from "./lib/shell.ts";
+import { cli, isMain, print } from "../../lib/cli.ts";
+import { buildChildEnv } from "../../lib/env.ts";
+import { linkWorktreeEntries } from "../../lib/fs.ts";
+import { loadRepoSetup } from "../../lib/setup.ts";
+import { commonDir } from "../../lib/shell.ts";
 
 export function ensureWorktreeSetup(
   cwd: string,
@@ -14,19 +16,7 @@ export function ensureWorktreeSetup(
   const root = resolve(cwd);
   const mainRoot = dirname(commonDir({ cwd: root }));
   const setup = loadRepoSetup(mainRoot);
-  const linked: string[] = [];
-  for (const entry of setup.worktree.link) {
-    const [src, dst] = [join(mainRoot, entry), join(root, entry)];
-    if (!existsSync(src)) continue;
-    try {
-      if (lstatSync(dst).isSymbolicLink() && !existsSync(dst)) unlinkSync(dst);
-      else continue;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
-    symlinkSync(src, dst, "dir");
-    linked.push(entry);
-  }
+  const linked = linkWorktreeEntries(mainRoot, root, setup.worktree.link);
   const env = buildChildEnv(root);
   if (opts.install && !existsSync(join(root, "node_modules"))) {
     execFileSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], {
