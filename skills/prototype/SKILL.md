@@ -15,7 +15,7 @@ Proves an idea or ticket on `prototype/<name>` with passing tests and stubbed un
 
 - Read `../../system/code.md` (and `<repo>/code.md` when present) and requirements: for a ticket, read its body, labels, and comments via `github_ticket({ action: "view", number: <n> })` - `## Solution` and **Done when** are the requirements; for an idea, the user's words are the requirements.
 - If an idea carries no end-to-end example, ask for one via `ask` (`blocking: false`, your best guess as option 1).
-- Find the **Sibling** (nearest existing pattern to copy) and start `prototype/<name>` from `main`: `git fetch origin main && git switch -c prototype/<name> origin/main`.
+- Find the **Sibling** (nearest existing pattern to copy) and start `prototype/<name>` from `main`: `outputty proto start <name> --base main`.
 
 ## 2. Goal-driven tests first
 
@@ -42,6 +42,5 @@ Proves an idea or ticket on `prototype/<name>` with passing tests and stubbed un
 **Run the real end-to-end example before pushing.**
 
 - Run the end-to-end example (user's or ticket's) on the branch and capture its real output. For UI changes, start the dev/preview server with `--host 0.0.0.0` and print its LAN URL.
-- Push (`git push -u origin prototype/<name>`) and list added stubs (`git diff origin/main...HEAD | grep '^+.*TODO: stub'`).
-- For a ticket, point its `- Base:` line at `prototype/<name>` via `github_ticket({ action: "edit", number: <n>, body: "..." })`.
+- Run `outputty proto stubs` to inspect added `TODO: stub` lines, and publish with `outputty proto publish` (or `outputty proto publish --ticket <n>` for a ticket, which pushes `prototype/<name>` and updates its `- Base:` line via `@octokit/rest`).
 - Report in the shape of [references/report.md](references/report.md). If the user says it is not what they meant, ask what they expected and loop from section 2.

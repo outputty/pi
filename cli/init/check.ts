@@ -1,7 +1,17 @@
 #!/usr/bin/env node
 /** Checks machine/pi config for outputty and with --write adds missing entries. */
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMain, print, runCli } from "../lib/cli.ts";
@@ -95,25 +105,58 @@ function syncConfig(agentDir: string, write: boolean) {
   });
 }
 
+const PKG_ROOT = resolve(import.meta.dirname, "../..");
+const RULE_LINKS: Record<string, string> = { "AGENTS.md": "system/rules.md", "rules.json": "templates/rules.json" };
+
+function syncRuleLinks(agentDir: string, link: boolean) {
+  return Object.entries(RULE_LINKS).map(([file, srcRel]) => {
+    const target = join(agentDir, file);
+    const source = join(PKG_ROOT, srcRel);
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    if (stat) {
+      if (!stat.isSymbolicLink()) return { file, source, state: "conflict" as const };
+      if (existsSync(target)) {
+        const state = realpathSync(target) === realpathSync(source) ? ("ok" as const) : ("differs" as const);
+        return { file, source, state };
+      }
+      if (!link) return { file, source, state: "broken" as const };
+      unlinkSync(target);
+      symlinkSync(source, target);
+      return { file, source, state: "linked" as const };
+    }
+    if (!link) return { file, source, state: "missing" as const };
+    mkdirSync(agentDir, { recursive: true });
+    symlinkSync(source, target);
+    return { file, source, state: "linked" as const };
+  });
+}
+
 /**
- * Checks machine/pi config for outputty and optionally writes missing defaults.
+ * Checks machine/pi config for outputty and optionally writes missing defaults or symlinks.
  *
  * @example
- * const res = orchestrateInitCheck({ write: false, cwd: process.cwd() });
+ * const res = orchestrateInitCheck({ write: false, link: true, cwd: process.cwd() });
  */
-export function orchestrateInitCheck(opts: { write?: boolean; agentDir?: string; cwd?: string; runner?: Runner } = {}) {
+export function orchestrateInitCheck(
+  opts: { write?: boolean; link?: boolean; agentDir?: string; cwd?: string; runner?: Runner } = {},
+) {
   const [cwd, dir] = [resolve(opts.cwd ?? process.cwd()), opts.agentDir ?? getAgentDir()];
-  return { machine: readMachineChecks(cwd, opts.runner), config: syncConfig(dir, !!opts.write) };
+  return {
+    machine: readMachineChecks(cwd, opts.runner),
+    config: syncConfig(dir, !!opts.write),
+    links: syncRuleLinks(dir, !!opts.link),
+  };
 }
 
 export const command = {
   meta: { name: "check", description: "Check machine/pi config for outputty" },
   args: {
     write: { type: "boolean" as const, description: "Write missing config entries" },
+    link: { type: "boolean" as const, description: "Create missing AGENTS.md and rules.json symlinks" },
     cwd: { type: "string" as const, description: "Repository directory" },
   },
-  run({ args }: { args: { write?: boolean; cwd?: string } }) {
-    print(orchestrateInitCheck({ write: Boolean(args.write), cwd: args.cwd }));
+  run({ args }: { args: { write?: boolean; link?: boolean; cwd?: string } }) {
+    print(orchestrateInitCheck({ write: Boolean(args.write), link: Boolean(args.link), cwd: args.cwd }));
   },
 };
 

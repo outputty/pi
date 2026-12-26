@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.66.0
+
+### Minor Changes
+
+- Add `outputty init scaffold`, `outputty init labels`, `outputty init check --link`, `outputty proto` (`start`, `stubs`, `publish`), and `outputty research publish` subcommands and update `skills/init/`, `skills/prototype/`, and `skills/research/` docs.
+
 ## 0.65.0
 
 ### Minor Changes

@@ -1,6 +1,8 @@
 import { command as check } from "./check.ts";
 import { command as detect } from "./detect.ts";
+import { command as labels } from "./labels.ts";
 import { command as preCommit } from "./pre-commit.ts";
+import { command as scaffold } from "./scaffold.ts";
 
 /**
  * Root `init` subcommand router.
@@ -13,6 +15,8 @@ export const initCommand = {
   subCommands: {
     check,
     detect,
+    labels,
     "pre-commit": preCommit,
+    scaffold,
   },
 };
