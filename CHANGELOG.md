@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.64.0
+
+### Minor Changes
+
+- Embed GitHub issue tracking (`github_ticket`) and PR stack management (`github_pr_stack`) directly in the Pi extension via `@octokit/rest` with reactive `pi.events` -> `piqado` todo sync, removing per-repo `tracker` templates and `gh` / `gh stack` CLI wrappers.
+
 ## 0.63.0
 
 ### Minor Changes

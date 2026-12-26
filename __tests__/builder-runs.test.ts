@@ -615,9 +615,9 @@ test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and 
     undefined,
   );
 
-  // Ralph-loop gate: layer.ts merge is refused until an independent validator (reviewer/reviewer-neon) runs,
+  // Ralph-loop gate: github_pr_stack merge is refused until an independent validator (reviewer/reviewer-neon) runs,
   // and any subsequent edit re-arms the gate until re-validated.
-  const mergeBlocked = await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-1", buildCtx);
+  const mergeBlocked = await call({ action: "merge", pr: 42 }, "github_pr_stack", "tc-merge-1", buildCtx);
   assert.equal(mergeBlocked?.block, true);
   assert.equal(mergeBlocked.reason, MERGE_NEEDS_VALIDATOR_REFUSED);
 
@@ -625,10 +625,10 @@ test("atomic-step todo granularity guards enforce DoD, reject coarse steps, and 
     await call({ subagent_type: "reviewer", prompt: "Validate PR #42" }, "Agent", "tc-rev-val-1", buildCtx),
     undefined,
   );
-  assert.equal(await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-2", buildCtx), undefined);
+  assert.equal(await call({ action: "merge", pr: 42 }, "github_pr_stack", "tc-merge-2", buildCtx), undefined);
 
   assert.equal(await call({ path: "src/app.ts" }, "edit", "tc-edit-after-rev", buildCtx), undefined);
-  const mergeReblocked = await call({ command: "node scripts/layer.ts merge 42" }, "bash", "tc-merge-3", buildCtx);
+  const mergeReblocked = await call({ action: "merge", pr: 42 }, "github_pr_stack", "tc-merge-3", buildCtx);
   assert.equal(mergeReblocked?.block, true);
   assert.equal(mergeReblocked.reason, MERGE_NEEDS_VALIDATOR_REFUSED);
 
@@ -803,7 +803,7 @@ test("agent_before_settle coordinates subagents and compaction via deps.bus, act
   assert.equal(settleEvent("Post-shutdown COMPACT_SCHEDULED ignored")?.continue, true);
 });
 
-test("plan sessions mechanically require an adversarial reviewer on drafted tickets before tickets.ts file/batch", async () => {
+test("plan sessions mechanically require an adversarial reviewer on drafted tickets before github_ticket create/edit/batch", async () => {
   const { handlers, call } = loaded();
   const planCtx = { sessionManager: { getSessionName: () => "plan-decouple-stack" } };
   handlers.session_start({}, planCtx);
@@ -813,35 +813,31 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   assert.match(String(planStart?.systemPrompt), /one dedicated subagent per ticket/i);
 
   // Filing before an adversarial reviewer runs is blocked.
-  const blocked = await call(
-    { command: "node references/tickets.ts file --title 't' --body-file tmp/issue.md --feature feature/x" },
-    "bash",
-    "tc-plan-file-1",
-    planCtx,
-  );
+  const fileCmd = { action: "create", title: "t", body: "## Problem\n...", feature: "feature/x" };
+  const blocked = await call(fileCmd, "github_ticket", "tc-plan-file-1", planCtx);
   assert.equal(blocked?.block, true);
   assert.equal(blocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
 
   // Step 0's depth reviewer (and its resumed challenge rounds) runs before any ticket draft: filing stays blocked,
   // even after the scratch plans/<slug>.md records the Problem Depth ladder.
-  const fileCmd = {
-    command: "node references/tickets.ts file --title 't' --body-file tmp/issue.md --feature feature/x",
-  };
   const depth = { subagent_type: "reviewer-neon", prompt: "Problem statement only: redefine at the deepest layer" };
   assert.equal(await call(depth, "Agent", "tc-plan-depth-1", planCtx), undefined);
   assert.equal(
     await call({ resume: "agent-1", prompt: "Still not deep enough" }, "Agent", "tc-depth-2", planCtx),
     undefined,
   );
-  assert.equal((await call(fileCmd, "bash", "tc-plan-file-d1", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  assert.equal((await call(fileCmd, "github_ticket", "tc-plan-file-d1", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
   assert.equal(await call({ path: "plans/decouple.md" }, "write", "tc-plan-scratch", planCtx), undefined);
   assert.equal(await call(depth, "Agent", "tc-plan-depth-3", planCtx), undefined);
-  const batchCmd = { command: "node references/tickets.ts batch --file tmp/ops.json" };
-  assert.equal((await call(batchCmd, "bash", "tc-plan-batch-d1", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  const batchCmd = { action: "batch", operations: [] };
+  assert.equal(
+    (await call(batchCmd, "github_ticket", "tc-plan-batch-d1", planCtx))?.reason,
+    PLAN_NEEDS_REVIEWER_REFUSED,
+  );
 
   // Writing the ticket draft alone does not unlock filing; resuming Step 0's reviewer does not either; a fresh reviewer does.
   assert.equal(await call({ path: "tmp/issue.md" }, "write", "tc-plan-draft-1", planCtx), undefined);
-  assert.equal((await call(fileCmd, "bash", "tc-plan-file-d2", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  assert.equal((await call(fileCmd, "github_ticket", "tc-plan-file-d2", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
   assert.equal(
     await call(
       { subagent_type: "reviewer-neon", resume: "agent-1", prompt: "Audit tmp/issue.md" },
@@ -851,34 +847,21 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
     ),
     undefined,
   );
-  assert.equal((await call(fileCmd, "bash", "tc-plan-file-d3", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  assert.equal((await call(fileCmd, "github_ticket", "tc-plan-file-d3", planCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
   assert.equal(
     await call({ subagent_type: "reviewer-neon", prompt: "Audit tmp/issue.md" }, "Agent", "tc-plan-rev-1", planCtx),
     undefined,
   );
-  assert.equal(
-    await call(
-      { command: "node references/tickets.ts file --title 't' --body-file tmp/issue.md --feature feature/x" },
-      "bash",
-      "tc-plan-file-2",
-      planCtx,
-    ),
-    undefined,
-  );
+  assert.equal(await call(fileCmd, "github_ticket", "tc-plan-file-2", planCtx), undefined);
 
   // Editing the draft markdown invalidates the review until re-reviewed.
   assert.equal(await call({ path: "tmp/issue.md" }, "edit", "tc-plan-edit-1", planCtx), undefined);
-  const reblocked = await call(
-    { command: "node references/tickets.ts batch --file tmp/ops.json" },
-    "bash",
-    "tc-plan-batch-1",
-    planCtx,
-  );
+  const reblocked = await call(batchCmd, "github_ticket", "tc-plan-batch-1", planCtx);
   assert.equal(reblocked?.block, true);
   assert.equal(reblocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
 
   // Script-generated drafts (tmp/gen-rewrites.mjs + node tmp/gen-rewrites.mjs) and per-ticket subagent rewrites
-  // unlock tickets.ts batch/edit after a fresh non-depth reviewer, and writing tmp/ready-ops.json never invalidates review.
+  // unlock github_ticket batch/edit after a fresh non-depth reviewer, and writing tmp/ready-ops.json never invalidates review.
   const planDir = mkdtempSync(join(tmpdir(), "plan-rev-guard-"));
   try {
     mkdirSync(join(planDir, "tmp/rewrites"), { recursive: true });
@@ -896,7 +879,10 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
       ),
       undefined,
     );
-    assert.equal((await scriptPlan.call(batchCmd, "bash", "tc-s-b0", sCtx))?.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+    assert.equal(
+      (await scriptPlan.call(batchCmd, "github_ticket", "tc-s-b0", sCtx))?.reason,
+      PLAN_NEEDS_REVIEWER_REFUSED,
+    );
 
     // Editing a generator script + running it + spawning per-ticket subagent rewrites sets draft state, then fresh reviewer unlocks batch.
     assert.equal(await scriptPlan.call({ path: "tmp/gen-rewrites.mjs" }, "edit", "tc-s-gen1", sCtx), undefined);
@@ -919,24 +905,13 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
       ),
       undefined,
     );
-    // Writing a .json batch manifest after review must NOT re-lock tickets.ts batch or tickets.ts edit.
+    // Writing a .json batch manifest after review must NOT re-lock github_ticket batch or edit.
     assert.equal(await scriptPlan.call({ path: "tmp/ready-ops.json" }, "write", "tc-s-ops", sCtx), undefined);
+    assert.equal(await scriptPlan.call(batchCmd, "github_ticket", "tc-s-batch-ok", sCtx), undefined);
     assert.equal(
       await scriptPlan.call(
-        {
-          command:
-            'node -e \'fs.writeFileSync("tmp/ready-ops.json", "[]")\' && node .agents/skills/tracker/references/tickets.ts batch --file tmp/ready-ops.json',
-        },
-        "bash",
-        "tc-s-batch-ok",
-        sCtx,
-      ),
-      undefined,
-    );
-    assert.equal(
-      await scriptPlan.call(
-        { command: "node .agents/skills/tracker/references/tickets.ts edit 2887 --body-file tmp/rewrites/2887.md" },
-        "bash",
+        { action: "edit", number: 2887, body: "## Problem\n\nRewrite.\n" },
+        "github_ticket",
         "tc-s-edit-ok",
         sCtx,
       ),
@@ -968,7 +943,7 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
       },
     };
     reloaded.handlers.session_start({}, reloadCtx);
-    assert.equal(await reloaded.call(batchCmd, "bash", "tc-reload-ok", reloadCtx), undefined);
+    assert.equal(await reloaded.call(batchCmd, "github_ticket", "tc-reload-ok", reloadCtx), undefined);
   } finally {
     rmSync(planDir, { recursive: true, force: true });
   }
@@ -978,8 +953,8 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   handlers.session_start({}, buildCtx);
   assert.equal(
     await call(
-      { command: "node references/tickets.ts file --title 'follow-up' --body-file tmp/f.md --feature feature/x" },
-      "bash",
+      { action: "create", title: "follow-up", body: "## Problem\n...\n## Assumptions\n- Open?", feature: "feature/x" },
+      "github_ticket",
       "tc-build-file-1",
       buildCtx,
     ),

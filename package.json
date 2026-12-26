@@ -1,6 +1,6 @@
 {
   "name": "@outputty/pi",
-  "version": "0.63.0",
+  "version": "0.64.0",
   "type": "module",
   "description": "outputty for pi: the plan, build, init and herdr skills that build tickets inline, fan out parallel specialist reviewers directly, and load shared rules from ~/.pi/agent/AGENTS.md.",
   "keywords": [
@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@estebanforge/pi-antigravity-bridge": "^1.23.4",
+    "@octokit/rest": "^22.0.1",
     "@tigorhutasuhut/pi-rules": "^0.6.0",
     "@tintinweb/pi-subagents": "^0.27.0",
     "citty": "^0.2.2",

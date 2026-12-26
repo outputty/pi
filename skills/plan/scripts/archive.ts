@@ -2,8 +2,9 @@
 /** Archives a plan scratch file to <commonRoot>/plans/filed/<slug>.md, cleans tmp/, and optionally comments on tickets. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
-import { commonDir, gh } from "../../lib/shell.ts";
+import { commonDir } from "../../lib/shell.ts";
 
 export function archivePlan(opts: {
   cwd: string;
@@ -50,13 +51,16 @@ export function archivePlan(opts: {
   }
 
   const commented: number[] = [];
-  if (opts.comment) {
-    for (const n of opts.tickets) {
-      gh(["issue", "comment", String(n), "--body-file", filedPath], { cwd: root });
-      commented.push(n);
-    }
-  }
   return { filedPath, removedPlan, removedTmp, commented };
+}
+
+export async function commentArchivedPlan(cwd: string, filedPath: string, tickets: number[]): Promise<number[]> {
+  const ghCtx = await createGithubPort().resolve(cwd);
+  const body = readFileSync(filedPath, "utf8");
+  for (const n of tickets) {
+    await ghCtx.octokit.rest.issues.createComment({ owner: ghCtx.owner, repo: ghCtx.repo, issue_number: n, body });
+  }
+  return tickets;
 }
 
 if (isMain(import.meta.url)) {
@@ -73,13 +77,16 @@ if (isMain(import.meta.url)) {
   ]
     .map((s) => Number(s.trim().replace(/^#/, "")))
     .filter((n) => Number.isInteger(n) && n > 0);
-  print(
-    archivePlan({
-      cwd: values.cwd || process.cwd(),
-      slug: values.slug ?? "",
-      tickets,
-      comment: Boolean(values.comment),
-      cleanTmp: !values["no-clean"],
-    }),
-  );
+  const cwd = values.cwd || process.cwd();
+  const res = archivePlan({
+    cwd,
+    slug: values.slug ?? "",
+    tickets,
+    comment: Boolean(values.comment),
+    cleanTmp: !values["no-clean"],
+  });
+  if (values.comment) {
+    res.commented = await commentArchivedPlan(cwd, res.filedPath, tickets);
+  }
+  print(res);
 }

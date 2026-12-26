@@ -41,22 +41,6 @@ export const runAsync = async (cmd: string, args: readonly string[], o: RunOptio
 export const git = (args: readonly string[], o: RunOptions = {}) => run("git", args, o).replace(/[\r\n]+$/, "");
 
 /**
- * Runs a `gh` CLI subcommand and trims surrounding whitespace.
- *
- * @example
- * const url = gh(["pr", "view", "--json", "url", "-q", ".url"]);
- */
-export const gh = (args: readonly string[], o: RunOptions = {}) => run("gh", args, o).trim();
-
-/**
- * Runs a `gh` CLI subcommand and parses its JSON output.
- *
- * @example
- * const issue = ghJson<{ title: string }>(["issue", "view", "1", "--json", "title"]);
- */
-export const ghJson = <T = any>(args: readonly string[], o: RunOptions = {}): T => JSON.parse(run("gh", args, o));
-
-/**
  * Returns the absolute `--git-common-dir` path for a repository.
  *
  * @example
@@ -68,7 +52,7 @@ export const commonDir = (o: RunOptions = {}) => git(["rev-parse", "--path-forma
  * Finds the first existing `.ts` or `.mjs` script at `<root>/<rel>.<ext>`.
  *
  * @example
- * const script = findScript(root, ".agents/skills/tracker/references/tickets");
+ * const script = findScript(root, ".pi/skills/review/scripts/hunks");
  */
 export const findScript = (root: string, rel: string) =>
   ["ts", "mjs"].map((e) => join(root, `${rel}.${e}`)).find((p) => existsSync(p));

@@ -2,8 +2,9 @@
 /** Inspects Herdr agent fleet with PR status, reaps finished builder panes, and notifies orchestrators safely. */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
-import { commonDir, gh, ghJson, run } from "../../lib/shell.ts";
+import { commonDir, run } from "../../lib/shell.ts";
 
 type ListedAgent = { name: string; pane_id?: string; cwd?: string; agent_status?: string; workspace_id?: string };
 type PrSummary = {
@@ -15,23 +16,24 @@ type PrSummary = {
   url: string;
 };
 
-export function fleetStatus(cwd: string) {
+export async function fleetStatus(cwd: string) {
   const root = resolve(cwd);
   const repo = basename(dirname(commonDir({ cwd: root })));
   const agents = JSON.parse(run("herdr", ["agent", "list"], { cwd: root })).result?.agents as ListedAgent[];
-  const prs = ghJson<PrSummary[]>(
-    [
-      "pr",
-      "list",
-      "--state",
-      "all",
-      "--limit",
-      "50",
-      "--json",
-      "number,headRefName,baseRefName,state,mergeStateStatus,url",
-    ],
-    { cwd: root },
-  );
+  const ghCtx = await createGithubPort().resolve(root);
+  const prsRes = await ghCtx.octokit.rest.pulls.list({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    state: "all",
+    per_page: 50,
+  });
+  const prs: PrSummary[] = prsRes.data.map((pr) => ({
+    number: pr.number,
+    headRefName: pr.head.ref,
+    baseRefName: pr.base.ref,
+    state: pr.merged_at ? "MERGED" : pr.state.toUpperCase(),
+    url: pr.html_url,
+  }));
   return agents
     .filter((a) => a.name?.startsWith(`${repo}-`) || (a.cwd && a.cwd.includes(repo)))
     .map((a) => {
@@ -47,8 +49,10 @@ export function fleetStatus(cwd: string) {
     });
 }
 
-export function reapFinishedPanes(cwd: string, dryRun = false) {
-  const items = fleetStatus(cwd).filter((a) => a.prState === "MERGED" && a.pane && !a.name.endsWith("-orchestrator"));
+export async function reapFinishedPanes(cwd: string, dryRun = false) {
+  const items = (await fleetStatus(cwd)).filter(
+    (a) => a.prState === "MERGED" && a.pane && !a.name.endsWith("-orchestrator"),
+  );
   const closed: string[] = [];
   for (const item of items) {
     if (!dryRun && item.pane) {
@@ -63,7 +67,7 @@ export function reapFinishedPanes(cwd: string, dryRun = false) {
   return { dryRun, reaped: closed };
 }
 
-export function notifyFleet(opts: {
+export async function notifyFleet(opts: {
   cwd: string;
   message: string;
   pr?: number;
@@ -73,7 +77,13 @@ export function notifyFleet(opts: {
   const root = resolve(opts.cwd);
   const cDir = commonDir({ cwd: root });
   if (opts.pr && opts.commentFile && existsSync(resolve(root, opts.commentFile))) {
-    gh(["pr", "comment", String(opts.pr), "--body-file", resolve(root, opts.commentFile)], { cwd: root });
+    const ghCtx = await createGithubPort().resolve(root);
+    await ghCtx.octokit.rest.issues.createComment({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      issue_number: opts.pr,
+      body: readFileSync(resolve(root, opts.commentFile), "utf8"),
+    });
   }
   let target = opts.target;
   if (!target) {
@@ -102,12 +112,12 @@ if (isMain(import.meta.url)) {
     process.exit(values.help ? 0 : 2);
   }
   const cwd = resolve(values.cwd || process.cwd());
-  if (cmd === "status") print(fleetStatus(cwd));
-  else if (cmd === "reap") print(reapFinishedPanes(cwd, Boolean(values["dry-run"])));
+  if (cmd === "status") print(await fleetStatus(cwd));
+  else if (cmd === "reap") print(await reapFinishedPanes(cwd, Boolean(values["dry-run"])));
   else if (cmd === "notify") {
     if (!values.message) throw new Error("--message <msg> is required");
     print(
-      notifyFleet({
+      await notifyFleet({
         cwd,
         message: values.message,
         pr: values.pr ? Number(values.pr) : undefined,

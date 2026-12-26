@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
+import { runGithubTicket } from "../../../extensions/github/tickets.ts";
 import { classifyIssue, finalizeClassification, type IssueInput } from "./classify.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
 import { detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../../lib/env.ts";
 import { loadRepoSetup, type RepoSetup } from "../../lib/setup.ts";
-import { commonDir as getCommonDir, ensureWorktree, findScript, ghJson, run } from "../../lib/shell.ts";
+import { commonDir as getCommonDir, ensureWorktree } from "../../lib/shell.ts";
 import { areasIn, baseOf, outcomesIn } from "./lib/ticket-body.ts";
 export const worktreePathFor = (repoRoot: string, ticket: number | string, isStack: boolean, layer = 1): string =>
   join(repoRoot, ".worktrees", `ticket-${ticket}${isStack ? `-L${layer}` : ""}`);
@@ -42,15 +44,15 @@ export function buildKickoffBrief(opts: {
     `\n## Build Pre-flight (mandatory before editing any repo file)\n` +
     `1. Read the ticket and fresh \`prd.md\` / \`trd.md\` / \`glossary.md\` / \`code.md\` anew on live \`origin/${base}\` (treat every ticket as a clean-slate rewrite, never a draft-time patch).\n` +
     `2. Check whether the ticket still makes sense:\n` +
-    `   - **Already fixed on Base**: prove positive + negative outcomes already pass on Base -> comment proof -> \`gh issue close ${ticket}\` -> notify orchestrator -> \`VERDICT: CLOSED #${ticket} - already fixed on ${base}\`.\n` +
-    `   - **Conflicts with current \`prd.md\` / \`trd.md\` / \`glossary.md\`**: quote exact \`spec:line\` -> raise to user (\`mcp__piqado__ask\` + \`tickets.ts send-back ${ticket}\` + notify orchestrator) -> \`VERDICT: NEEDS-USER #${ticket} - premise conflicts with <spec>:<line>\` (zero code edits).\n` +
+    `   - **Already fixed on Base**: prove positive + negative outcomes already pass on Base -> comment proof -> \`github_ticket({ action: "close", number: ${ticket} })\` -> notify orchestrator -> \`VERDICT: CLOSED #${ticket} - already fixed on ${base}\`.\n` +
+    `   - **Conflicts with current \`prd.md\` / \`trd.md\` / \`glossary.md\`**: quote exact \`spec:line\` -> raise to user (\`mcp__piqado__ask\` + \`github_ticket({ action: "halt", number: ${ticket}, why, what })\` + notify orchestrator) -> \`VERDICT: NEEDS-USER #${ticket} - premise conflicts with <spec>:<line>\` (zero code edits).\n` +
     `3. Valid -> write \`tmp/preflight-plan.md\` (spec alignment, clean-slate rewrite design, deletion inventory, verification plan) + \`tmp/review-verify.mjs\` (runnable positive + negative \`test ! -e\` / repo-wide \`rg = 0\` / positive caller checks), and run \`node tmp/review-verify.mjs\` to prove it **FAILS** on untouched Base before editing any repo file.\n`;
   const cliCheat =
     `\n## Key CLI Flags\n` +
     `- \`step-check.ts --base ${base} --typecheck --test <path>\`\n` +
     `- \`layer.ts publish --base ${base} --title "<t>" --body-file tmp/pr.md\` | \`layer.ts merge <pr>\`\n` +
     `- \`review-prep.ts --pr <n> --ticket ${ticket} --base ${base} --todos-file tmp/todos.md [--since <sha>]\`\n` +
-    `- \`tickets.ts file --title "<t>" --body-file tmp/issue.md --feature ${base}\`\n`;
+    `- \`github_ticket({ action: "create", title: "<t>", body: "...", feature: "${base}" })\`\n`;
   return (
     `# Build Kickoff: #${ticket} ${title}\n` +
     `Worktree: ${worktree}\nBase: origin/${base} | Area: ${areas.join(", ") || "(unspecified)"} | Ticket: ${ticketFile} | Runtime bin: ${runtimeBin ?? "system PATH"}\n\n` +
@@ -71,9 +73,25 @@ if (isMain(import.meta.url)) {
   const commonDir = getCommonDir();
   const repoRoot = dirname(commonDir);
   const labels = (v.labels ?? "").split(",").flatMap((s: string) => (s.trim() ? [{ name: s.trim() }] : []));
-  const issue: IssueInput & { comments?: Array<{ body?: string }> } = v["body-file"]
-    ? { title: `Ticket ${ticket}`, body: readFileSync(v["body-file"], "utf8"), labels }
-    : ghJson(["issue", "view", ticket, "--json", "title,body,labels,comments"]);
+  const ghCtx =
+    !v["body-file"] || !v["no-claim"]
+      ? await createGithubPort()
+          .resolve(repoRoot)
+          .catch(() => null)
+      : null;
+  let issue: IssueInput & { comments?: Array<{ body?: string }> };
+  if (v["body-file"]) {
+    issue = { title: `Ticket ${ticket}`, body: readFileSync(v["body-file"], "utf8"), labels };
+  } else {
+    if (!ghCtx) throw new Error("GitHub authentication required to fetch ticket");
+    const viewed = await runGithubTicket(ghCtx, { action: "view", number: Number(ticket) });
+    issue = {
+      title: String(viewed.title ?? ""),
+      body: String(viewed.body ?? ""),
+      labels: ((viewed.labels as string[]) ?? []).map((name) => ({ name })),
+      comments: ((viewed.comments as string[]) ?? []).map((body) => ({ body })),
+    };
+  }
   const body = issue.body ?? "";
   const targetBase = v.base ?? v.feature ?? baseOf(body);
   const areas = areasIn(body);
@@ -81,8 +99,21 @@ if (isMain(import.meta.url)) {
   const classification = cFile
     ? finalizeClassification(JSON.parse(readFileSync(cFile, "utf8")), ticket, issue.labels ?? [], commonDir)
     : classifyIssue({ ticket, issue, commonDir });
-  const tsScript = findScript(repoRoot, ".agents/skills/tracker/references/tickets");
-  const claimed = Boolean(!v["no-claim"] && tsScript && (run("node", [tsScript, "claim", String(ticket)]), true));
+  let claimed = false;
+  if (!v["no-claim"] && ghCtx) {
+    try {
+      const me = await ghCtx.octokit.rest.users.getAuthenticated();
+      if (me.data.login) {
+        await ghCtx.octokit.rest.issues.addAssignees({
+          owner: ghCtx.owner,
+          repo: ghCtx.repo,
+          issue_number: Number(ticket),
+          assignees: [me.data.login],
+        });
+        claimed = true;
+      }
+    } catch {}
+  }
   const rootCfg = loadRepoSetup(repoRoot);
   const inTicketWt = !v.layer && resolve(process.cwd()) === join(repoRoot, ".worktrees", `ticket-${ticket}`);
   const wtName = `ticket-${ticket}${classification.stack && !inTicketWt ? `-L${v.layer ? Number(v.layer) : 1}` : ""}`;

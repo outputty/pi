@@ -3,18 +3,25 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
 import { buildChildEnv } from "../../lib/env.ts";
-import { gh, ghJson, git } from "../../lib/shell.ts";
+import { git } from "../../lib/shell.ts";
 
 const SPEC_FILES = ["prd.md", "trd.md", "glossary.md", "code.md"];
 
-export function landSpecUpdates(opts: { cwd: string; base: string; slug: string; message?: string; merge?: boolean }): {
+export async function landSpecUpdates(opts: {
+  cwd: string;
+  base: string;
+  slug: string;
+  message?: string;
+  merge?: boolean;
+}): Promise<{
   pr: number;
   url: string;
   merged: boolean;
   files: string[];
-} {
+}> {
   const root = resolve(opts.cwd);
   const env = buildChildEnv(root);
   const dirty = git(["status", "--porcelain", "--", ...SPEC_FILES], { cwd: root })
@@ -35,26 +42,24 @@ export function landSpecUpdates(opts: { cwd: string; base: string; slug: string;
   git(["rebase", `origin/${opts.base}`], { cwd: root });
   git(["push", "-u", "origin", branch, "--force-with-lease"], { cwd: root });
 
-  const prUrl = gh(
-    [
-      "pr",
-      "create",
-      "--base",
-      opts.base,
-      "--head",
-      branch,
-      "--title",
-      opts.message || `docs(spec): ${opts.slug}`,
-      "--body",
-      `Spec updates from planning \`${opts.slug}\`:\n\n- ${files.join("\n- ")}`,
-    ],
-    { cwd: root },
-  );
-  const pr = ghJson<{ number: number; url: string }>(["pr", "view", prUrl, "--json", "number,url"], { cwd: root });
+  const ghCtx = await createGithubPort().resolve(root);
+  const created = await ghCtx.octokit.rest.pulls.create({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    base: opts.base,
+    head: branch,
+    title: opts.message || `docs(spec): ${opts.slug}`,
+    body: `Spec updates from planning \`${opts.slug}\`:\n\n- ${files.join("\n- ")}`,
+  });
   if (opts.merge) {
-    gh(["pr", "merge", String(pr.number), "--merge", "--delete-branch"], { cwd: root });
+    await ghCtx.octokit.rest.pulls.merge({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      pull_number: created.data.number,
+      merge_method: "merge",
+    });
   }
-  return { pr: pr.number, url: pr.url, merged: Boolean(opts.merge), files };
+  return { pr: created.data.number, url: created.data.html_url, merged: Boolean(opts.merge), files };
 }
 
 if (isMain(import.meta.url)) {
@@ -65,7 +70,7 @@ if (isMain(import.meta.url)) {
   }
   if (!values.base || !values.slug) throw new Error("--base and --slug are required");
   print(
-    landSpecUpdates({
+    await landSpecUpdates({
       cwd: values.cwd || process.cwd(),
       base: values.base,
       slug: values.slug,

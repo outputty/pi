@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { bottomBase, chainFrom, requireLayerOnChain, restackPlan } from "./lib/chain.ts";
+import { createGithubPort } from "../../../extensions/github/client.ts";
+import { listOpenPrs, runGithubPrStack } from "../../../extensions/github/pr-stack.ts";
+import { chainFrom, restackPlan } from "../../../extensions/github/pr-chain.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
 import { readJsonOptional } from "../../lib/setup.ts";
-import { commonDir, gh, ghJson, git, porcelainPath, run } from "../../lib/shell.ts";
+import { commonDir, git, porcelainPath, run } from "../../lib/shell.ts";
 import { closingTickets } from "./lib/ticket-body.ts";
 import { headShaOf, readReceipt } from "./lib/verify.ts";
 import { cleanReviewDirs } from "./review-prep.ts";
@@ -47,41 +49,51 @@ export function verifyBeforeMerge(cwd: S, topPr?: Partial<PrInfo>, gitFn?: GitFn
   if (bad) throw err("last verification on HEAD failed; fix failures and re-run step-check.ts");
   if (!r.typechecked || !r.tested) throw err(`${v} incomplete (requires --typecheck and --test); run ${hint}`);
 }
-const FIELDS = "number,headRefName,baseRefName,headRefOid,body,url";
-const openPrs = () => ghJson<PrInfo[]>(["pr", "list", "--state", "open", "--limit", "200", "--json", FIELDS]);
-function linkStack(chain: readonly PrInfo[], base: S): number[] {
-  if (chain.length < 2) return [];
-  const nums = chain.map((pr) => pr.number);
-  gh(["stack", "link", "--base", base, ...nums.map(String)]);
-  return nums;
-}
-function publish(f: Record<S, any>) {
+async function publish(f: Record<S, any>) {
   requireTemplate(readFileSync(f["body-file"], "utf8"), `the PR body in ${f["body-file"]}`);
   const branch = git(["branch", "--show-current"]);
   git(["push", "-u", "origin", "HEAD"]);
-  const existing = openPrs().find((pr) => pr.headRefName === branch);
-  const base = f.below || f.base;
-  const args = ["pr", "create", "--base", base, "--head", branch, "--title", f.title, "--body-file", f["body-file"]];
-  const url = existing?.url ?? gh(args);
-  let linked: number[] = [];
-  if (f.stack) {
-    const chain = chainFrom(openPrs(), branch, f.base);
-    if (f.layer) requireLayerOnChain(chain, Number(f.layer));
-    linked = linkStack(chain, f.base);
-  }
-  return { branch, pr: existing ? existing.number : Number(url.split("/").pop()), url, created: !existing, linked };
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+  const res = await runGithubPrStack(ghCtx, {
+    action: "publish",
+    base: f.base,
+    below: f.below,
+    branch,
+    title: f.title,
+    body: readFileSync(f["body-file"], "utf8"),
+    layer: f.layer ? Number(f.layer) : undefined,
+    stack: Boolean(f.stack),
+  });
+  return { branch, pr: res.pr, url: res.url, created: res.created, linked: res.chain };
 }
-function restack(f: Record<S, any>) {
+async function restack(f: Record<S, any>) {
   const start = git(["branch", "--show-current"]);
-  const plan = restackPlan(chainFrom(openPrs(), f.top, f.base), f.changed);
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+  const prs = await listOpenPrs(ghCtx.octokit, ghCtx.owner, ghCtx.repo);
+  const plan = restackPlan(chainFrom(prs, f.top, f.base), f.changed);
   for (const s of plan)
     [git(["switch", s.branch]), git(["rebase", s.onto]), git(["push", "--force-with-lease", "origin", s.branch])];
   git(["switch", start]);
   return { rebased: plan.map((s) => s.branch) };
 }
-function closeTicket(t: number | null, pr: number | S, target: S): number | null {
-  if (!t || ghJson<{ state?: S }>(["issue", "view", String(t), "--json", "state"]).state === "CLOSED") return null;
-  gh(["issue", "close", String(t), "--reason", "completed", "--comment", `Merged in #${pr} into ${target}.`]);
+async function closeTicket(t: number | null, pr: number | S, target: S): Promise<number | null> {
+  if (!t) return null;
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+  const issue = await ghCtx.octokit.rest.issues.get({ owner: ghCtx.owner, repo: ghCtx.repo, issue_number: t });
+  if (issue.data.state === "closed") return null;
+  await ghCtx.octokit.rest.issues.createComment({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    issue_number: t,
+    body: `Merged in #${pr} into ${target}.`,
+  });
+  await ghCtx.octokit.rest.issues.update({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    issue_number: t,
+    state: "closed",
+    state_reason: "completed",
+  });
   return t;
 }
 function notifyOrchestrator(message: S): boolean {
@@ -105,24 +117,28 @@ function notifyOrchestrator(message: S): boolean {
     return false;
   }
 }
-function merge(num: S | undefined, f: Record<S, any>) {
-  const prs = openPrs();
+async function merge(num: S | undefined, f: Record<S, any>) {
+  const cwd = f.cwd || process.cwd();
+  const ghCtx = await createGithubPort().resolve(cwd);
+  const prs = await listOpenPrs(ghCtx.octokit, ghCtx.owner, ghCtx.repo);
   const cur = num ? "" : git(["branch", "--show-current"]);
   const top = prs.find((p) => (num ? p.number === Number(num) : p.headRefName === cur));
   const prNum = top?.number ?? num;
   if (!top) throw new Error(`PR ${prNum} is not open`);
-  const target = f.stack ? bottomBase(prs, top.headRefName, f.into) : top.baseRefName;
-  const main = ghJson<any>(["repo", "view", "--json", "defaultBranchRef"]).defaultBranchRef.name;
-  if (target === main) throw new Error(`refusing to merge into ${main}: merge into a feature branch`);
-  const merging = f.stack ? chainFrom(prs, top.headRefName, target) : [top];
-  for (const pr of merging) requireTemplate(pr.body, `PR ${pr.number}`);
-  verifyBeforeMerge(f.cwd || process.cwd(), top);
-  if (f.stack) linkStack(merging, target);
-  gh(f.stack ? ["stack", "merge", String(prNum), "--yes", "--merge"] : ["pr", "merge", String(prNum), "--merge"]);
-  const tickets = [...new Set(merging.flatMap((pr) => closingTickets(pr.body)))];
-  const closed = tickets.map((t) => closeTicket(t, prNum!, target)).filter(Boolean);
+  for (const pr of f.stack ? chainFrom(prs, top.headRefName, f.into || top.baseRefName) : [top]) {
+    requireTemplate(pr.body, `PR ${pr.number}`);
+  }
+  verifyBeforeMerge(cwd, top);
+  const res = await runGithubPrStack(ghCtx, {
+    action: "merge",
+    pr: Number(prNum),
+    stack: Boolean(f.stack),
+    into: f.into,
+  });
+  const closed = (res.closed as number[]) ?? [];
+  const target = String(res.into ?? top.baseRefName);
   const ref = closed.length ? closed.map((n) => `#${n}`).join(", ") : top.headRefName;
-  cleanReviewDirs(f.cwd || process.cwd(), prNum);
+  cleanReviewDirs(cwd, prNum);
   const notified = notifyOrchestrator(`READY ${ref} PR #${prNum} merged into ${target}.`);
   return { merged: Number(prNum), into: target, closed, ...(notified && { notifiedOrchestrator: true }) };
 }
@@ -141,7 +157,7 @@ if (isMain(import.meta.url)) {
     merge: () => merge(arg ?? v.pr, v),
   };
   if (v.help) console.log("usage: layer.ts publish|restack|merge|notify ...");
-  else if (cmd in fns) print(fns[cmd]());
+  else if (cmd in fns) print(await fns[cmd]());
   else if (cmd === "notify" && v.message) print({ notified: notifyOrchestrator(v.message) });
   else throw new Error("usage: layer.ts publish|restack|merge|notify ...");
 }

@@ -43,7 +43,7 @@ const tab = (c: string, id: string, role: string, prompt: string, fork?: string)
   return { ...base, role, prompt, ...(fork !== undefined && { fork }) };
 };
 const ORCH =
-  "List the open tickets per the tracker skill and start what is buildable. Whenever a builder reports a filed needs-planning ticket, relay its #<n> and plain-English blocker summary directly instead of leaving an unexplained blocker.";
+  "List the open tickets via github_ticket({ action: 'list' }) and start what is buildable. Whenever a builder reports a filed needs-planning ticket, relay its #<n> and plain-English blocker summary directly instead of leaving an unexplained blocker.";
 const CASES: Record<string, (r: SessionRequest, repo: string, names: readonly string[]) => CaseSpec> = {
   build(r, repo, names) {
     need(r, "ticket", "feature");

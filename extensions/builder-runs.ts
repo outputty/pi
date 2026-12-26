@@ -26,7 +26,7 @@ const VRE_NO_PASS =
   /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|CLOSED|NEEDS-USER)\b|\/skill:init\s+review\b\.?\s*(`+|\*{1,2})?$/i;
 const TG = /^--(project|filter)(=|$)|^-(k|run)$|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\/\S+/;
 export const BUILD_AUTO_CONTINUE_PROMPT = "No VERDICT: use respond, steer_session rules, continue to VERDICT.";
-export const BUILD_MERGE_CONTINUE_PROMPT = `Do not stop at VERDICT: PASS waiting for merge approval — feature-branch merge is already approved (no STOP <branch>). Build any remaining stack layer, or once all layers pass review on HEAD run \`node ${LAYER_SCRIPT} merge <pr>\` (add \`--stack --into <feature>\` on a stack's top PR; never raw \`gh pr merge\`), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`).`;
+export const BUILD_MERGE_CONTINUE_PROMPT = `Do not stop at VERDICT: PASS waiting for merge approval — feature-branch merge is already approved (no STOP <branch>). Build any remaining stack layer, or once all layers pass review on HEAD run \`github_pr_stack({ action: "merge" })\` or \`node ${LAYER_SCRIPT} merge <pr>\` (add \`--stack --into <feature>\` on a stack's top PR), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`).`;
 export const PLAN_INLINE_REFUSED = `Refused: plan in Herdr (without investigating first): node ${HERDR} plan --slug <slug> --base <branch> --idea "<idea>" (or --ticket <n>).`;
 export const ORACLE_RULING_LIMIT_REFUSED = "Refused: oracle budget used; fix in-ticket (§1) or file follow-up (§2).";
 export const BG_RUN_GUIDELINE = "Use bash (not bg_run) for tests/checks; reserve bg_run for servers/watchers.";
@@ -53,7 +53,8 @@ export const LAYER_NEEDS_STEPS_REFUSED =
   "Refused: create atomic step todos via mcp__piqado__todo_manage (with DoD) before editing code.";
 export const STEP_MISSING_DOD_REFUSED = "Refused: every step/fix todo requires a concrete Definition of Done.";
 export const STEP_TOO_COARSE_REFUSED = "Refused: step subject bundles comma-separated concerns; split it.";
-export const MERGE_NEEDS_VALIDATOR_REFUSED = "Refused: run independent validator (reviewer) before layer.ts merge.";
+export const MERGE_NEEDS_VALIDATOR_REFUSED =
+  "Refused: run independent validator (reviewer) before github_pr_stack merge.";
 export const TODO_SYNC_BEFORE_COMMIT_REFUSED =
   "Refused: update mcp__piqado__todo_manage (action: 'update', todo_id, status: 'completed'/'in_progress') before git commit.";
 export const TODO_SYNC_BEFORE_REVIEW_REFUSED =
@@ -62,20 +63,20 @@ export const PLAN_NEEDS_REVIEWER_REFUSED =
   "Refused: run an adversarial reviewer (reviewer-neon / reviewer) on the drafted ticket(s) before filing.";
 const BUILD_AUTOMATION = `<build_automation>
 - Treat EVERY ticket as a **clean-slate rewrite** against fresh specs: read \`tmp/build-brief-<n>.md\` from \`unwrap.ts\` and run its \`First Read\` \`codemode\` block to read the ticket and fresh \`prd.md\`/\`trd.md\`/\`glossary.md\`/\`code.md\` on live \`origin/<base>\`.
-- **Obsolete / Spec-Conflict Gate first**: if the problem is already fixed on Base, prove positive + negative outcomes pass on Base, comment proof, \`gh issue close <n>\`, notify orchestrator, and emit \`VERDICT: CLOSED\`. If the ticket's premise contradicts current \`prd.md\`/\`trd.md\`/\`glossary.md\`, quote exact \`spec:line\`, raise to the user (\`mcp__piqado__ask\` + \`tickets.ts send-back <n>\` + notify orchestrator), and stop with \`VERDICT: NEEDS-USER\` (zero code edits).
+- **Obsolete / Spec-Conflict Gate first**: if the problem is already fixed on Base, prove positive + negative outcomes pass on Base, comment proof, \`github_ticket({ action: "close", number: <n> })\`, notify orchestrator, and emit \`VERDICT: CLOSED\`. If the ticket's premise contradicts current \`prd.md\`/\`trd.md\`/\`glossary.md\`, quote exact \`spec:line\`, raise to the user (\`mcp__piqado__ask\` + \`github_ticket({ action: "halt", number: <n>, why, what })\` + notify orchestrator), and stop with \`VERDICT: NEEDS-USER\` (zero code edits).
 - **Build Pre-flight before editing repo files**: inspect live code via \`lsp\`/\`codemode\`, write \`tmp/preflight-plan.md\` (spec alignment, rewrite design, full deletion inventory, verification plan) and \`tmp/review-verify.mjs\` (runnable positive + negative \`test ! -e\` / repo-wide \`rg = 0\` / positive caller checks), and run \`node tmp/review-verify.mjs\` on untouched Base to prove it FAILS before touching repo files.
 - Create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\`, **implement and fix EVERY step directly in this session's warm worktree context** (never delegate coding or fixes to \`general-purpose\` or \`builder\` subagents), then validate with independent read-only \`reviewer\` subagents (\`<= 3\` grouped axes on round 1; reserve \`reviewer-neon\` for \`complexity: high\`, stacked PRs, or escalations). Add EVERY surviving feedback item as an atomic \`kind: "fix"\` todo, fix it directly here, append its check to \`tmp/review-verify.mjs\`, run \`review-prep.ts --since <prev-headSha>\`, and re-validate with **1-2 scoped \`reviewer\`s** on only the cited fixes + incremental diff until \`VERDICT: PASS\`.
 - Trust live LSP/Oxlint diagnostics attached to \`edit\`/\`write\` during micro-edits; run targeted step tests per step and full \`step-check.ts --typecheck\` once per layer before publish/review.
 - Never game LOC caps by stripping TSDocs/docstrings or cosmetically renaming helpers instead of inlining/deleting them. For any update, refactor, or deletion, explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`).
 - Batch truncated \`get_subagent_result\` fetches in one \`codemode\` \`Promise.allSettled\` turn; skip \`get_subagent_result\` when \`<task-notification>\` is untruncated.
-- Never pause mid-build for summaries; report via \`respond\`. Feature-branch merges via \`layer.ts merge\` are ALREADY approved unless \`STOP <branch>\` was explicitly passed — never stop at \`VERDICT: PASS\` waiting for user/orchestrator merge approval. Once all layers pass independent review on \`HEAD\`, run \`node ${LAYER_SCRIPT} merge <pr>\` (add \`--stack --into <feature>\` on a stack's top PR; never raw \`gh pr merge\`), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`; \`VERDICT: PASS\` is only for \`STOP <branch>\` or orchestrators).
+- Never pause mid-build for summaries; report via \`respond\`. Feature-branch merges via \`github_pr_stack\` / \`layer.ts merge\` are ALREADY approved unless \`STOP <branch>\` was explicitly passed — never stop at \`VERDICT: PASS\` waiting for user/orchestrator merge approval. Once all layers pass independent review on \`HEAD\`, run \`node ${LAYER_SCRIPT} merge <pr>\` (add \`--stack --into <feature>\` on a stack's top PR; or \`github_pr_stack({ action: "merge" })\`), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`; \`VERDICT: PASS\` is only for \`STOP <branch>\` or orchestrators).
 - Persist any recurring bug, lint/typecheck trap, dependency, or review rule immediately via \`steer_session({ action: 'add', rule: '...' })\`.
 </build_automation>`;
 const PLAN_AUTOMATION = `<plan_automation>
 - Before doing ANY codebase research, read ONLY the problem statement and run an iterative read-only depth-challenge subagent (\`reviewer-neon\`, or \`reviewer\`) via \`Agent({ resume })\` (up to 2-3 rounds) assuming each prior answer is still not deep enough, strictly biased **\`deletion -> simplification -> addition\`** (verifying deeper hypotheses against specs/code in follow-up rounds).
 - Record the challenge rounds and Depth Ladder (\`deletion -> simplification -> addition\`) under \`## Problem Depth\` in \`plans/<slug>.md\` BEFORE providing the user scope/depth options; never pitch a surface addition without exhausting deletion and simplification first. Step 0's depth subagent (and any resumed run) does not satisfy Step 8's fresh post-draft adversarial ticket review.
 - Draft every ticket as a **rewrite-first behavioral contract** (never a draft-time patch): include concrete user-facing desired-state examples under \`## Solution\`, positive + negative conceptual \`### Outcomes\`, and coarse \`Area:\` + \`Base:\` under \`## Next\` — zero \`Files:\`, zero \`Drafted against:\`, zero draft-time shell greps, and zero \`tmp/base-check\`.
-- **Rewriting other tickets during planning (1 subagent per ticket)**: whenever planning requires rewriting, auditing, or updating other existing tickets, spawn **one dedicated subagent per ticket** in parallel (never rewrite multiple tickets in one monolithic script in the main session). After a fresh adversarial reviewer validates the drafted \`tmp/\` files, apply edits via \`tickets.ts batch --file tmp/ops.json\` (or \`tickets.ts edit\`), which auto-syncs \`ready\` / \`needs-planning\` labels from \`## Assumptions\`.
+- **Rewriting other tickets during planning (1 subagent per ticket)**: whenever planning requires rewriting, auditing, or updating other existing tickets, spawn **one dedicated subagent per ticket** in parallel (never rewrite multiple tickets in one monolithic script in the main session). After a fresh adversarial reviewer validates the drafted \`tmp/\` files, apply edits via \`github_ticket({ action: "batch", operations: [...] })\` (or \`github_ticket({ action: "edit", ... })\`), which auto-syncs \`ready\` / \`needs-planning\` labels from \`## Assumptions\`.
 </plan_automation>`;
 const trim = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const isStatic = (v: string) => !/^[$~]|[*?[\]]/.test(v);
@@ -327,7 +328,6 @@ const isPlanDraftEdit = (tool: string, i: Rec): boolean => {
   const [p, cmd, code] = [String(i.path ?? ""), String(i.command ?? ""), String(i.code ?? "")];
   if (/^(edit|write)$/.test(tool)) return /(^|[\\/])tmp[\\/].*\.(md|mjs|js|cjs|ts|mts)$/i.test(p);
   if (tool === "bash") {
-    if (/\btickets\.(ts|mjs)\s+(file|edit|batch)\b/.test(cmd)) return false;
     return (
       /(?:>|tee\s+).*tmp\/\S+\.md\b/i.test(cmd) || /(?:^|[;&|]\s*)(?:node|tsx|python3?|bash|sh)\s+\S*tmp\//i.test(cmd)
     );
@@ -478,14 +478,14 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       !s.rev &&
       ((tool === "bash" && /\b(layer\.(ts|mjs)\s+publish|review-prep\.(ts|mjs))\b/.test(String(i.command ?? ""))) ||
         isReviewerAgent);
-    const mrg = s.build && t.d && tool === "bash" && /\blayer\.(ts|mjs)\s+merge\b/.test(String(i.command ?? ""));
+    const mrg = s.build && t.d && tool === "github_pr_stack" && String(i.action ?? "") === "merge";
     const planFile =
       s.plan &&
       !s.build &&
       !sh.isSubagentChild(ctx, deps.env) &&
       !s.pr &&
-      tool === "bash" &&
-      /\btickets\.(ts|mjs)\s+(file|edit|batch)\b/.test(String(i.command ?? ""));
+      tool === "github_ticket" &&
+      /^(create|edit|batch)$/.test(String(i.action ?? ""));
     const bad = cfg && mismatch(i, cfg) ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}` : "";
     const refusal =
       (s.build && !hasPreflightPlan && codeEdit && PREFLIGHT_REQUIRED_REFUSED) ||

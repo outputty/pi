@@ -1,5 +1,7 @@
 import type { EventBus } from "@earendil-works/pi-coding-agent";
 import type { RepoSetup } from "../../skills/lib/setup.ts";
+import type { GithubContext, GithubPort } from "../github/client.ts";
+export type { GithubContext, GithubPort };
 
 export interface RepoConfigPort {
   load(cwd?: string): RepoSetup;
@@ -13,6 +15,18 @@ export const OUTPUTTY_EVENTS = {
   PIQADO_STATUS: "outputty:piqado:status",
   STEERING_CHANGED: "outputty:steering:changed",
   RESPOND: "outputty:respond",
+  GITHUB_ACTION: "outputty:github:action",
+  GITHUB_TICKET_CREATED: "outputty:github:ticket:created",
+  GITHUB_TICKET_EDITED: "outputty:github:ticket:edited",
+  GITHUB_TICKET_CLOSED: "outputty:github:ticket:closed",
+  GITHUB_TICKET_REOPENED: "outputty:github:ticket:reopened",
+  GITHUB_TICKET_HALTED: "outputty:github:ticket:halted",
+  GITHUB_TICKET_UNHALTED: "outputty:github:ticket:unhalted",
+  GITHUB_TICKET_READY: "outputty:github:ticket:ready",
+  GITHUB_TICKET_BLOCKED: "outputty:github:ticket:blocked",
+  GITHUB_PR_STACK_PUBLISHED: "outputty:github:pr-stack:published",
+  GITHUB_PR_STACK_CHAINED: "outputty:github:pr-stack:chained",
+  GITHUB_PR_STACK_MERGED: "outputty:github:pr-stack:merged",
 } as const;
 
 export interface SubagentTracker {
@@ -119,6 +133,7 @@ export interface OutputtyDeps {
   readonly piqado: PiqadoPort;
   readonly steering: SteeringPort;
   readonly lsp: LspPort;
+  readonly github?: GithubPort;
   readonly env: Record<string, string | undefined>;
   readonly getAgentDir: () => string;
   readonly now: () => number;

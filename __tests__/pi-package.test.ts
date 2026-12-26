@@ -82,13 +82,13 @@ describe("outputty loads as a pi package", () => {
     }
   });
 
-  test("system/rules.md, system/code.md, templates/rules.json, and tracker template align cleanly", () => {
+  test("system/rules.md, system/code.md, and templates/rules.json align cleanly (tracker template deleted)", () => {
     const rules = readFileSync(join(ROOT, "system/rules.md"), "utf8");
     assert.match(rules, /^# Outputty rules/);
     assert.match(rules, /system\/code\.md/);
     const config = JSON.parse(readFileSync(join(ROOT, "templates/rules.json"), "utf8"));
     assert.ok(!config.sources.some((source) => source.kind === "claude"));
-    assert.ok(existsSync(join(ROOT, "templates/skills/tracker/SKILL.md")));
+    assert.ok(!existsSync(join(ROOT, "templates/skills/tracker")));
     assert.ok(existsSync(join(ROOT, ".pi/setup.json")));
   });
 });

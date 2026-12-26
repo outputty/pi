@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
-import { commonDir, ghJson, run } from "../../lib/shell.ts";
+import { commonDir } from "../../lib/shell.ts";
 export function upsertLine(ledger: string, ticket: number | string, line: string): string {
   const prefix = `- #${ticket} `;
   const lines = ledger.split("\n").filter((e) => e && !e.startsWith(prefix));
@@ -27,12 +28,21 @@ if (isMain(import.meta.url)) {
   const file = join(dir, `ledger-${feature.replace(/[^\w.-]+/g, "-")}.md`);
   const ledger = upsertLine(existsSync(file) ? readFileSync(file, "utf8") : "", ticket, line);
   writeFileSync(file, ledger);
-  const args = ["pr", "list", "--head", feature, "--state", "open", "--json", "number,body"];
-  const prs = ghJson<Array<{ number: number; body?: string }>>(args);
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+  const prsRes = await ghCtx.octokit.rest.pulls.list({
+    owner: ghCtx.owner,
+    repo: ghCtx.repo,
+    head: `${ghCtx.owner}:${feature}`,
+    state: "open",
+  });
+  const prs = prsRes.data;
   if (prs.length) {
-    const bodyFile = join(dir, "pr-body.md");
-    writeFileSync(bodyFile, replaceSection(prs[0].body || "", "Built", ledger));
-    run("gh", ["pr", "edit", String(prs[0].number), "--body-file", bodyFile]);
+    await ghCtx.octokit.rest.pulls.update({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      pull_number: prs[0].number,
+      body: replaceSection(prs[0].body || "", "Built", ledger),
+    });
   }
   print({ ticket: Number(ticket), pr: prs[0]?.number ?? null, ledger: ledger.trim().split("\n") });
 }

@@ -8,8 +8,10 @@ import { readCachedComplexity } from "../../build/scripts/classify.ts";
 import { print } from "../../lib/cli.ts";
 import { buildChildEnv } from "../../lib/env.ts";
 import { writeJsonAtomic } from "../../lib/fs.ts";
+import { createGithubPort } from "../../../extensions/github/client.ts";
+import { runGithubTicket } from "../../../extensions/github/tickets.ts";
 import { loadRepoSetup } from "../../lib/setup.ts";
-import { ensureWorktree, ghJson, git, run } from "../../lib/shell.ts";
+import { ensureWorktree, git, run } from "../../lib/shell.ts";
 
 type ListedAgent = { name: string; pane_id?: string; workspace_id?: string; tab_id?: string; cwd?: string };
 const herdr = (cmd: string, ...a: string[]) => JSON.parse(run("herdr", [...cmd.split(" "), ...a]));
@@ -65,10 +67,19 @@ if (listed && (request.case === "build" || request.case === "orchestrator")) {
 const agents = listed ? listed.map((a) => a.name).filter(Boolean) : (values.agents ?? "").split(",").filter(Boolean);
 ps.forbidBuildFrom(request.case, own?.name);
 if (request.case === "plan" && request.ticket && !request.fork && !(request.why && request.what)) {
-  const t = values["ticket-file"]
-    ? JSON.parse(readFileSync(values["ticket-file"], "utf8"))
-    : ghJson(["issue", "view", request.ticket, "--json", "title,body,comments"]);
-  const reason = ps.reasonFromTicket({ ...t, comments: t.comments || [] });
+  let t: { title: string; body?: string; comments?: Array<{ body: string }> };
+  if (values["ticket-file"]) {
+    t = JSON.parse(readFileSync(values["ticket-file"], "utf8"));
+  } else {
+    const ghCtx = await createGithubPort().resolve(mainCheckout);
+    const viewed = await runGithubTicket(ghCtx, { action: "view", number: Number(request.ticket) });
+    t = {
+      title: String(viewed.title ?? ""),
+      body: String(viewed.body ?? ""),
+      comments: ((viewed.comments as string[]) ?? []).map((body) => ({ body })),
+    };
+  }
+  const reason = ps.reasonFromTicket({ ...t, title: t.title ?? "", comments: t.comments || [] });
   if (reason) Object.assign(request, { why: request.why || reason.why, what: request.what || reason.what });
 }
 const session = ps.planSession(request, repo, agents, setup);

@@ -2,6 +2,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
+import { runGithubTicket } from "../../../extensions/github/tickets.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
 import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../../lib/env.ts";
 import { loadRepoSetup, matchesExtensions } from "../../lib/setup.ts";
@@ -105,7 +107,7 @@ type PrepOpts = {
   since?: S;
   verifyScript?: S;
 };
-export function prepareReview({
+export async function prepareReview({
   pr,
   ticket,
   base,
@@ -124,11 +126,19 @@ export function prepareReview({
   if (prNum) cleanReviewDirs(root, prNum);
   const dir = mkdtempSync(join(tmpdir(), `${basename(root)}-review-pr-${prNum || "branch"}-`));
   const diffRange = since ? `${since}..HEAD` : `origin/${base}...HEAD`;
-  const diff = since
-    ? run("git", ["diff", diffRange], opts)
-    : prNum
-      ? run("gh", ["pr", "diff", prNum], opts)
-      : run("git", ["diff", diffRange], opts);
+  let diff: string;
+  if (since || !prNum) {
+    diff = run("git", ["diff", diffRange], opts);
+  } else {
+    const ghCtx = await createGithubPort().resolve(root);
+    const prDiff = await ghCtx.octokit.rest.pulls.get({
+      owner: ghCtx.owner,
+      repo: ghCtx.repo,
+      pull_number: Number(prNum),
+      mediaType: { format: "diff" },
+    });
+    diff = String(prDiff.data);
+  }
   const [diffFile, hunksFile, outTodos, preflightFile, briefFile, inlineBundleFile] =
     "diff.patch hunks.txt todos.md preflight.md brief.md inline-bundle.md".split(" ").map((f) => join(dir, f));
   writeFileSync(diffFile, diff);
@@ -138,8 +148,15 @@ export function prepareReview({
   const files = parseNumstat(since || base ? g(["diff", "--no-renames", "--numstat", diffRange]) : "");
   const totalLines = files.reduce((s, e) => s + e.lines, 0);
   const tFile = join(root, "tmp", `ticket-${ticket}.md`);
-  const ghArgs = ["issue", "view", String(ticket), "--json", "title,body,comments", "--jq", JQ];
-  const ticketBody = existsSync(tFile) ? readFileSync(tFile, "utf8") : run("gh", ghArgs, opts);
+  let ticketBody: string;
+  if (existsSync(tFile)) {
+    ticketBody = readFileSync(tFile, "utf8");
+  } else {
+    const ghCtx = await createGithubPort().resolve(root);
+    const viewed = await runGithubTicket(ghCtx, { action: "view", number: Number(ticket) });
+    const comments = ((viewed.comments as string[]) ?? []).map((c) => `--- Comment ---\n${c}`).join("\n");
+    ticketBody = `# ${String(viewed.title ?? "")}\n\n${String(viewed.body ?? "")}${comments ? `\n\n${comments}` : ""}`;
+  }
   const [headSha, branch] = [g(["rev-parse", "--short", "HEAD"]), g(["branch", "--show-current"])];
   const baseFails = loadBaseFailures(root, base, env).map((f) => `- ${f}`);
   const noTodos =
@@ -261,5 +278,5 @@ if (isMain(import.meta.url)) {
     since: v.since || "",
     verifyScript: v["verify-script"],
   };
-  print(prepareReview({ ...o, rgZero: v["rg-zero"] || [] }));
+  print(await prepareReview({ ...o, rgZero: v["rg-zero"] || [] }));
 }

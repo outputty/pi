@@ -2,8 +2,10 @@
 /** Emits a single JSON context snapshot for plan Step 1-2: roots, spec paths, filed plans, and others. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
+import { runGithubTicket } from "../../../extensions/github/tickets.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
-import { commonDir, ghJson, git } from "../../lib/shell.ts";
+import { commonDir, git } from "../../lib/shell.ts";
 import { listOpenTickets, listOtherPlans } from "./others.ts";
 
 export function findFiledPlansForTicket(filedDir: string, ticket: number): string[] {
@@ -16,7 +18,7 @@ export function findFiledPlansForTicket(filedDir: string, ticket: number): strin
     .filter((p) => re.test(readFileSync(p, "utf8")));
 }
 
-export function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket?: number }) {
+export async function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket?: number }) {
   const root = resolve(opts.cwd);
   const commonRoot = dirname(commonDir({ cwd: root }));
   const plansDir = join(commonRoot, "plans");
@@ -30,9 +32,8 @@ export function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket
   const headSha = git(["rev-parse", "--short", "HEAD"], { cwd: root });
   let issue: unknown = null;
   if (opts.ticket) {
-    issue = ghJson(["issue", "view", String(opts.ticket), "--json", "number,title,state,labels,body,comments"], {
-      cwd: root,
-    });
+    const ghCtx = await createGithubPort().resolve(root);
+    issue = await runGithubTicket(ghCtx, { action: "view", number: opts.ticket });
   }
   return {
     cwd: root,
@@ -45,7 +46,7 @@ export function collectPlanContext(opts: { cwd: string; ownSlug?: string; ticket
     headSha,
     ...(opts.ticket ? { filedForTicket: findFiledPlansForTicket(filedDir, opts.ticket), issue } : {}),
     otherPlans: listOtherPlans(plansDir, opts.ownSlug || ""),
-    openTickets: listOpenTickets(),
+    openTickets: await listOpenTickets(root),
   };
 }
 
@@ -56,7 +57,7 @@ if (isMain(import.meta.url)) {
     process.exit(0);
   }
   print(
-    collectPlanContext({
+    await collectPlanContext({
       cwd: values.cwd || process.cwd(),
       ownSlug: values.slug,
       ticket: values.ticket ? Number(values.ticket) : undefined,

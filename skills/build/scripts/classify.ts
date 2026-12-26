@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createGithubPort } from "../../../extensions/github/client.ts";
+import { runGithubTicket } from "../../../extensions/github/tickets.ts";
 import { cli, isMain, print } from "../../lib/cli.ts";
 import { writeJsonAtomic } from "../../lib/fs.ts";
-import { commonDir as getCommonDir, ghJson } from "../../lib/shell.ts";
+import { commonDir as getCommonDir } from "../../lib/shell.ts";
 import { areasIn } from "./lib/ticket-body.ts";
 const RATINGS = ["simple", "standard", "high"] as const;
 const [STACK_ABOVE, LAYER_LINES] = [1000, 600];
@@ -121,6 +123,12 @@ if (isMain(import.meta.url)) {
   const { positionals, values } = cli("ticket");
   const ticket = values.ticket ?? positionals[0];
   if (!ticket) throw new Error("usage: classify.ts --ticket <n> | classify.ts <n>");
-  const issue = ghJson<IssueInput>(["issue", "view", String(ticket), "--json", "title,body,labels"]);
+  const ghCtx = await createGithubPort().resolve(process.cwd());
+  const viewed = await runGithubTicket(ghCtx, { action: "view", number: Number(ticket) });
+  const issue: IssueInput = {
+    title: String(viewed.title ?? ""),
+    body: String(viewed.body ?? ""),
+    labels: ((viewed.labels as string[]) ?? []).map((name) => ({ name })),
+  };
   print(classifyIssue({ ticket, issue, commonDir: getCommonDir() }));
 }
