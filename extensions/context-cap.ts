@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { convertToLlm, serializeConversation, truncateHead, truncateTail } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { loadRepoSetup, type RepoSetup } from "../skills/lib/setup.ts";
+import { loadRepoSetup, type RepoSetup } from "../cli/lib/setup.ts";
 import { OUTPUTTY_EVENTS, type OutputtyDeps } from "./lib/deps.ts";
 import { headBytes, isSubagentChild, utf8Bytes } from "./lib/shared.ts";
 

@@ -10,14 +10,14 @@ The user controls depth, model, effort (`thinking`), and traversal scope:
 - **Model & effort**: defaults to `hydrogen` on `medium` (user can override anytime; `.pi/setup.json` `models.researcher` / `models.thinking.researcher` applies when not overridden).
 - **Traversal (`import-graph` vs `--horizontal`)**: defaults to **`import-graph`** — never sweep the entire codebase. Level 1 is scoped to `--base <branch>` `git diff` / `--scope` paths, and each next level (`k+1`) expands strictly by **bidirectional code dependencies** (`imports` + `importedBy` of the surfaced files/functions). Every subagent receives `repoStructure` and strict `allowedPaths` and must not inspect files outside them. Horizontal sweeps (`--horizontal`) are **opt-in only** when the user explicitly requests them.
 
-## When to call `scripts/fan-out.ts`
+## When to call `outputty research fan-out`
 
-Use `node skills/research/scripts/fan-out.ts` whenever an investigation or full-codebase review (`--mode review`) has multiple axes that may branch across dependencies (instead of tracking levels, import hops, deduplication, and scout/reviewer prompts by hand):
+Use `outputty research fan-out` (or `node cli/index.ts research fan-out` inside `@outputty/pi` worktrees) whenever an investigation or full-codebase review (`--mode review`) has multiple axes that may branch across dependencies (instead of tracking levels, import hops, deduplication, and scout/reviewer prompts by hand):
 
-1. **Start Level 1**: `node skills/research/scripts/fan-out.ts init --state tmp/fan-out-<slug>.json --topic "<topic>" [--base <branch>] [--mode research|review] [--agent scout|reviewer|reviewer-neon] [--scope <path>...] [--horizontal] --axis "<axis1>" --axis "<axis2>"` (returns `agents` with strict `allowedPaths`; `--mode review` defaults `subagent_type` to `reviewer`).
-2. **Adjust mid-run** (when the user raises/lowers depth, model, effort, or opts into `--horizontal`): `node skills/research/scripts/fan-out.ts config --state tmp/fan-out-<slug>.json --depth 4`.
-3. **Advance to Level `k+1` or finish**: write the completed level's `FAN_OUT_JSON` array (`[{ nodeId, findings, surfaced }]`) to `tmp/l<k>.json` and run `node skills/research/scripts/fan-out.ts advance --state tmp/fan-out-<slug>.json --input tmp/l<k>.json` (in `import-graph` mode, automatically expands 1 hop of `imports` + `importedBy` for each surfaced target).
-4. **Inspect dependencies or progress**: `node skills/research/scripts/fan-out.ts deps --file <path>...` or `status --state tmp/fan-out-<slug>.json`.
+1. **Start Level 1**: `outputty research fan-out init --state tmp/fan-out-<slug>.json --topic "<topic>" [--base <branch>] [--mode research|review] [--agent scout|reviewer|reviewer-neon] [--scope <path>...] [--horizontal] --axis "<axis1>" --axis "<axis2>"` (returns `agents` with strict `allowedPaths`; `--mode review` defaults `subagent_type` to `reviewer`).
+2. **Adjust mid-run** (when the user raises/lowers depth, model, effort, or opts into `--horizontal`): `outputty research fan-out config --state tmp/fan-out-<slug>.json --depth 4`.
+3. **Advance to Level `k+1` or finish**: write the completed level's `FAN_OUT_JSON` array (`[{ nodeId, findings, surfaced }]`) to `tmp/l<k>.json` and run `outputty research fan-out advance --state tmp/fan-out-<slug>.json --input tmp/l<k>.json` (in `import-graph` mode, automatically expands 1 hop of `imports` + `importedBy` for each surfaced target).
+4. **Inspect dependencies or progress**: `outputty research fan-out deps --file <path>...` or `status --state tmp/fan-out-<slug>.json`.
 
 5. **Level 1 (Base sweeps)**: Start from the base fact, problem statement, or architectural axes. Split into independent bounded sweeps and spawn one read-only `scout` per sweep in parallel (`Agent({ subagent_type: "scout", model, thinking, ... })`). Require every scout to:
    - Cite `file:line` or a runnable check for every finding (never unverified claims).

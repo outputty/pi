@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { API, DiagnosticCategory, type Project, type Snapshot } from "typescript/async";
 import { createFileSystemLayer } from "typescript/fs";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
-import * as setup from "../skills/lib/setup.ts";
+import * as setup from "../cli/lib/setup.ts";
 import type { LspConnection, LspDiagnostic, LspPort, OutputtyDeps } from "./lib/deps.ts";
 import { escRe, withTimeout, worktreeRootOf } from "./lib/shared.ts";
 

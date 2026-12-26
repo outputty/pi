@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chunk, orchestrateOthers } from "../skills/plan/scripts/others.ts";
+import { chunk, orchestrateOthers } from "../cli/plan/others.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SCRIPT = join(ROOT, "skills/plan/scripts/others.ts");
+const SCRIPT = join(ROOT, "cli/plan/others.ts");
 
 /** Builds a plans folder and a fake `gh` that logs argv and prints `tickets` (or invalid output / fails). */
 function setup({ plans, tickets, ghFails = false, rawStdout }) {
@@ -74,8 +74,8 @@ describe("the plan's others script lists what a draft is checked against", () =>
       ).map((c) => c.length),
       [10, 1],
     );
-    assert.throws(() => orchestrateOthers("", "own"), /usage: others\.ts/);
-    assert.throws(() => orchestrateOthers("/tmp/plans", ""), /usage: others\.ts/);
+    assert.throws(() => orchestrateOthers("", "own"), /usage: outputty plan others/);
+    assert.throws(() => orchestrateOthers("/tmp/plans", ""), /usage: outputty plan others/);
 
     const { plansDir, env } = setup({ plans: [], rawStdout: "not-json" });
     const bad = spawnSync("node", [SCRIPT, plansDir, "own"], { env, encoding: "utf8" });
