@@ -15,7 +15,7 @@ Starts isolated interactive pi sessions (`plan`, `proto`, `research`, `build`, `
 - When asked to `"start a planning session"` (or open any dedicated session), run `node scripts/session.ts <case> <flags>` from this skill's folder immediately - do not investigate first.
 - Pass the user's request plus any ticket, PR, or branch refs already in context straight into `--idea` / `--topic`, and pass `--base <branch>` when targeting a feature branch instead of `main`.
 - `session.ts` creates/reuses `<repo-root>/.worktrees/<name>` from `origin/<base>`, opens the Herdr tab or pane, runs `herdr agent start <name> --kind pi --pane <id> -- <pi args>`, and sends the opening `/skill:<name> …` prompt.
-- Verify the agent appears in `herdr agent list`; on an empty pane, retry once and report.
+- Verify the agent appears in `herdr agent list` (or `node scripts/fleet.ts status` to cross-reference running panes with open PRs; `node scripts/fleet.ts reap` closes panes whose PRs merged; `node scripts/fleet.ts notify --message ...` prompts `<repo>-orchestrator` safely). On an empty pane, retry once and report.
 
 ## 2. Cases
 
