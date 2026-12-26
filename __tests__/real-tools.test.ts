@@ -30,11 +30,11 @@ import { createDefaultOutputtyDeps, registerOutputty } from "../extensions/index
 import { OUTPUTTY_EVENTS, type OutputtyDeps } from "../extensions/lib/deps.ts";
 import { attachLsp, diagnosticReport } from "../extensions/lsp.ts";
 import { AGENT_UPDATE_ENTRY_TYPE, RESPOND_TOOL_NAME } from "../extensions/respond.ts";
-import { verifyBeforeMerge } from "../skills/build/scripts/layer.ts";
-import { createRepoConfigPort } from "../skills/lib/setup.ts";
-import { prepareReview, splitDiffChunks } from "../skills/build/scripts/review-prep.ts";
-import { dirtyFiles } from "../skills/build/scripts/step-check.ts";
-import { planSession } from "../skills/herdr/scripts/lib/plan-session.ts";
+import { verifyBeforeMerge } from "../cli/build/layer.ts";
+import { createRepoConfigPort } from "../cli/lib/setup.ts";
+import { prepareReview, splitDiffChunks } from "../cli/build/review-prep.ts";
+import { dirtyFiles } from "../cli/build/step-check.ts";
+import { planSession } from "../cli/herdr/lib/plan-session.ts";
 
 initTheme();
 
@@ -230,6 +230,7 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
 
   test("registerOutputty end-to-end event choreography: subagents:*, compact:*, respond, atomic-step gate, and shell guards", async () => {
     const agentDir = mkdtempSync(join(tmpdir(), "real-outputty-di-"));
+    const testCwd = mkdtempSync(join(tmpdir(), "real-outputty-cwd-"));
     const respondBus = createEventBus();
     const parent = createPiHarness();
     const child = createPiHarness();
@@ -249,7 +250,7 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
       registerOutputty(child.pi, childDeps);
 
       const parentCtx = {
-        cwd: ROOT,
+        cwd: testCwd,
         hasUI: true,
         ui: { notify: () => {}, setStatus: () => {} },
         sessionManager: {
@@ -515,6 +516,7 @@ describe("real tool-call validation across @outputty/pi extensions and scripts",
       await parent.emitEvent("session_shutdown", {});
       await child.emitEvent("session_shutdown", {});
       rmSync(agentDir, { recursive: true, force: true });
+      rmSync(testCwd, { recursive: true, force: true });
     }
   });
 

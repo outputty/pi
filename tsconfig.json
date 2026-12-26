@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "strict": false
   },
-  "include": ["extensions/**/*.ts", "skills/**/*.ts", "templates/**/*.ts"]
+  "include": ["cli/**/*.ts", "extensions/**/*.ts", "skills/**/*.ts", "templates/**/*.ts"]
 }

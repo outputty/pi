@@ -7,7 +7,7 @@
     "pathPrepend": ["node_modules/.bin"],
     "node": true
   },
-  "sourceRoots": ["extensions/", "skills/", "templates/"],
+  "sourceRoots": ["cli/", "extensions/", "skills/", "templates/"],
   "test": {
     "roots": ["__tests__/"],
     "projects": [],

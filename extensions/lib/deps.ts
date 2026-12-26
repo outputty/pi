@@ -1,5 +1,5 @@
 import type { EventBus } from "@earendil-works/pi-coding-agent";
-import type { RepoSetup } from "../../skills/lib/setup.ts";
+import type { RepoSetup } from "../../cli/lib/setup.ts";
 
 export interface RepoConfigPort {
   load(cwd?: string): RepoSetup;

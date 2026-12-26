@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.64.0
+
+### Minor Changes
+
+- Convert `skills/*/scripts` and `skills/lib` into unified `outputty` CLI under `cli/` with `citty`, `tinyglobby`, `picomatch`, and `es-module-lexer`.
+
 ## 0.63.0
 
 ### Minor Changes

@@ -84,7 +84,10 @@ export function worktreeRootOf(targetPath: string): string | undefined {
 }
 
 export function parseUnwrapCommand(source: unknown): { ticket: string; isLayer: boolean } | null {
-  const args = typeof source === "string" ? /\bunwrap\.(?:ts|mjs)\b([^\n;&|)]*)/.exec(source)?.[1] : undefined;
+  const args =
+    typeof source === "string"
+      ? /\b(?:outputty\s+build\s+unwrap|unwrap(?:\.(?:ts|mjs))?)\b([^\n;&|)]*)/.exec(source)?.[1]
+      : undefined;
   const ticket = args ? /[\s,"'](?:#)?(\d+)\b/.exec(args)?.[1] : undefined;
   return ticket ? { ticket, isLayer: /[\s,"']--layer(?:\s|=|"|'|$)/.test(args!) } : null;
 }
