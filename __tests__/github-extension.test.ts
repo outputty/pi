@@ -10,6 +10,7 @@ function createFakeOctokit() {
   const issues = new Map<
     number,
     {
+      id: number;
       number: number;
       title: string;
       body: string;
@@ -23,6 +24,7 @@ function createFakeOctokit() {
     [
       10,
       {
+        id: 10010,
         number: 10,
         title: "Existing ticket",
         body: "## Problem\nFix bug.\n\n## Assumptions\nNone\n\n## Solution\nWorks.\n\n### Outcomes\n- **Positive:** fixed.\n",
@@ -99,6 +101,7 @@ function createFakeOctokit() {
           calls.push({ op: "issues.create", args });
           const num = 134;
           const created = {
+            id: 10134,
             number: num,
             title: args.title,
             body: args.body,
@@ -224,7 +227,7 @@ describe("extensions/github tools and auth", () => {
   });
 
   test("github_ticket executes all 11 actions, enforces validation, and emits pi.events", async () => {
-    const { tools, emitted } = createHarness();
+    const { tools, emitted, calls } = createHarness();
     const ticketTool = tools.get("github_ticket")!;
     const ctx = { cwd: "/tmp/repo" };
 
@@ -295,6 +298,14 @@ describe("extensions/github tools and auth", () => {
       ctx,
     );
     assert.deepEqual(blocked.details.blockedBy, [10]);
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.op === "POST /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by" &&
+          c.args.issue_number === 134 &&
+          c.args.issue_id === 10010,
+      ),
+    );
     const closed = await ticketTool.execute("c9", { action: "close", number: 134 }, undefined, undefined, ctx);
     assert.equal(closed.details.state, "closed");
     const reopened = await ticketTool.execute("c10", { action: "reopen", number: 134 }, undefined, undefined, ctx);

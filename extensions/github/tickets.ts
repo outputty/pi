@@ -126,18 +126,24 @@ async function fetchOpenBlockers(
   }
 }
 
+async function resolveIssueId(octokit: Octokit, owner: string, repo: string, issueNumber: number): Promise<number> {
+  const { data } = await octokit.rest.issues.get({ owner, repo, issue_number: issueNumber });
+  return data.id;
+}
+
 async function addBlockedBy(
   octokit: Octokit,
   owner: string,
   repo: string,
   issueNumber: number,
-  blockerId: number,
+  blockerNumber: number,
 ): Promise<void> {
+  const databaseId = await resolveIssueId(octokit, owner, repo, blockerNumber);
   await octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by", {
     owner,
     repo,
     issue_number: issueNumber,
-    issue_id: blockerId,
+    issue_id: databaseId,
   });
 }
 
@@ -146,13 +152,14 @@ async function removeBlockedBy(
   owner: string,
   repo: string,
   issueNumber: number,
-  blockerId: number,
+  blockerNumber: number,
 ): Promise<void> {
+  const databaseId = await resolveIssueId(octokit, owner, repo, blockerNumber);
   await octokit.request("DELETE /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by/{issue_id}", {
     owner,
     repo,
     issue_number: issueNumber,
-    issue_id: blockerId,
+    issue_id: databaseId,
   });
 }
 
