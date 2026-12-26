@@ -6,6 +6,7 @@ import { readJsonOptional } from "./lib/setup.ts";
 import { cli, commonDir, gh, ghJson, git, isMain, porcelainPath, print, run } from "./lib/shell.ts";
 import { closingTickets } from "./lib/ticket-body.ts";
 import { headShaOf, readReceipt } from "./lib/verify.ts";
+import { cleanReviewDirs } from "./review-prep.ts";
 const PARTS = ["## Problem", "## Assumptions", "## Solution", "How to verify:", "## Attempted", "## Next"];
 type S = string;
 type GitFn = (...a: S[]) => S;
@@ -120,6 +121,7 @@ function merge(num: S | undefined, f: Record<S, any>) {
   const tickets = [...new Set(merging.flatMap((pr) => closingTickets(pr.body)))];
   const closed = tickets.map((t) => closeTicket(t, prNum!, target)).filter(Boolean);
   const ref = closed.length ? closed.map((n) => `#${n}`).join(", ") : top.headRefName;
+  cleanReviewDirs(f.cwd || process.cwd(), prNum);
   const notified = notifyOrchestrator(`READY ${ref} PR #${prNum} merged into ${target}.`);
   return { merged: Number(prNum), into: target, closed, ...(notified && { notifiedOrchestrator: true }) };
 }

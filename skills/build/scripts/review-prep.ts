@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "./lib/env.ts";
@@ -14,6 +14,17 @@ import {
   updateReceipt,
 } from "./lib/verify.ts";
 const MAX_BYTES = 7_000;
+export function cleanReviewDirs(root: string, pr?: string | number): string[] {
+  const prefix = `${basename(resolve(root))}-review-pr-${pr ? `${pr}-` : ""}`;
+  const removed: string[] = [];
+  for (const name of readdirSync(tmpdir())) {
+    if (!name.startsWith(prefix)) continue;
+    const p = join(tmpdir(), name);
+    rmSync(p, { recursive: true, force: true });
+    removed.push(p);
+  }
+  return removed;
+}
 type S = string;
 type Env = Record<S, S | undefined>;
 const bLen = (s: S) => Buffer.byteLength(s, "utf8");
@@ -109,6 +120,7 @@ export function prepareReview({
   const g = (a: S[]) => git(a, opts);
   const { nodeBin, runtimeBin } = resolveRuntimeBins(root, cfg);
   const prNum = Number(pr) > 0 ? String(pr) : "";
+  if (prNum) cleanReviewDirs(root, prNum);
   const dir = mkdtempSync(join(tmpdir(), `${basename(root)}-review-pr-${prNum || "branch"}-`));
   const diffRange = since ? `${since}..HEAD` : `origin/${base}...HEAD`;
   const diff = since

@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.62.0
+
+### Minor Changes
+
+- Add depth-N import-graph Mega Fan-Out (`fan-out.ts`, `--mode review` in `init/SKILL.md`) and 11 deterministic workflow scripts across `build`, `plan`, and `herdr`.
+
 ## 0.61.0
 
 ### Minor Changes
