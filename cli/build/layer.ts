@@ -107,7 +107,7 @@ async function closeTicket(t: number | null, pr: number | S, target: S): Promise
   return t;
 }
 
-function notifyOrchestrator(message: S): boolean {
+export function notifyOrchestrator(message: S): boolean {
   if (process.env.HERDR_ENV !== "1") return false;
   try {
     const [cDir, h] = [commonDir().trim(), (...a: S[]) => run("herdr", a)];
@@ -154,6 +154,41 @@ async function merge(num: S | undefined, f: Record<S, any>) {
   return { merged: Number(prNum), into: target, closed, ...(notified && { notifiedOrchestrator: true }) };
 }
 
+/**
+ * Computes the branch name for a ticket or stack layer.
+ *
+ * @example
+ * const name = layerBranchName({ ticket: 123, layer: 2, below: "feature/x-123-l1" });
+ */
+export function layerBranchName(opts: { ticket: number; layer?: number; below?: S; slug?: S }): S {
+  if (opts.layer && opts.layer > 1) {
+    if (opts.slug) return `feature/${opts.slug}-${opts.ticket}-l${opts.layer}`;
+    if (opts.below) {
+      const m = /^(.+)-l\d+$/.exec(opts.below);
+      return `${m ? m[1] : opts.below}-l${opts.layer}`;
+    }
+    return `feature/ticket-${opts.ticket}-l${opts.layer}`;
+  }
+  const base = opts.slug ? `feature/${opts.slug}-${opts.ticket}` : `feature/ticket-${opts.ticket}`;
+  return opts.layer === 1 ? `${base}-l1` : base;
+}
+
+function startLayer(f: Record<S, any>) {
+  const ticket = Number(f.ticket);
+  if (!Number.isInteger(ticket) || ticket <= 0) throw new Error("layer start requires a positive --ticket number");
+  const layerNum = f.layer ? Number(f.layer) : undefined;
+  if (layerNum !== undefined && (!Number.isInteger(layerNum) || layerNum <= 0)) {
+    throw new Error("layer start --layer must be a positive integer");
+  }
+  if (layerNum && layerNum > 1 && !f.below) throw new Error("layer start with --layer > 1 requires --below <branch>");
+  const startRef = layerNum && layerNum > 1 ? String(f.below) : String(f.base || "");
+  if (!startRef) throw new Error("layer start requires --base <branch> (or --below <branch> for L2+)");
+  const branch = layerBranchName({ ticket, layer: layerNum, below: f.below, slug: f.slug });
+  git(["fetch", "origin", startRef]);
+  git(["switch", "-c", branch, `origin/${startRef}`]);
+  return { branch, from: `origin/${startRef}`, ticket, ...(layerNum ? { layer: layerNum } : {}) };
+}
+
 const commonArgs = {
   cwd: { type: "string" as const, description: "Worktree directory" },
   base: { type: "string" as const, description: "Base branch name" },
@@ -169,8 +204,21 @@ const normFlags = (args: Record<string, any>) => {
 };
 
 export const command = {
-  meta: { name: "layer", description: "Publish, restack, merge PRs/stacks, and notify orchestrator" },
+  meta: { name: "layer", description: "Start, publish, restack, merge PRs/stacks, and notify orchestrator" },
   subCommands: {
+    start: {
+      meta: { name: "start", description: "Create a branch for a ticket or L2+ stack layer" },
+      args: {
+        ...commonArgs,
+        ticket: { type: "string" as const, required: true, description: "Ticket number" },
+        layer: { type: "string" as const, description: "Layer index in stack (1, 2, ...)" },
+        below: { type: "string" as const, description: "Base PR branch in stack (required for L2+)" },
+        slug: { type: "string" as const, description: "Optional branch slug" },
+      },
+      run({ args }: { args: Record<string, any> }) {
+        print(startLayer(normFlags(args)));
+      },
+    },
     publish: {
       meta: { name: "publish", description: "Push HEAD and create/update PR" },
       args: {
