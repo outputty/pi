@@ -808,7 +808,7 @@ describe("the build classifies a ticket", () => {
     );
     // `--help` on build scripts prints usage cleanly instead of crashing with ERR_PARSE_ARGS_UNKNOWN_OPTION.
     const helpOut = execFileSync("node", [join(BUILD, "layer.ts"), "--help"], { encoding: "utf8" });
-    assert.match(helpOut, /USAGE layer publish\|restack\|merge\|notify/);
+    assert.match(helpOut, /USAGE layer start\|publish\|restack\|merge\|notify/);
 
     const collapsedHigh = classifyIssue({
       ticket: 101,

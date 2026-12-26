@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.65.0
+
+### Minor Changes
+
+- Add `outputty build close-ticket`, `outputty build post-report`, `outputty build layer start`, and `review-prep --clean` subcommands and update `skills/build/` docs.
+
 ## 0.64.0
 
 ### Minor Changes

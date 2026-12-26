@@ -283,10 +283,11 @@ export const command = {
   meta: { name: "review-prep", description: "Prepare review diff bundle and preflight results" },
   args: {
     pr: { type: "string" as const, description: "Pull request number" },
-    ticket: { type: "string" as const, required: true, description: "Ticket number" },
+    ticket: { type: "string" as const, description: "Ticket number" },
     base: { type: "string" as const, description: "Base branch name" },
     feature: { type: "string" as const, description: "Feature branch alias for --base" },
     cwd: { type: "string" as const, description: "Worktree directory" },
+    clean: { type: "string" as const, description: "Remove temporary review directory and exit" },
     "todos-file": { type: "string" as const, description: "Exported todos markdown file" },
     todos: { type: "string" as const, description: "Alias for --todos-file" },
     since: { type: "string" as const, description: "Previous HEAD SHA for incremental diff" },
@@ -298,6 +299,13 @@ export const command = {
     },
   },
   async run({ args }: { args: Record<string, any> }) {
+    if (args.clean) {
+      const target = resolve(String(args.clean));
+      const existed = existsSync(target);
+      rmSync(target, { recursive: true, force: true });
+      print({ cleaned: target, removed: existed });
+      return;
+    }
     const base = args.base ?? args.feature;
     if (!args.ticket || !base)
       throw new Error("usage: outputty build review-prep --pr <n> --ticket <n> --base <branch>");

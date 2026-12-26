@@ -4,6 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { buildCloseComment, buildNotifyMessage, parseCloseReason } from "../cli/build/close-ticket.ts";
+import { layerBranchName } from "../cli/build/layer.ts";
+import { missingReportSections, validateReport } from "../cli/build/post-report.ts";
 import { cleanReviewDirs } from "../cli/build/review-prep.ts";
 import { archivePlan } from "../cli/plan/archive.ts";
 import { validateTicketDraft } from "../cli/plan/check-draft.ts";
@@ -130,12 +133,14 @@ test("all CLI entrypoints support --help (exit 0) and reject unknown flags (exit
     "cli/index.ts",
     "cli/build/base-verify.ts",
     "cli/build/classify.ts",
+    "cli/build/close-ticket.ts",
     "cli/build/commit.ts",
     "cli/build/exec.ts",
     "cli/build/file-followup.ts",
     "cli/build/layer.ts",
     "cli/build/ledger.ts",
     "cli/build/pick.ts",
+    "cli/build/post-report.ts",
     "cli/build/pr-draft.ts",
     "cli/build/review-prep.ts",
     "cli/build/rg-gate.ts",
@@ -174,4 +179,62 @@ test("cli/index.ts dispatches subcommands and preserves -- pass-through for buil
     encoding: "utf8",
   });
   assert.match(pass, /PASS_THROUGH/);
+});
+
+test("close-ticket helpers validate reasons and format comments and orchestrator messages", () => {
+  assert.equal(parseCloseReason("already-fixed"), "already-fixed");
+  assert.equal(parseCloseReason("deferred"), "deferred");
+  assert.equal(parseCloseReason("spec-conflict"), "spec-conflict");
+  assert.throws(() => parseCloseReason("invalid"), /invalid --reason/);
+
+  assert.match(
+    buildCloseComment({ reason: "already-fixed", base: "main", proof: "all green" }),
+    /Already fixed on main; verified on HEAD\.\n\nall green/,
+  );
+  assert.match(
+    buildCloseComment({ reason: "deferred", followup: 200, proof: "needs UX call" }),
+    /deferred blocker to #200 \(needs-planning\): needs UX call/,
+  );
+  assert.equal(
+    buildNotifyMessage({ ticket: 132, reason: "spec-conflict", why: "prd.md:12" }),
+    "NEEDS USER #132: premise conflicts with prd.md:12",
+  );
+});
+
+test("post-report validates all 6 required sections of tmp/report.md", () => {
+  const full = [
+    "- **PR**: https://github.com/o/r/pull/1",
+    "- **Criteria**: PASS",
+    "- **Review**: VERDICT: PASS",
+    "- **Delivered**: Shipped CLI commands",
+    "- **Inferences / follow-ups**: None",
+    "- **Skipped / unchecked**: None",
+  ].join("\n");
+  assert.deepEqual(missingReportSections(full), []);
+  assert.doesNotThrow(() => validateReport(full));
+
+  const partial = "- **PR**: #1\n- **Criteria**: PASS\n";
+  const missing = missingReportSections(partial);
+  assert.deepEqual(missing, ["Review", "Delivered", "Inferences / follow-ups", "Skipped / unchecked"]);
+  assert.throws(() => validateReport(partial), /report lacks required sections: Review/);
+});
+
+test("layerBranchName computes single-layer and L2+ stack branch names", () => {
+  assert.equal(layerBranchName({ ticket: 123, slug: "cli" }), "feature/cli-123");
+  assert.equal(layerBranchName({ ticket: 123, layer: 1, slug: "cli" }), "feature/cli-123-l1");
+  assert.equal(layerBranchName({ ticket: 123, layer: 2, below: "feature/x-123-l1" }), "feature/x-123-l2");
+  assert.equal(layerBranchName({ ticket: 123, layer: 3, slug: "x" }), "feature/x-123-l3");
+});
+
+test("review-prep --clean removes a temporary review directory without --ticket or --base", () => {
+  const dir = mkdtempSync(join(tmpdir(), "review-prep-clean-unit-"));
+  try {
+    const out = JSON.parse(
+      execFileSync("node", [join(ROOT, "cli/index.ts"), "build", "review-prep", "--clean", dir], { encoding: "utf8" }),
+    );
+    assert.equal(out.removed, true);
+    assert.equal(existsSync(dir), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
