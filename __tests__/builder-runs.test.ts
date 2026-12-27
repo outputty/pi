@@ -355,7 +355,7 @@ test("masked checks stay blocked and .pi/setup.json configures agent models, thi
     assert.match(String(revInput.prompt), /<repo_agent_rules>/);
     assert.match(String(revInput.prompt), /Cite file:line on every finding\./);
 
-    // Conflicting override against .pi/setup.json is refused cleanly.
+    // Conflicting override against .pi/setup.json is refused cleanly for reviewer/reviewer-neon, while scout allows overrides.
     assert.equal(
       isMismatchedSubagentOverride(
         "Agent",
@@ -363,6 +363,21 @@ test("masked checks stay blocked and .pi/setup.json configures agent models, thi
         repo,
       ),
       true,
+    );
+    assert.equal(
+      isMismatchedSubagentOverride("Agent", { subagent_type: "scout", model: "other/model", thinking: "high" }, repo),
+      false,
+    );
+    assert.equal(
+      await call(
+        { subagent_type: "scout", model: "other/model", thinking: "high", prompt: "Audit" },
+        "Agent",
+        "tc-scout-ok",
+        {
+          cwd: repo,
+        },
+      ),
+      undefined,
     );
     const conflict = await call(
       { subagent_type: "reviewer-neon", model: "wrong/model", thinking: "low" },

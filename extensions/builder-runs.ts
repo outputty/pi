@@ -231,7 +231,7 @@ const mismatch = (i: Rec, c: { model?: string; thinking?: string }) =>
   (["model", "thinking"] as const).some((k) => Boolean(c[k] && trim(i[k]) && trim(i[k]) !== c[k]));
 export function isMismatchedSubagentOverride(t: string, i: Rec, cwd?: string, s?: RepoSetup): boolean {
   const r = t === "Agent" && (cwd || s) ? trim(i.subagent_type) : "";
-  return Boolean(r && mismatch(i, resolveAgentConfig(s ?? loadRepoSetup(cwd!), r)));
+  return Boolean(r && r !== "scout" && mismatch(i, resolveAgentConfig(s ?? loadRepoSetup(cwd!), r)));
 }
 export const isRootFindCommand = (t: string, i: Rec): boolean =>
   bashSome(t, i, ({ cmd, args }) => {
@@ -489,7 +489,10 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       !s.pr &&
       tool === "github_ticket" &&
       /^(create|edit|batch)$/.test(String(i.action ?? ""));
-    const bad = cfg && mismatch(i, cfg) ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}` : "";
+    const bad =
+      cfg && role !== "scout" && mismatch(i, cfg)
+        ? `Refused: ${role} uses ${cfg.model ?? ""}/${cfg.thinking ?? ""}`
+        : "";
     const refusal =
       (s.build && !hasPreflightPlan && codeEdit && PREFLIGHT_REQUIRED_REFUSED) ||
       (s.build && t.s === 0 && codeEdit && LAYER_NEEDS_STEPS_REFUSED) ||

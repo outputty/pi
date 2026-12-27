@@ -12,7 +12,7 @@ export const DEFAULT_TS_EXTENSIONS: readonly string[] = [".ts", ".tsx", ".mts", 
 const SHELL_META = /[|&;<>()`$]/;
 const RESERVED = new Set(["rules", "oracleMaxRulings"]);
 const ALIAS_STR =
-  "reviewer-neon:reviewerHeavy builderFast:builder-fast builder:build planner:plan researcher:research proto:prototype classifier:classify oracle:autoReplan";
+  "reviewer-neon:reviewerHeavy builderFast:builder-fast builder:build planner:plan researcher:research scout:researcher proto:prototype classifier:classify oracle:autoReplan";
 const ALIASES: Record<string, string> = Object.fromEntries(ALIAS_STR.split(" ").map((p) => p.split(":")));
 type S = string;
 type Dict = Record<S, any>;
