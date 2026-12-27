@@ -7,7 +7,7 @@ Iterative, breadth-first + depth-first codebase/topic investigation where each l
 The user controls depth, model, effort (`thinking`), and traversal scope:
 
 - **Depth (`levels`)**: defaults to `2` levels (user can increase or decrease at any time, including mid-run between levels).
-- **Model & effort**: defaults to `hydrogen` on `medium` (user can override anytime; `.pi/setup.json` `models.researcher` / `models.thinking.researcher` applies when not overridden).
+- **Model & effort**: reads `.pi/setup.json` (`models.researcher` / `models.thinking.researcher`, or role-specific `agents.<role>`) when configured, otherwise inherits the active session model (user can override anytime with `--model` / `--thinking`).
 - **Traversal (`import-graph` vs `--horizontal`)**: defaults to **`import-graph`** — never sweep the entire codebase. Level 1 is scoped to `--base <branch>` `git diff` / `--scope` paths, and each next level (`k+1`) expands strictly by **bidirectional code dependencies** (`imports` + `importedBy` of the surfaced files/functions). Every subagent receives `repoStructure` and strict `allowedPaths` and must not inspect files outside them. Horizontal sweeps (`--horizontal`) are **opt-in only** when the user explicitly requests them.
 
 ## When to call `outputty research fan-out`
@@ -28,7 +28,7 @@ Use `outputty research fan-out` (or `node cli/index.ts research fan-out` inside 
 
 ## Worked example (4-level mega fan-out)
 
-From a real architecture planning session (`depth: 4`, `hydrogen` / `medium`):
+From a real architecture planning session (`depth: 4`, `medium` thinking):
 
 ```text
 Level 1 (5 base sweeps)

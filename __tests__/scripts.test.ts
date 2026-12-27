@@ -60,8 +60,14 @@ describe("the herdr session script starts each case by its rules without hardcod
     assert.equal(startedPlan.kind, "pi");
     assert.equal(startedPlan.name, "plan-1769");
     assert.equal(startedPlan.worktree, "plan-1769");
-    assert.deepEqual(startedPlan.args, ["--name", "plan-1769"]);
+    assert.deepEqual(startedPlan.args, ["--name", "plan-1769", "--model", "helium"]);
     assert.equal(startedPlan.prompt, "/skill:plan 1769 Why: a ruling is open. What: decide it.");
+
+    const lib = await load(join(HERDR, "lib/plan-session.ts"));
+    assert.deepEqual(
+      lib.piArgs(lib.planSession({ case: "plan", ticket: "1769", why: "a", what: "b" }, "shop", [], {})),
+      ["--name", "plan-1769"],
+    );
 
     const emptyDir = mkdtempSync(join(tmpdir(), "empty-ticket-"));
     writeFileSync(join(emptyDir, "t.json"), JSON.stringify({ title: "T", body: "", comments: [] }));
@@ -87,7 +93,6 @@ describe("the herdr session script starts each case by its rules without hardcod
     assert.equal(startedBuild.prompt, "/skill:build 5 Feature branch: feature/x GO-AHEAD feature/x");
 
     // Repo .pi/setup.json configures per-role models and thinking cleanly via planSession + setup.ts.
-    const lib = await load(join(HERDR, "lib/plan-session.ts"));
     const setup = {
       models: {
         orchestrator: "openai/gpt-5-mini",
@@ -158,7 +163,14 @@ describe("the herdr session script starts each case by its rules without hardcod
     const started = session(["plan", "--ticket", "2145", "--fork", "/runs/planner/session.jsonl", "--agents", "x"]);
     assert.equal(started.name, "plan-2145");
     assert.equal(started.placement, "tab");
-    assert.deepEqual(started.args, ["--name", "plan-2145", "--fork", "/runs/planner/session.jsonl"]);
+    assert.deepEqual(started.args, [
+      "--name",
+      "plan-2145",
+      "--model",
+      "helium",
+      "--fork",
+      "/runs/planner/session.jsonl",
+    ]);
     assert.equal(started.prompt, "/skill:plan 2145 resume");
   });
 

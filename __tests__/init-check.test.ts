@@ -46,12 +46,19 @@ describe("init's check script reports machine and pi config cleanly without hard
       assert.equal(subagents.backgroundByDefault, true);
       assert.equal(subagents.widgetMode, "all");
 
-      // With no models in .pi/setup.json, no fixed Gemini model check is forced.
-      const vanilla = orchestrateInitCheck({ agentDir, cwd: ROOT, runner });
-      assert.deepEqual(
-        vanilla.machine.map((m) => m.check),
-        ["pi package @outputty/pi", "herdr pi integration"],
-      );
+      // With no models in .pi/setup.json, no fixed model check is forced.
+      const vanillaDir = mkdtempSync(join(tmpdir(), "outputty-vanilla-"));
+      try {
+        mkdirSync(join(vanillaDir, ".pi"), { recursive: true });
+        writeFileSync(join(vanillaDir, ".pi", "setup.json"), JSON.stringify({ models: {} }));
+        const vanilla = orchestrateInitCheck({ agentDir, cwd: vanillaDir, runner });
+        assert.deepEqual(
+          vanilla.machine.map((m) => m.check),
+          ["pi package @outputty/pi", "herdr pi integration"],
+        );
+      } finally {
+        rmSync(vanillaDir, { recursive: true, force: true });
+      }
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
       rmSync(repoDir, { recursive: true, force: true });

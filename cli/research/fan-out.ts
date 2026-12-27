@@ -9,6 +9,7 @@ import picomatch from "picomatch";
 import { globSync } from "tinyglobby";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { writeJsonAtomic } from "../lib/fs.ts";
+import { loadRepoSetup, resolveAgentConfig } from "../lib/setup.ts";
 
 await initLexer;
 
@@ -35,8 +36,8 @@ export interface SurfacedTarget {
 
 export interface AgentSpec {
   subagent_type: FanOutAgentType;
-  model: string;
-  thinking: string;
+  model?: string;
+  thinking?: string;
   name: string;
   description: string;
   allowedPaths: string[];
@@ -80,8 +81,6 @@ export interface AdvanceItem {
 }
 
 const DEFAULT_DEPTH = 2;
-const DEFAULT_MODEL = "hydrogen";
-const DEFAULT_THINKING = "medium";
 const CODE_EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const TS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const SKIP_DIRS = ["node_modules", ".git", ".worktrees", "dist", "build", "coverage", "tmp"];
@@ -313,8 +312,8 @@ function makeNode(
     status: "pending",
     agent: {
       subagent_type: agentType,
-      model,
-      thinking,
+      ...(model ? { model } : {}),
+      ...(thinking ? { thinking } : {}),
       name: `${id.toLowerCase()}-${slug}`,
       description: `${id}: ${target.title}`.slice(0, 48),
       allowedPaths: target.allowedPaths,
@@ -374,9 +373,13 @@ export function initFanOut(opts: {
   const agentType: FanOutAgentType = opts.agentType ?? (mode === "review" ? "reviewer" : "scout");
   const traversal: FanOutTraversal = opts.horizontal ? "horizontal" : "import-graph";
   const repoStructure = summarizeRepoStructure(cwd);
+  const setup = loadRepoSetup(cwd);
+  const agentCfg = resolveAgentConfig(setup, agentType);
+  const roleCfg = resolveAgentConfig(setup, mode === "review" ? "reviewer" : "researcher");
+  const researcherCfg = resolveAgentConfig(setup, "researcher");
   const depth = opts.depth ?? DEFAULT_DEPTH;
-  const model = opts.model || DEFAULT_MODEL;
-  const thinking = opts.thinking || DEFAULT_THINKING;
+  const model = opts.model ?? (agentCfg.model || roleCfg.model || researcherCfg.model || "");
+  const thinking = opts.thinking ?? (agentCfg.thinking || roleCfg.thinking || researcherCfg.thinking || "");
   const codeFiles = listCodeFiles(cwd);
   const defaultPaths = opts.scopes?.length ? expandAllowedPaths(cwd, opts.scopes, codeFiles) : diffFiles;
 
@@ -435,8 +438,10 @@ export function configFanOut(
   let updatedPending = 0;
   for (const n of state.nodes) {
     if (n.status === "pending") {
-      n.agent.model = state.model;
-      n.agent.thinking = state.thinking;
+      if (state.model) n.agent.model = state.model;
+      else delete n.agent.model;
+      if (state.thinking) n.agent.thinking = state.thinking;
+      else delete n.agent.thinking;
       updatedPending++;
     }
   }

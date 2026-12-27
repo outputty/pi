@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.66.1
+
+### Patch Changes
+
+- Read fan-out model and thinking defaults from `.pi/setup.json` (`models.researcher` / `agents.<role>`) and configure `planner` and `researcher` models in `.pi/setup.json`.
+
 ## 0.66.0
 
 ### Minor Changes

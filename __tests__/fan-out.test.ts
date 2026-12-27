@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -9,22 +9,40 @@ import { advanceFanOut, configFanOut, initFanOut } from "../cli/research/fan-out
 const ROOT = resolve(import.meta.dirname, "..");
 const SCRIPT = join(ROOT, "cli/research/fan-out.ts");
 
-test("fan-out.ts defaults to depth 2, hydrogen/medium, deduplicates across levels, and stops on depth or convergence", () => {
+test("fan-out.ts is model-agnostic by default, reads .pi/setup.json models, deduplicates across levels, and stops on convergence", () => {
   const dir = mkdtempSync(join(tmpdir(), "fan-out-"));
   const statePath = join(dir, "state.json");
   try {
+    const agnostic = initFanOut({
+      statePath,
+      cwd: dir,
+      topic: "Agnostic",
+      axes: ["Axis A"],
+    });
+    assert.equal(agnostic.model, "");
+    assert.equal(agnostic.thinking, "");
+    assert.equal("model" in agnostic.agents[0]!, false);
+    assert.equal("thinking" in agnostic.agents[0]!, false);
+
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    writeFileSync(
+      join(dir, ".pi/setup.json"),
+      JSON.stringify({ models: { researcher: "helium", thinking: { researcher: "medium" } } }),
+    );
     const init = initFanOut({
       statePath,
+      cwd: dir,
       topic: "Builder architecture",
       axes: ["DAG leaks", "Proxy casts"],
     });
     assert.equal(init.level, 1);
     assert.equal(init.depth, 2);
-    assert.equal(init.model, "hydrogen");
+    assert.equal(init.model, "helium");
     assert.equal(init.thinking, "medium");
     assert.equal(init.agents.length, 2);
     assert.equal(init.agents[0]?.subagent_type, "scout");
-    assert.equal(init.agents[0]?.model, "hydrogen");
+    assert.equal(init.agents[0]?.model, "helium");
+    assert.equal(init.agents[0]?.thinking, "medium");
     assert.equal(init.agents[0]?.thinking, "medium");
 
     const cfg = configFanOut(statePath, { depth: 3, model: "neon", thinking: "high" });

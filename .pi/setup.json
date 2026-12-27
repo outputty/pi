@@ -26,7 +26,13 @@
     "command": ["tsc", "--lsp", "--stdio"],
     "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
   },
-  "models": {},
+  "models": {
+    "planner": "helium",
+    "researcher": "helium",
+    "thinking": {
+      "researcher": "medium"
+    }
+  },
   "agents": {
     "rules": []
   }
