@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.66.2
+
+### Patch Changes
+
+- Allow `scout` model/thinking overrides (while keeping `.pi/setup.json` defaults) and auto-notify `<repo>-orchestrator` on `github_pr_stack` `merge` with unnamed-pane fallback.
+
 ## 0.66.1
 
 ### Patch Changes
