@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { notifyOrchestratorFor } from "../../cli/lib/notify.ts";
 import { OUTPUTTY_EVENTS, type OutputtyDeps } from "../lib/deps.ts";
 import { createGithubPort } from "./client.ts";
 import { runGithubPrStack, type GithubPrStackParams } from "./pr-stack.ts";
@@ -137,6 +138,14 @@ export function attachGithub(pi: ExtensionAPI, deps: OutputtyDeps): void {
       try {
         const ghCtx = await github.resolve(cwd);
         const result = await runGithubPrStack(ghCtx, params);
+        if (params.action === "merge") {
+          const closed = Array.isArray(result.closed) ? (result.closed as number[]) : [];
+          const target = String(result.into ?? params.into ?? "");
+          const ref = closed.length ? closed.map((n) => `#${n}`).join(", ") : `PR #${result.merged}`;
+          if (notifyOrchestratorFor(cwd, `READY ${ref} PR #${result.merged} merged into ${target}.`)) {
+            result.notifiedOrchestrator = true;
+          }
+        }
         deps.bus.emit(OUTPUTTY_EVENTS.GITHUB_ACTION, {
           tool: GITHUB_PR_STACK_TOOL_NAME,
           action: params.action,

@@ -6,6 +6,7 @@ import { createGithubPort } from "../../extensions/github/client.ts";
 import { chainFrom, restackPlan } from "../../extensions/github/pr-chain.ts";
 import { listOpenPrs, runGithubPrStack } from "../../extensions/github/pr-stack.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
+import { notifyOrchestratorFor } from "../lib/notify.ts";
 import { readJsonOptional } from "../lib/setup.ts";
 import { commonDir, git, porcelainPath, run } from "../lib/shell.ts";
 import { closingTickets } from "./lib/ticket-body.ts";
@@ -108,25 +109,7 @@ async function closeTicket(t: number | null, pr: number | S, target: S): Promise
 }
 
 export function notifyOrchestrator(message: S): boolean {
-  if (process.env.HERDR_ENV !== "1") return false;
-  try {
-    const [cDir, h] = [commonDir().trim(), (...a: S[]) => run("herdr", a)];
-    const expected = `${basename(dirname(cDir))}-orchestrator`;
-    const list: any[] = JSON.parse(h("agent", "list")).result?.agents ?? [];
-    const ws = process.env.HERDR_WORKSPACE_ID;
-    const inWs = list.filter((a) => !ws || a.workspace_id === ws);
-    let target = inWs.find((a) => a.name === expected)?.pane_id;
-    const ptr = target ? null : readJsonOptional(join(cDir, "outputty-feed/orchestrator.json"));
-    const hit = ptr?.paneId ? inWs.find((a) => a.pane_id === ptr.paneId) : undefined;
-    if (hit?.pane_id) target = hit.pane_id;
-    if (hit?.pane_id && (!hit.name || hit.name === "<unnamed>"))
-      try {
-        h("agent", "rename", hit.pane_id, expected);
-      } catch {}
-    return target ? (h("agent", "prompt", target, message), true) : false;
-  } catch {
-    return false;
-  }
+  return notifyOrchestratorFor(process.cwd(), message);
 }
 async function merge(num: S | undefined, f: Record<S, any>) {
   const cwd = f.cwd || process.cwd();

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createGithubPort } from "../../extensions/github/client.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
+import { notifyOrchestratorFor } from "../lib/notify.ts";
 import { commonDir, run } from "../lib/shell.ts";
 
 type ListedAgent = { name: string; pane_id?: string; cwd?: string; agent_status?: string; workspace_id?: string };
@@ -103,20 +104,16 @@ export async function notifyFleet(opts: {
       body: readFileSync(resolve(root, opts.commentFile), "utf8"),
     });
   }
-  let target = opts.target;
-  if (!target) {
+  if (opts.target) {
+    let sent = false;
     try {
-      const ptr = JSON.parse(readFileSync(join(cDir, "outputty-feed/orchestrator.json"), "utf8"));
-      target = ptr.name;
-    } catch {
-      target = `${basename(dirname(cDir))}-orchestrator`;
-    }
+      run("herdr", ["agent", "prompt", opts.target, opts.message], { cwd: root });
+      sent = true;
+    } catch {}
+    return { target: opts.target, sent };
   }
-  let sent = false;
-  try {
-    run("herdr", ["agent", "prompt", target!, opts.message], { cwd: root });
-    sent = true;
-  } catch {}
+  const target = `${basename(dirname(cDir))}-orchestrator`;
+  const sent = notifyOrchestratorFor(root, opts.message);
   return { target, sent };
 }
 
