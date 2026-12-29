@@ -89,7 +89,7 @@ export const readOptionAnswer = (n: number, r: string, m = /^([a-z])(?:\s+([\s\S
   return m && option >= 0 && option < n ? { option, notes: (m[2] ?? "").trim() } : undefined;
 };
 export const formatOpenQuestionsSystemPrompt = (openCount: number, codesLabel: string): string =>
-  `## Open Board Questions\n${openCount} open question(s) (${codesLabel}) are on the piqado board. You decide how to handle them (inspect, discuss with the user, answer, revise, or drop via piqado) and whether any question affects your next step — open questions never block tools.`;
+  `## Open Board Questions\n${openCount} open question(s) (${codesLabel}) are on the piqado board. Whenever the user answers or settles an open question in chat, immediately call mcp__piqado__answer_question (code, answer, notes?) to record it on the board; whenever a decision or pivot supersedes an open question, immediately call mcp__piqado__drop_question (code, why) to remove it (or mcp__piqado__revise_question if wording/options changed). Open questions never block tools.`;
 export function extractSessionContext({ entries: es, model, availableModels }: CtxIn): SessionContextPayload {
   const p = (e: ContextBranchEntry) => extractText(e.message?.content).trim().slice(0, 4000);
   const f = (r: string) => es.flatMap((e) => (e.type === "message" && e.message?.role === r && p(e) ? [p(e)] : []));

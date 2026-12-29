@@ -85,6 +85,7 @@ export const command = {
       meta: { name: "validate", description: "Validate PR draft against template rules" },
       args: {
         ...cwdArg,
+        ticket: { type: "string" as const, description: "Ticket number (optional)" },
         file: { type: "string" as const, description: "PR draft file path" },
         out: { type: "string" as const, description: "Fallback PR draft file path" },
       },

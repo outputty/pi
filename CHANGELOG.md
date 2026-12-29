@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.67.0
+
+### Minor Changes
+
+- Formalize ISO 24495-1:2023 plain language and ASD-STE100 technical English rules, add two-pass documentation and justifying-example docstring standards, sync chat answers (`mcp__piqado__answer_question`) and superseded questions (`mcp__piqado__drop_question`) on the `piqado` board, and fix laygo builder inefficiencies (`bin/outputty` PATH shim, ref-aware `.pi/setup.json` loading in `herdr session`, pnpm workspace `node_modules` worktree linking, `--ticket` on `pr-draft validate`, unparked queue refresh, and `builder-runs` todo state restoration).
+
 ## 0.66.2
 
 ### Patch Changes

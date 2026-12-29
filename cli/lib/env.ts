@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { coerce, rcompare, type SemVer } from "semver";
 import { globSync } from "tinyglobby";
 import { readJsonOptional } from "./fs.ts";
@@ -11,6 +12,7 @@ export { discoverRepoCodingSkills };
 
 type Env = Record<string, string | undefined>;
 const DEFAULT_BAR = ["code.md", "principles.md", "AGENTS.md", "prd.md", "trd.md", "glossary.md"];
+const OUTPUTTY_BIN = join(dirname(fileURLToPath(import.meta.url)), "../../bin");
 
 /**
  * Extracts Vitest project names from repository `vitest.config.*` files.
@@ -128,7 +130,13 @@ export function buildChildEnv(dir: string, base: Env = process.env, home = homed
   const s = "/node_modules/corepack/shims";
   const pDirs = [join(home, ".local/share/pnpm"), `/usr/lib${s}`, `/usr/local/lib${s}`];
   const pnpm = nodeBin && existsSync(join(nodeBin, "pnpm")) ? null : pDirs.find((d) => existsSync(join(d, "pnpm")));
-  const prefix = [...pre, ...(nodeBin ? [nodeBin] : []), ...(pnpm ? [pnpm] : [])];
+  const outputtyBin = existsSync(join(OUTPUTTY_BIN, "outputty")) ? OUTPUTTY_BIN : null;
+  const prefix = [
+    ...pre,
+    ...(nodeBin ? [nodeBin] : []),
+    ...(pnpm ? [pnpm] : []),
+    ...(outputtyBin ? [outputtyBin] : []),
+  ];
   const rest = String(base.PATH || "").split(":");
   return {
     ...base,

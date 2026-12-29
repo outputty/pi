@@ -5,7 +5,7 @@ description: 'Writes, rewrites or simplifies a README or doc, de-slops one, and 
 
 # Write docs the reader needs
 
-Every doc serves one Diátaxis reader need, and every claim rests on code.
+Every doc serves one Diátaxis reader need, and every claim rests on code. Write all human-readable text (READMEs, guides, explanations) in **ISO 24495-1:2023** (Plain language), and write technical sections and code comments in **ASD-STE100** (Simplified Technical English).
 
 ## 1. Classify by the compass first
 
@@ -24,11 +24,12 @@ Every doc serves one Diátaxis reader need, and every claim rests on code.
 - Give each env var or flag its own bullet (default + required/optional); use numbered lists for linear steps; keep in-repo links relative and move deep material to a linked doc.
 - Draw inline Mermaid (or XML-validated SVG in `README.md`/PR bodies only) for 3+ interacting parts, boundary flows, state machines, or decision trees.
 
-## 3. De-slop against the code
+## 3. Code-first pass, then spec check & de-slop
 
-**Read the code before the prose. Cut every line the code or reader does not need.**
+**Document what the code actually does first. Compare against specs second. Cut every line the code or reader does not need.**
 
-- Read exported types, public methods, and one working example per capability first.
+- **Pass 1 (code only)**: read exported types, public methods, and one working example per capability without reading `prd.md`, `trd.md`, or `code.md`, and draft the doc strictly from what the code does today.
+- **Pass 2 (spec alignment)**: once Pass 1 is complete, compare the doc against `prd.md`, `trd.md`, and `code.md` to surface any code-vs-spec drift instead of silently documenting unbuilt intent.
 - Flag examples that fail to compile, stale claims, sentences restating code, and mannered filler (hollow superlatives, value claims, consultant register) - cut them all.
 - Reorder into the README spine only when nothing is lost; ask before deleting sections with no home; move misplaced sentences to their proper kind and leave a link.
 - Run every `<!-- compiles -->` example in the project's runner and fix any failure before shipping.

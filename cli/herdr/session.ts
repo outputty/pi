@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /** Starts a pi session in Herdr for one case: build, orchestrator, research, plan, or proto. */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { createGithubPort } from "../../extensions/github/client.ts";
 import { runGithubTicket } from "../../extensions/github/tickets.ts";
@@ -23,6 +25,27 @@ function findPaneId(reply: any, key: string, except = ""): string {
   return pane;
 }
 
+function loadSessionSetup(mainCheckout: string, ref?: string) {
+  const cleanRef = ref?.trim();
+  if (!cleanRef) return loadRepoSetup(mainCheckout);
+  const candidates = cleanRef.startsWith("origin/") ? [cleanRef] : [`origin/${cleanRef}`, cleanRef];
+  for (const candidate of candidates) {
+    const res = spawnSync("git", ["show", `${candidate}:.pi/setup.json`], { cwd: mainCheckout, encoding: "utf8" });
+    if (res.status !== 0 || !res.stdout.trim()) continue;
+    const dir = mkdtempSync(join(tmpdir(), "outputty-setup-"));
+    try {
+      mkdirSync(join(dir, ".pi"), { recursive: true });
+      writeFileSync(join(dir, ".pi", "setup.json"), res.stdout);
+      const localPath = join(mainCheckout, ".pi", "setup.local.json");
+      if (existsSync(localPath)) copyFileSync(localPath, join(dir, ".pi", "setup.local.json"));
+      return loadRepoSetup(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  return loadRepoSetup(mainCheckout);
+}
+
 /**
  * Plans and launches (or dry-runs) a pi session in Herdr.
  *
@@ -41,7 +64,8 @@ export async function orchestrateSession(values: Record<string, any>): Promise<v
     if (cached) request.complexity = cached;
   }
   const mainCheckout = dirname(commonDir);
-  const [repo, setup] = [values.repo || basename(mainCheckout), loadRepoSetup(mainCheckout)];
+  const setupRef = request.base || (request.case === "build" && request.feature ? request.feature : undefined);
+  const [repo, setup] = [values.repo || basename(mainCheckout), loadSessionSetup(mainCheckout, setupRef)];
   const [inHerdr, wsId, expectedOrch] = [
     process.env.HERDR_ENV === "1",
     process.env.HERDR_WORKSPACE_ID,

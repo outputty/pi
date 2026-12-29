@@ -65,7 +65,7 @@ const BUILD_AUTOMATION = `<build_automation>
 - Treat EVERY ticket as a **clean-slate rewrite** against fresh specs: read \`tmp/build-brief-<n>.md\` from \`unwrap.ts\` and run its \`First Read\` \`codemode\` block to read the ticket and fresh \`prd.md\`/\`trd.md\`/\`glossary.md\`/\`code.md\` on live \`origin/<base>\`.
 - **Obsolete / Spec-Conflict Gate first**: if the problem is already fixed on Base, prove positive + negative outcomes pass on Base, comment proof, \`github_ticket({ action: "close", number: <n> })\`, notify orchestrator, and emit \`VERDICT: CLOSED\`. If the ticket's premise contradicts current \`prd.md\`/\`trd.md\`/\`glossary.md\`, quote exact \`spec:line\`, raise to the user (\`mcp__piqado__ask\` + \`github_ticket({ action: "halt", number: <n>, why, what })\` + notify orchestrator), and stop with \`VERDICT: NEEDS-USER\` (zero code edits).
 - **Build Pre-flight before editing repo files**: inspect live code via \`lsp\`/\`codemode\`, write \`tmp/preflight-plan.md\` (spec alignment, rewrite design, full deletion inventory, verification plan) and \`tmp/review-verify.mjs\` (runnable positive + negative \`test ! -e\` / repo-wide \`rg = 0\` / positive caller checks), and run \`node tmp/review-verify.mjs\` on untouched Base to prove it FAILS before touching repo files.
-- Create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\`, **implement and fix EVERY step directly in this session's warm worktree context** (never delegate coding or fixes to \`general-purpose\` or \`builder\` subagents), then validate with independent read-only \`reviewer\` subagents (\`<= 3\` grouped axes on round 1; reserve \`reviewer-neon\` for \`complexity: high\`, stacked PRs, or escalations). Add EVERY surviving feedback item as an atomic \`kind: "fix"\` todo, fix it directly here, append its check to \`tmp/review-verify.mjs\`, run \`review-prep.ts --since <prev-headSha>\`, and re-validate with **1-2 scoped \`reviewer\`s** on only the cited fixes + incremental diff until \`VERDICT: PASS\`.
+- **Create atomic step todos before the first repo edit**: immediately after Pre-flight, create atomic \`kind: "step"\` todos in \`mcp__piqado__todo_manage\` (one concern per subject - no comma-separated lists, each with a concrete DoD), **implement and fix EVERY step directly in this session's warm worktree context** (never delegate coding or fixes to \`general-purpose\` or \`builder\` subagents), then validate with independent read-only \`reviewer\` subagents (\`<= 3\` grouped axes on round 1; reserve \`reviewer-neon\` for \`complexity: high\`, stacked PRs, or escalations). Add EVERY surviving feedback item as an atomic \`kind: "fix"\` todo, fix it directly here, append its check to \`tmp/review-verify.mjs\`, run \`review-prep.ts --since <prev-headSha>\`, and re-validate with **1-2 scoped \`reviewer\`s** on only the cited fixes + incremental diff until \`VERDICT: PASS\`.
 - Trust live LSP/Oxlint diagnostics attached to \`edit\`/\`write\` during micro-edits; run targeted step tests per step and full \`step-check.ts --typecheck\` once per layer before publish/review.
 - Never game LOC caps by stripping TSDocs/docstrings or cosmetically renaming helpers instead of inlining/deleting them. For any update, refactor, or deletion, explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`).
 - Batch truncated \`get_subagent_result\` fetches in one \`codemode\` \`Promise.allSettled\` turn; skip \`get_subagent_result\` when \`<task-notification>\` is untruncated.
@@ -77,6 +77,7 @@ const PLAN_AUTOMATION = `<plan_automation>
 - Record the challenge rounds and Depth Ladder (\`deletion -> simplification -> addition\`) under \`## Problem Depth\` in \`plans/<slug>.md\` BEFORE providing the user scope/depth options; never pitch a surface addition without exhausting deletion and simplification first. Step 0's depth subagent (and any resumed run) does not satisfy Step 8's fresh post-draft adversarial ticket review.
 - Draft every ticket as a **rewrite-first behavioral contract** (never a draft-time patch): include concrete user-facing desired-state examples under \`## Solution\`, positive + negative conceptual \`### Outcomes\`, and coarse \`Area:\` + \`Base:\` under \`## Next\` — zero \`Files:\`, zero \`Drafted against:\`, zero draft-time shell greps, and zero \`tmp/base-check\`.
 - **Rewriting other tickets during planning (1 subagent per ticket)**: whenever planning requires rewriting, auditing, or updating other existing tickets, spawn **one dedicated subagent per ticket** in parallel (never rewrite multiple tickets in one monolithic script in the main session). After a fresh adversarial reviewer validates the drafted \`tmp/\` files, apply edits via \`github_ticket({ action: "batch", operations: [...] })\` (or \`github_ticket({ action: "edit", ... })\`), which auto-syncs \`ready\` / \`needs-planning\` labels from \`## Assumptions\`.
+- **Sync \`piqado\` board questions from chat**: when the user answers or settles an open question in chat, immediately call \`mcp__piqado__answer_question({ code, answer, notes? })\`; when an answer, Socratic re-open, or pivot supersedes an open question, immediately call \`mcp__piqado__drop_question({ code, why })\` (or \`mcp__piqado__revise_question\` if options changed).
 </plan_automation>`;
 const trim = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const isStatic = (v: string) => !/^[$~]|[*?[\]]/.test(v);
@@ -259,7 +260,8 @@ export function injectRepoPathIntoCommand(i: Rec, cwd?: string, load: (d: string
   if (!cwd || !cmd.trim()) return;
   const root = repoRootOf(cmd, cwd);
   const hasRepo = [".nvmrc", ".pi/setup.json", "node_modules/.bin"].some((f) => existsSync(join(root, f)));
-  const p = hasRepo ? buildChildEnv(root, { PATH: "" }, undefined, load(root)).PATH : "";
+  const needsPath = hasRepo || /\boutputty\b/.test(cmd);
+  const p = needsPath ? buildChildEnv(root, { PATH: "" }, undefined, load(root)).PATH : "";
   const needsPnpmEnv = hasRepo || /\b(pnpm|corepack)\b/.test(cmd);
   const v = "pnpm_config_verify_deps_before_run";
   const vars = [
@@ -390,6 +392,21 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
         for (const p of m.content) {
           if (sh.isRecord(p) && p.type === "toolCall" && typeof p.name === "string" && sh.isRecord(p.arguments)) {
             applyPlanTool(p.name, p.arguments, ctx?.cwd);
+            if (
+              /^(todo|mcp__piqado__todo_manage)$/.test(p.name) &&
+              trim(p.arguments.action).toLowerCase() === "create"
+            ) {
+              for (const x of walkTodos(p.arguments, TODO_K, false)) {
+                const k = trim(x.kind).toLowerCase();
+                if (k === "step" || k === "fix") t.s++;
+              }
+            }
+            if (
+              /^(edit|write)$/.test(p.name) &&
+              /(^|[\\/])tmp[\\/]preflight-plan\.md$/i.test(String(p.arguments.path ?? ""))
+            ) {
+              t.pf = true;
+            }
           }
         }
       }
@@ -415,8 +432,8 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       cmp: false,
       str: 0,
     }),
-      syncFromBranch(ctx),
-      resetT());
+      resetT(),
+      syncFromBranch(ctx));
   });
   pi.on("session_compact", (_e, ctx) => {
     if (sh.isBuildSessionName(sname(ctx))) s.build = true;
@@ -453,12 +470,11 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       const ks = act === "create" ? walkTodos(i, TODO_K, false).map((x) => trim(x.kind).toLowerCase()) : [];
       ks.forEach((k) => (k === "layer" ? t.l++ : (k === "step" || k === "fix") && t.s++));
     }
-    if (
-      s.build &&
-      tool === "codemode" &&
-      /todo_manage[\s\S]*["'](?:update|delete|clear)["']/i.test(String(i.code ?? ""))
-    )
-      ((t.td = false), (t.u += 1));
+    if (s.build && tool === "codemode") {
+      const code = String(i.code ?? "");
+      if (/todo_manage[\s\S]*["'](?:update|delete|clear)["']/i.test(code)) ((t.td = false), (t.u += 1));
+      if (/todo_manage[\s\S]*["']create["'][\s\S]*["'](?:step|fix)["']/i.test(code)) t.s += 1;
+    }
     const editPath = String(i.path ?? "");
     const preflightEdit =
       (/^(edit|write)$/.test(tool) && /(^|[\\/])tmp[\\/]preflight-plan\.md$/i.test(editPath)) ||

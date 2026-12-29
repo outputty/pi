@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import { buildCloseComment, buildNotifyMessage, parseCloseReason } from "../cli/
 import { layerBranchName } from "../cli/build/layer.ts";
 import { missingReportSections, validateReport } from "../cli/build/post-report.ts";
 import { cleanReviewDirs } from "../cli/build/review-prep.ts";
+import { linkWorktreeEntries } from "../cli/lib/fs.ts";
 import { archivePlan } from "../cli/plan/archive.ts";
 import { validateTicketDraft } from "../cli/plan/check-draft.ts";
 
@@ -236,5 +237,27 @@ test("review-prep --clean removes a temporary review directory without --ticket 
     assert.equal(existsSync(dir), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("linkWorktreeEntries strips trailing slashes when symlinking pnpm workspace node_modules", () => {
+  const src = mkdtempSync(join(tmpdir(), "wt-link-src-"));
+  const dst = mkdtempSync(join(tmpdir(), "wt-link-dst-"));
+  try {
+    writeFileSync(join(src, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    mkdirSync(join(src, "node_modules"), { recursive: true });
+    mkdirSync(join(src, "packages/core/node_modules"), { recursive: true });
+    mkdirSync(join(dst, "packages/core"), { recursive: true });
+
+    const excluded: string[] = [];
+    const linked = linkWorktreeEntries(src, dst, ["node_modules"], { exclude: (_d, e) => excluded.push(e) });
+
+    assert.deepEqual(linked, ["node_modules", "packages/core/node_modules"]);
+    assert.deepEqual(excluded, ["node_modules", "packages/core/node_modules"]);
+    assert.equal(lstatSync(join(dst, "node_modules")).isSymbolicLink(), true);
+    assert.equal(lstatSync(join(dst, "packages/core/node_modules")).isSymbolicLink(), true);
+  } finally {
+    rmSync(src, { recursive: true, force: true });
+    rmSync(dst, { recursive: true, force: true });
   }
 });

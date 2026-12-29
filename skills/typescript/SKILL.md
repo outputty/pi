@@ -13,11 +13,11 @@ Extends `../../system/code.md` (and `<repo>/code.md`) with TypeScript-specific r
 
 - **Validation & narrowing.** Parse unchecked input once at the public entry (e.g. Zod); use `asserts value is T` or `node:assert` for invariants, type guards (`value is T`) when both outcomes are valid, and refactor types instead of `as unknown as T` or `!`.
 
-## 2. TSDoc
+## 2. TSDoc & comments
 
-**State why, show usage, never restate types.**
+**Use ASD-STE100. State why, show a justifying use case, never restate types.**
 
-- **TSDoc.** Use `/** ... */` with a plain-English opening explaining **why** the unit exists and an `@example`; add `@param`, `@returns`, or `@throws` only for constraints or semantics the signature does not show.
+- **TSDoc.** Write all code comments and TSDoc in **ASD-STE100** (Simplified Technical English). Use `/** ... */` with an opening that explains **why** the unit exists and an `@example` showing a realistic use case that justifies why the unit exists (never toy input permutations - put input permutations in tests); add `@param`, `@returns`, or `@throws` only for constraints or semantics the signature does not show.
 
 ## 3. Tests
 
@@ -29,4 +29,4 @@ Extends `../../system/code.md` (and `<repo>/code.md`) with TypeScript-specific r
 
 **Prevent silent type-system bugs before they compile.**
 
-- **Type traps.** Treat `TS2578` as a broken negative probe; declare callbacks returning `void` / `Promise<void>`; wrap indexed-access conditional types as `[T[K]] extends [U]` to avoid unintended distribution; attach `.catch(() => {})` to promises awaited later; use `return await` inside `await using`; omit `baseUrl` for TS 7 (`TS5102`).
+- **Type traps.** Prefer small, composable types over deeply nested type-level gymnastics. Treat `TS2578` as a broken negative probe; declare callbacks returning `void` / `Promise<void>`; wrap indexed-access conditional types as `[T[K]] extends [U]` to avoid unintended distribution; attach `.catch(() => {})` to promises awaited later; use `return await` inside `await using`; omit `baseUrl` for TS 7 (`TS5102`).

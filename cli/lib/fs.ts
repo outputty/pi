@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { globSync } from "tinyglobby";
 import writeFileAtomic from "write-file-atomic";
 
 type Dict = Record<string, any>;
@@ -46,7 +47,20 @@ export function linkWorktreeEntries(
   opts: { exclude?: (dir: string, entry: string) => void } = {},
 ): string[] {
   const linked: string[] = [];
-  for (const entry of entries) {
+  const expanded = entries.map((e) => e.replace(/\/+$/, "")).filter(Boolean);
+  if (expanded.includes("node_modules") && existsSync(join(srcRoot, "pnpm-workspace.yaml"))) {
+    const wsDirs = globSync("packages/**/node_modules", {
+      cwd: srcRoot,
+      onlyDirectories: true,
+      deep: 4,
+      ignore: ["**/node_modules/**/node_modules"],
+    });
+    for (const rawRel of wsDirs) {
+      const rel = rawRel.replace(/\/+$/, "");
+      if (rel && !expanded.includes(rel) && existsSync(join(dstRoot, dirname(rel)))) expanded.push(rel);
+    }
+  }
+  for (const entry of expanded) {
     const src = join(srcRoot, entry);
     const dst = join(dstRoot, entry);
     if (!existsSync(src)) continue;
