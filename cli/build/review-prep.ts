@@ -10,7 +10,7 @@ import { isMain, print, runCli } from "../lib/cli.ts";
 import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../lib/env.ts";
 import { matchingRuleFiles } from "../lib/rules.ts";
 import { loadRepoSetup, matchesExtensions } from "../lib/setup.ts";
-import { commonDir, findScript, git, run } from "../lib/shell.ts";
+import { commonDir, git, run } from "../lib/shell.ts";
 import {
   computeDiffDocStats,
   rgPatch,
@@ -37,6 +37,58 @@ export function cleanReviewDirs(root: string, pr?: string | number): string[] {
 type S = string;
 type Env = Record<S, S | undefined>;
 const bLen = (s: S) => Buffer.byteLength(s, "utf8");
+
+const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+const USER_DOCS = /^(README\.md$|docs\/)/;
+
+/**
+ * Formats every hunk of a unified diff as one line with mapped line ranges, skipping user docs.
+ *
+ * @example
+ * const summary = formatDiffHunks("diff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n+const x = 1;\n");
+ */
+export function formatDiffHunks(diffText: string): string {
+  let path = "";
+  let current:
+    { path: string; start: number; length: number; context: string; added: number; removed: number } | undefined;
+  const hunks: Array<{ path: string; start: number; length: number; context: string; added: number; removed: number }> =
+    [];
+
+  for (const line of diffText.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      current = undefined;
+      continue;
+    }
+    if (!current && line.startsWith("+++ ")) {
+      path = line.replace(/^\+\+\+ (b\/)?/, "");
+      continue;
+    }
+    const header = HUNK_HEADER.exec(line);
+    if (header) {
+      current = {
+        path,
+        start: Number(header[1]),
+        length: Number(header[2] ?? 1),
+        context: header[3],
+        added: 0,
+        removed: 0,
+      };
+      hunks.push(current);
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith("+")) current.added += 1;
+    if (line.startsWith("-")) current.removed += 1;
+  }
+
+  const lines: string[] = [];
+  for (const hunk of hunks) {
+    if (USER_DOCS.test(hunk.path)) continue;
+    const end = hunk.start + Math.max(hunk.length - 1, 0);
+    lines.push(`${hunk.path}:${hunk.start}-${end} +${hunk.added}/-${hunk.removed} @@ ${hunk.context}`.trimEnd());
+  }
+  return lines.length ? `${lines.join("\n")}\n` : "";
+}
 
 /** Parses `git diff --numstat` output into per-file line totals. */
 export const parseNumstat = (text: S) =>
@@ -159,8 +211,7 @@ export async function prepareReview({
     "diff.patch hunks.txt todos.md preflight.md brief.md inline-bundle.md".split(" ").map((f) => join(dir, f));
   writeFileSync(diffFile, diff);
   const chunks = splitDiffChunks(diff, dir);
-  const hScript = findScript(root, ".pi/skills/review/scripts/hunks");
-  if (hScript) writeFileSync(hunksFile, run("node", [hScript], { ...opts, input: diff }));
+  writeFileSync(hunksFile, formatDiffHunks(diff));
   const files = parseNumstat(since || base ? g(["diff", "--no-renames", "--numstat", diffRange]) : "");
   const totalLines = files.reduce((s, e) => s + e.lines, 0);
   const tFile = join(root, "tmp", `ticket-${ticket}.md`);

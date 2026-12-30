@@ -735,7 +735,6 @@ test("agent_before_settle coordinates subagents and compaction via deps.bus, act
   assert.equal(settleEvent("VERDICT: MERGED #2740 PR #2744 - done"), undefined);
   assert.equal(settleEvent("VERDICT: CLOSED #2740 - already fixed on feature/x"), undefined);
   assert.equal(settleEvent("VERDICT: NEEDS-USER #2740 - premise conflicts with prd.md:14"), undefined);
-  assert.equal(settleEvent("Missing .pi/skills/review/SKILL.md — run /skill:init review."), undefined);
   assert.equal(settleEvent("Aborted", { stopReason: "aborted" }), undefined);
   assert.equal(settleEvent("Non-completed", { outcome: "error" }), undefined);
 

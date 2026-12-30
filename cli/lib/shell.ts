@@ -49,15 +49,6 @@ export const git = (args: readonly string[], o: RunOptions = {}) => run("git", a
 export const commonDir = (o: RunOptions = {}) => git(["rev-parse", "--path-format=absolute", "--git-common-dir"], o);
 
 /**
- * Finds the first existing `.ts` or `.mjs` script at `<root>/<rel>.<ext>`.
- *
- * @example
- * const script = findScript(root, ".pi/skills/review/scripts/hunks");
- */
-export const findScript = (root: string, rel: string) =>
-  ["ts", "mjs"].map((e) => join(root, `${rel}.${e}`)).find((p) => existsSync(p));
-
-/**
  * Extracts the destination path from a `git status --porcelain` line.
  *
  * @example

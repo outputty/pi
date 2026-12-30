@@ -20,10 +20,8 @@ const BINS =
   /^(vitest|jest|mocha|ava|pytest|playwright|cypress|rspec|phpunit|tsc|tsgo|tsrs|eslint|oxlint|biome|prettier|knip|ruff|mypy|pyright|flake8|clippy|shellcheck)$/;
 const PM = /^(pnpm|npm|npx|yarn|bun|bunx|deno|cargo|go|uv|poetry)$/;
 const PKG_CHK = /^(tests?|test:[\w:-]+|(check|lint|format)(:[\w:-]+)?|type-?check|fmt|verify|vet|ci)$/i;
-const VRE =
-  /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|PASS|CLOSED|NEEDS-USER)\b|\/skill:init\s+review\b\.?\s*(`+|\*{1,2})?$/i;
-const VRE_NO_PASS =
-  /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|CLOSED|NEEDS-USER)\b|\/skill:init\s+review\b\.?\s*(`+|\*{1,2})?$/i;
+const VRE = /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|PASS|CLOSED|NEEDS-USER)\b/i;
+const VRE_NO_PASS = /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|CLOSED|NEEDS-USER)\b/i;
 const TG = /^--(project|filter)(=|$)|^-(k|run)$|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\/\S+/;
 export const BUILD_AUTO_CONTINUE_PROMPT = "No VERDICT: use respond and continue to VERDICT.";
 export const BUILD_MERGE_CONTINUE_PROMPT = `Do not stop at VERDICT: PASS waiting for merge approval — feature-branch merge is already approved (no STOP <branch>). Build any remaining stack layer, or once all layers pass review on HEAD run \`github_pr_stack({ action: "merge" })\` (add \`stack: true, into: "<feature>"\` on a stack's top PR), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`).`;

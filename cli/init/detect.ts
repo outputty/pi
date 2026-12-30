@@ -25,7 +25,7 @@ export function detectRepoSetupTemplate(repoRoot = process.cwd()): Record<string
   const base: Record<string, any> = structuredClone(CFG.base);
   base.sourceRoots = has("src") ? ["src/"] : ["."];
   base.test = { roots: testRoots, projects: [] as string[], extraArgs: [] as string[] };
-  if (codingSkills.length) base.skills = { coding: codingSkills, review: ".pi/skills/review/SKILL.md" };
+  if (codingSkills.length) base.skills = { coding: codingSkills };
   if (has("package.json", ".nvmrc", "tsconfig.json", "tsconfig.test.json", "node_modules")) {
     const hasBin = (t: string) => has(`node_modules/.bin/${t}`);
     const tsconfigs = ["tsconfig.json", "tsconfig.test.json"].filter((n) => has(n));
@@ -97,11 +97,11 @@ export function inspectRepoSetup(rootDir = process.cwd()) {
   const codingSkills = hasConfig && cur.skills.coding.length ? cur.skills.coding : (sug.skills?.coding ?? []);
   const lsp = hasConfig ? (cur.lsp ?? false) : (sug.lsp ?? false);
   const [hasSetupLocal, hasPreCommitHook] = [has(".pi", "setup.local.json"), has(".githooks", "pre-commit")];
-  const [hasReviewSkill, gitignore] = [has(".pi", "skills", "review", "SKILL.md"), inspectGitignore(root)];
+  const gitignore = inspectGitignore(root);
   const [configuredModels, codingBar] = [collectConfiguredModels(cur), env.detectCodingBar(root, cur)];
   const [testLayout, { agents, limits }] = [env.discoverTestLayout(root, cur), cur];
   const r1 = { cwd: root, hasConfig, hasSetupLocal, hasPreCommitHook, ecosystem, configuredModels, agents, limits };
-  return { ...r1, lsp, codingBar, codingSkills, hasReviewSkill, gitignore, testLayout, suggestedSetup: sug };
+  return { ...r1, lsp, codingBar, codingSkills, gitignore, testLayout, suggestedSetup: sug };
 }
 
 export const command = {

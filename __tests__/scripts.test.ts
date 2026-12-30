@@ -1379,12 +1379,13 @@ describe("the build classifies a ticket", () => {
     assert.match(briefText, /rg -n 'old_api' app\/ -> 0 matches \(PASS\)/);
   });
 
-  test("pick.ts and hunks.ts execute cleanly", async () => {
-    const hunksOut = execFileSync("node", [join(ROOT, "skills/init/references/hunks.ts")], {
-      input: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n+const x = 1;\n",
-      encoding: "utf8",
-    });
-    assert.match(hunksOut, /src\/a\.ts:1-3 \+1\/-0/);
+  test("pick.ts and formatDiffHunks execute cleanly", async () => {
+    const { formatDiffHunks } = await load(join(BUILD, "review-prep.ts"));
+    const hunksOut = formatDiffHunks(
+      "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n+const x = 1;\ndiff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,2 @@\n+doc line\n",
+    );
+    assert.match(hunksOut, /^src\/a\.ts:1-3 \+1\/-0 @@$/m);
+    assert.doesNotMatch(hunksOut, /README\.md/);
     const { orchestrateBuildPick } = await load(join(BUILD, "pick.ts"));
     await assert.rejects(() => orchestrateBuildPick({ feature: "feat", tickets: [] }), /usage: outputty build pick/);
   });
