@@ -276,8 +276,7 @@ export async function prepareReview({
       ]
     : [];
   const vs = runVerifyScript(root, verifyScript, env);
-  const cx = buildReviewComplexity(base, since, root);
-  const pfPlanPath = join(root, "tmp", "preflight-plan.md");
+  const [cx, pfPlanPath] = [buildReviewComplexity(base, since, root), join(root, "tmp", "preflight-plan.md")];
   const hasPfPlan = existsSync(pfPlanPath);
   const pfPlanText = hasPfPlan ? readFileSync(pfPlanPath, "utf8").slice(0, 8_000).trim() : "";
   const pfPlanLine = hasPfPlan
@@ -295,7 +294,7 @@ export async function prepareReview({
     ...tc.results.map((r) => `- ${r.command} -> ${fmt(r.ok, "PASS (0 errors)", r.output)}`),
     ...lint.results.map(lintLine),
   ];
-  const pfOk = rg.ok && tc.ok && lint.ok && vs.ok && cx.ok;
+  const pfOk = [rg.ok, tc.ok, lint.ok, vs.ok, cx.ok].every(Boolean);
   const pfBody = (pfLines.length ? pfLines : ["- (no local checks ran)"]).join("\n");
   const pfPlanBlock = hasPfPlan ? `\n\n## Pre-flight Plan (${pfPlanPath})\n${pfPlanText}` : "";
   const vsBlock = vs.ran
