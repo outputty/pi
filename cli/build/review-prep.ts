@@ -301,10 +301,8 @@ export async function prepareReview({
     ? `\n\n## Review Verify Script (${vs.ok ? "PASS" : "FAIL"}: ${vs.path})\n\`\`\`js\n${vs.source}\n\`\`\`\n\`\`\`\n${vs.output || "(no output)"}\n\`\`\``
     : "";
   const bfHead = "Known Base Failures (verified pre-existing on base — do not blame PR)";
-  writeFileSync(
-    preflightFile,
-    `# Deterministic Preflight Results\n\n${pfBody}${cx.block}${pfPlanBlock}${vsBlock}${sec(bfHead, baseFails)}\n`,
-  );
+  const pfContent = `# Deterministic Preflight Results\n\n${pfBody}${cx.block}${pfPlanBlock}${vsBlock}${sec(bfHead, baseFails)}\n`;
+  writeFileSync(preflightFile, pfContent);
   // Incremental --since lint covers only new commits, so it can record a failure but never clear an earlier lint failure.
   const lintPatch = since ? (lint.ok ? {} : { linted: false }) : lint.ranAny ? { linted: lint.ok } : {};
   const tcPatch = tc.ranAny ? { typechecked: tc.ok } : {};
