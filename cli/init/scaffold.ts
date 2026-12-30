@@ -31,6 +31,7 @@ function readUnifiedDiff(targetPath: string, sourcePath: string): string {
   }
 }
 
+/** Copies a missing template file or reports its unified diff so user edits stay intact. */
 function syncTemplateFile(root: string, sourceRel: string, targetRel: string, write: boolean): TemplateSyncResult {
   const sourcePath = join(PKG_ROOT, sourceRel);
   const targetPath = join(root, targetRel);

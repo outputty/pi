@@ -165,6 +165,7 @@ export function detectRepoDefaults(repoRoot: S): Dict {
   });
 }
 
+/** Builds baseline repository setup defaults before merging `.pi/setup.json` overrides. */
 function defaultSetup(repoRoot?: S) {
   const a = { source: "defaults" as "defaults" | "config", ecosystem: "unknown", worktree: { link: ["node_modules"] } };
   const b = { env: { pathPrepend: ["node_modules/.bin"], node: true }, sourceRoots: ["src/"], docsRoots: arr() };
