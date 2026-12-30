@@ -364,6 +364,13 @@ function writeState(statePath: string, state: FanOutState): void {
   writeJsonAtomic(statePath, state);
 }
 
+/** Computes complexity summary for review-mode fan-out when `base` is provided. */
+function computeReviewComplexity(mode: FanOutMode, base: string | undefined, cwd: string) {
+  if (mode !== "review" || !base) return undefined;
+  const result = analyzeComplexity({ base, cwd });
+  return { ok: result.ok, summary: result.summary, text: result.text };
+}
+
 /** Initializes a branching Mega Fan-Out state file and returns Level 1 agent specs. */
 export function initFanOut(opts: {
   statePath: string;
@@ -398,7 +405,7 @@ export function initFanOut(opts: {
   const thinking = opts.thinking ?? (agentCfg.thinking || roleCfg.thinking || researcherCfg.thinking || "");
   const codeFiles = listCodeFiles(cwd);
   const defaultPaths = opts.scopes?.length ? expandAllowedPaths(cwd, opts.scopes, codeFiles) : diffFiles;
-  const complexity = mode === "review" && opts.base ? analyzeComplexity({ base: opts.base, cwd }) : undefined;
+  const complexity = computeReviewComplexity(mode, opts.base, cwd);
 
   const nodes = axes.map((ax, i) => {
     const expanded = expandAllowedPaths(cwd, [ax], codeFiles);

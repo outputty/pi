@@ -222,6 +222,29 @@ function resolveLocalSetupPath(root: S): S {
   }
 }
 
+/** Merges `.pi/setup.json` and `.pi/setup.local.json` complexity overrides over defaults. */
+function applyComplexityConfig(
+  setup: RepoSetup,
+  base: Dict | null | undefined,
+  local: Dict | null | undefined,
+): RepoSetup {
+  const [bC, lC] = [obj(base?.complexity), obj(local?.complexity)];
+  const mergeThresholds = <T extends Record<S, number>>(def: T, subKey: S): T => {
+    const out = { ...def };
+    const [bSub, lSub] = [obj(bC[subKey]), obj(lC[subKey])];
+    for (const k of Object.keys(def) as Array<keyof T & S>) {
+      const val = posNum(lSub[k] ?? lC[k] ?? bSub[k] ?? bC[k]);
+      if (val !== undefined) out[k] = val as T[typeof k];
+    }
+    return out;
+  };
+  setup.complexity = {
+    hotspot: mergeThresholds(DEFAULT_COMPLEXITY_THRESHOLDS.hotspot, "hotspot"),
+    delta: mergeThresholds(DEFAULT_COMPLEXITY_THRESHOLDS.delta, "delta"),
+  };
+  return setup;
+}
+
 /**
  * Loads `.pi/setup.json` and `.pi/setup.local.json` merged over detected repository defaults.
  *
@@ -275,21 +298,7 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   });
   d.agents = { rules: strs(lA.rules ?? bA.rules), ...(maxR !== undefined && { oracleMaxRulings: maxR }), ...roles };
   d.skills = { coding: ps(skills.coding, d.skills.coding) };
-  const [bC, lC] = [obj(base?.complexity), obj(local?.complexity)];
-  const mergeThresholds = <T extends Record<S, number>>(def: T, subKey: S): T => {
-    const out = { ...def };
-    const [bSub, lSub] = [obj(bC[subKey]), obj(lC[subKey])];
-    for (const k of Object.keys(def) as Array<keyof T & S>) {
-      const val = posNum(lSub[k] ?? lC[k] ?? bSub[k] ?? bC[k]);
-      if (val !== undefined) out[k] = val as T[typeof k];
-    }
-    return out;
-  };
-  d.complexity = {
-    hotspot: mergeThresholds(DEFAULT_COMPLEXITY_THRESHOLDS.hotspot, "hotspot"),
-    delta: mergeThresholds(DEFAULT_COMPLEXITY_THRESHOLDS.delta, "delta"),
-  };
-  return d;
+  return applyComplexityConfig(d, base, local);
 }
 
 /**

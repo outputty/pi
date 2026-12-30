@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /** Computes deterministic diff-scoped AST complexity metrics and changed-function docstring gates. */
-import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { type ComplexityThresholds, DEFAULT_TS_EXTENSIONS, loadRepoSetup } from "../lib/setup.ts";
+import { git } from "../lib/shell.ts";
 
 export type Visibility = "exported" | "internal";
 export type DocstringStatus = "MISSING" | "STRIPPED" | "UNCHANGED" | "UPDATED";
@@ -62,6 +62,7 @@ export interface ComplexityReport {
 type AstNode = Record<string, any>;
 type AstComment = { type: string; value: string; start: number; end: number };
 type MetricCounters = { cyclomatic: number; cognitive: number; maxNesting: number };
+type RecordFn = (id: string, fnNode: AstNode, anchor: number, exported: boolean) => void;
 
 const CODE_EXTS = new Set(DEFAULT_TS_EXTENSIONS);
 const ZERO_METRICS: FunctionMetrics = { cyclomatic: 0, cognitive: 0, nesting: 0, loc: 0 };
@@ -116,6 +117,16 @@ function lineOfOffset(lineStarts: readonly number[], offset: number): number {
   return high + 1;
 }
 
+/** Normalizes a JSDoc block comment body by stripping leading `*` prefixes. */
+function normalizeDocComment(rawValue: string): string | null {
+  const lines = rawValue.slice(1).split("\n");
+  const cleaned = lines
+    .map((line) => line.replace(/^\s*\*\s?/, "").trimEnd())
+    .join("\n")
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 /** Extracts the JSDoc block immediately preceding `anchorStart`, or `null` if absent. */
 function findAttachedDocstring(source: string, comments: readonly AstComment[], anchorStart: number): string | null {
   let candidate: AstComment | undefined;
@@ -123,15 +134,10 @@ function findAttachedDocstring(source: string, comments: readonly AstComment[], 
     if (comment.end > anchorStart) break;
     candidate = comment;
   }
-  if (!candidate || candidate.type !== "Block" || !candidate.value.startsWith("*")) return null;
+  if (!candidate || candidate.type !== "Block") return null;
+  if (!candidate.value.startsWith("*")) return null;
   if (source.slice(candidate.end, anchorStart).trim().length > 0) return null;
-  const normalized = candidate.value
-    .slice(1)
-    .split("\n")
-    .map((line) => line.replace(/^\s*\*\s?/, "").trimEnd())
-    .join("\n")
-    .trim();
-  return normalized.length > 0 ? normalized : null;
+  return normalizeDocComment(candidate.value);
 }
 
 /** Visits child AST properties of a node while skipping metadata keys. */
@@ -163,50 +169,6 @@ function countBranchNode(ast: AstNode, type: string, counters: MetricCounters, p
   }
 }
 
-/** Measures cyclomatic, cognitive, nesting, and LOC metrics for a single function AST node. */
-function measureFunctionMetrics(fnNode: AstNode, lineStarts: readonly number[]): FunctionMetrics {
-  const counters: MetricCounters = { cyclomatic: 1, cognitive: 0, maxNesting: 0 };
-
-  const visit = (node: unknown, nesting: number, parentLogicalOp: string | null, isElseIf: boolean): void => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (const item of node) visit(item, nesting, null, false);
-      return;
-    }
-    const ast = node as AstNode;
-    const type = typeof ast.type === "string" ? ast.type : "";
-    if (!type) return;
-    if (ast !== fnNode && FUNCTION_NODES.has(type)) {
-      visit(ast.body, nesting + 1, null, false);
-      return;
-    }
-    countBranchNode(ast, type, counters, parentLogicalOp);
-    if (type === "IfStatement") {
-      visitIfStatement(ast, nesting, isElseIf, counters, visit);
-      return;
-    }
-    if (NESTING_NODES.has(type)) {
-      counters.cognitive += 1 + nesting;
-      const nextNesting = nesting + 1;
-      counters.maxNesting = Math.max(counters.maxNesting, nextNesting);
-      visitChildKeys(ast, nextNesting, null, visit);
-      return;
-    }
-    const nextLogical = type === "LogicalExpression" ? String(ast.operator ?? "") : null;
-    visitChildKeys(ast, nesting, nextLogical, visit);
-  };
-
-  visit(fnNode.body ?? fnNode, 0, null, false);
-  const startLine = lineOfOffset(lineStarts, Number(fnNode.start ?? 0));
-  const endLine = lineOfOffset(lineStarts, Math.max(Number(fnNode.end ?? 0) - 1, Number(fnNode.start ?? 0)));
-  return {
-    cyclomatic: counters.cyclomatic,
-    cognitive: counters.cognitive,
-    nesting: counters.maxNesting,
-    loc: Math.max(1, endLine - startLine + 1),
-  };
-}
-
 /** Handles `IfStatement` cognitive/nesting traversal including `else if` chains. */
 function visitIfStatement(
   ast: AstNode,
@@ -229,15 +191,85 @@ function visitIfStatement(
   visitFn(ast.alternate, nextNesting, null, false);
 }
 
+/** Traverses one AST node or array to accumulate complexity counters. */
+function visitMetricNode(
+  node: unknown,
+  fnNode: AstNode,
+  nesting: number,
+  parentLogicalOp: string | null,
+  isElseIf: boolean,
+  counters: MetricCounters,
+): void {
+  const recurse = (child: unknown, childNesting: number, op: string | null, elseIf: boolean) =>
+    visitMetricNode(child, fnNode, childNesting, op, elseIf, counters);
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) recurse(item, nesting, null, false);
+    return;
+  }
+  const ast = node as AstNode;
+  const type = typeof ast.type === "string" ? ast.type : "";
+  if (!type) return;
+  if (ast !== fnNode && FUNCTION_NODES.has(type)) {
+    recurse(ast.body, nesting + 1, null, false);
+    return;
+  }
+  dispatchMetricAst(ast, type, nesting, parentLogicalOp, isElseIf, counters, recurse);
+}
+
+/** Dispatches a typed AST node into branch, `if`, nesting, or generic child traversal. */
+function dispatchMetricAst(
+  ast: AstNode,
+  type: string,
+  nesting: number,
+  parentLogicalOp: string | null,
+  isElseIf: boolean,
+  counters: MetricCounters,
+  recurse: (child: unknown, childNesting: number, op: string | null, elseIf: boolean) => void,
+): void {
+  countBranchNode(ast, type, counters, parentLogicalOp);
+  if (type === "IfStatement") {
+    visitIfStatement(ast, nesting, isElseIf, counters, recurse);
+    return;
+  }
+  if (NESTING_NODES.has(type)) {
+    counters.cognitive += 1 + nesting;
+    const nextNesting = nesting + 1;
+    counters.maxNesting = Math.max(counters.maxNesting, nextNesting);
+    visitChildKeys(ast, nextNesting, null, recurse);
+    return;
+  }
+  const nextLogical = type === "LogicalExpression" ? String(ast.operator ?? "") : null;
+  visitChildKeys(ast, nesting, nextLogical, recurse);
+}
+
+/** Measures cyclomatic, cognitive, nesting, and LOC metrics for a single function AST node. */
+function measureFunctionMetrics(fnNode: AstNode, lineStarts: readonly number[]): FunctionMetrics {
+  const counters: MetricCounters = { cyclomatic: 1, cognitive: 0, maxNesting: 0 };
+  visitMetricNode(fnNode.body ?? fnNode, fnNode, 0, null, false, counters);
+  const startLine = lineOfOffset(lineStarts, Number(fnNode.start ?? 0));
+  const endLine = lineOfOffset(lineStarts, Math.max(Number(fnNode.end ?? 0) - 1, Number(fnNode.start ?? 0)));
+  return {
+    cyclomatic: counters.cyclomatic,
+    cognitive: counters.cognitive,
+    nesting: counters.maxNesting,
+    loc: Math.max(1, endLine - startLine + 1),
+  };
+}
+
+/** Adds named export specifiers from an `ExportNamedDeclaration` to `exported`. */
+function addExportSpecifiers(stmt: AstNode, exported: Set<string>): void {
+  for (const spec of stmt.specifiers ?? []) {
+    if (spec.local?.name) exported.add(String(spec.local.name));
+  }
+}
+
 /** Collects identifiers exported via `export { ... }` or `export default id`. */
 function collectExportedNames(body: readonly AstNode[]): Set<string> {
   const exported = new Set<string>();
   for (const stmt of body) {
-    if (stmt.type === "ExportNamedDeclaration") {
-      for (const spec of stmt.specifiers ?? []) {
-        if (spec.local?.name) exported.add(String(spec.local.name));
-      }
-    } else if (stmt.type === "ExportDefaultDeclaration" && stmt.declaration?.type === "Identifier") {
+    if (stmt.type === "ExportNamedDeclaration") addExportSpecifiers(stmt, exported);
+    else if (stmt.type === "ExportDefaultDeclaration" && stmt.declaration?.type === "Identifier") {
       exported.add(String(stmt.declaration.name));
     }
   }
@@ -253,17 +285,12 @@ function propertyName(keyNode: AstNode | undefined): string {
 }
 
 /** Extracts method and arrow-property functions from a class declaration. */
-function collectClassFunctions(
-  classNode: AstNode,
-  anchorStart: number,
-  isExported: boolean,
-  recordFn: (id: string, fnNode: AstNode, anchor: number, exported: boolean) => void,
-): void {
+function collectClassFunctions(classNode: AstNode, anchorStart: number, isExported: boolean, recordFn: RecordFn): void {
   const className = classNode.id?.name ? String(classNode.id.name) : "AnonymousClass";
   const classElements = (classNode.body?.body ?? []) as AstNode[];
   for (const element of classElements) {
-    const isMethod = element.type === "MethodDefinition" || element.type === "PropertyDefinition";
-    if (!isMethod || !element.value || !FUNCTION_NODES.has(element.value.type)) continue;
+    if (element.type !== "MethodDefinition" && element.type !== "PropertyDefinition") continue;
+    if (!element.value || !FUNCTION_NODES.has(element.value.type)) continue;
     recordFn(
       `${className}.${propertyName(element.key)}`,
       element.value,
@@ -273,51 +300,15 @@ function collectClassFunctions(
   }
 }
 
+/** Lexicographically compares two strings without locale variance. */
+function compareStrings(leftText: string, rightText: string): number {
+  return leftText < rightText ? -1 : leftText > rightText ? 1 : 0;
+}
+
 /** Compares two parsed functions deterministically by start line then identifier. */
 function compareParsedFunctions(leftFn: ParsedFunction, rightFn: ParsedFunction): number {
   if (leftFn.startLine !== rightFn.startLine) return leftFn.startLine - rightFn.startLine;
-  return leftFn.id < rightFn.id ? -1 : leftFn.id > rightFn.id ? 1 : 0;
-}
-
-/**
- * Parses one source file in a single AST pass to extract function metrics, visibility, and docstrings.
- *
- * @example
- * const parsed = parseFunctionsInSource("src/example.ts", "export function run() { return 1; }");
- */
-export function parseFunctionsInSource(filePath: string, source: string): { ok: boolean; functions: ParsedFunction[] } {
-  const parsed = parseSync(filePath, source);
-  if (parsed.errors.length > 0) return { ok: false, functions: [] };
-
-  const comments = (parsed.comments ?? []) as AstComment[];
-  const lineStarts = buildLineStarts(source);
-  const body = (parsed.program?.body ?? []) as AstNode[];
-  const exportedNames = collectExportedNames(body);
-  const functions: ParsedFunction[] = [];
-
-  const recordFn = (id: string, fnNode: AstNode, anchorStart: number, isExported: boolean): void => {
-    const startLine = lineOfOffset(lineStarts, Number(fnNode.start ?? 0));
-    const rawSlice = source.slice(Number(fnNode.start ?? 0), Number(fnNode.end ?? 0));
-    functions.push({
-      id,
-      visibility: isExported ? "exported" : "internal",
-      docstring: findAttachedDocstring(source, comments, anchorStart),
-      metrics: measureFunctionMetrics(fnNode, lineStarts),
-      normalizedSource: rawSlice.replace(/\r\n/g, "\n").trim(),
-      startLine,
-    });
-  };
-
-  for (const stmt of body) {
-    const isExportDecl = stmt.type === "ExportNamedDeclaration" || stmt.type === "ExportDefaultDeclaration";
-    const decl = isExportDecl ? stmt.declaration : stmt;
-    if (!decl) continue;
-    const anchorStart = Number(stmt.start ?? decl.start ?? 0);
-    extractStatementFunctions(decl, anchorStart, isExportDecl, exportedNames, lineStarts, recordFn);
-  }
-
-  functions.sort(compareParsedFunctions);
-  return { ok: true, functions };
+  return compareStrings(leftFn.id, rightFn.id);
 }
 
 /** Extracts arrow or function-expression initializers from a variable declaration. */
@@ -326,7 +317,7 @@ function extractVariableFunctions(
   anchorStart: number,
   isExportDecl: boolean,
   exportedNames: ReadonlySet<string>,
-  recordFn: (id: string, fnNode: AstNode, anchor: number, exported: boolean) => void,
+  recordFn: RecordFn,
 ): void {
   const declarators = (decl.declarations ?? []) as AstNode[];
   for (const declarator of declarators) {
@@ -345,7 +336,7 @@ function extractStatementFunctions(
   isExportDecl: boolean,
   exportedNames: ReadonlySet<string>,
   lineStarts: readonly number[],
-  recordFn: (id: string, fnNode: AstNode, anchor: number, exported: boolean) => void,
+  recordFn: RecordFn,
 ): void {
   if (decl.type === "FunctionDeclaration") {
     const name = decl.id?.name ? String(decl.id.name) : `default@${lineOfOffset(lineStarts, anchorStart)}`;
@@ -367,26 +358,87 @@ function extractStatementFunctions(
   }
 }
 
+/** Builds a `ParsedFunction` entry from an AST node and source metadata. */
+function buildParsedFunction(
+  id: string,
+  fnNode: AstNode,
+  anchorStart: number,
+  isExported: boolean,
+  source: string,
+  comments: readonly AstComment[],
+  lineStarts: readonly number[],
+): ParsedFunction {
+  const startLine = lineOfOffset(lineStarts, Number(fnNode.start ?? 0));
+  const rawSlice = source.slice(Number(fnNode.start ?? 0), Number(fnNode.end ?? 0));
+  return {
+    id,
+    visibility: isExported ? "exported" : "internal",
+    docstring: findAttachedDocstring(source, comments, anchorStart),
+    metrics: measureFunctionMetrics(fnNode, lineStarts),
+    normalizedSource: rawSlice.replace(/\r\n/g, "\n").trim(),
+    startLine,
+  };
+}
+
+/**
+ * Parses one source file in a single AST pass to extract function metrics, visibility, and docstrings.
+ *
+ * @example
+ * const parsed = parseFunctionsInSource("src/example.ts", "export function run() { return 1; }");
+ */
+export function parseFunctionsInSource(filePath: string, source: string): { ok: boolean; functions: ParsedFunction[] } {
+  const parsed = parseSync(filePath, source);
+  if (parsed.errors.length > 0) return { ok: false, functions: [] };
+
+  const comments = (parsed.comments ?? []) as AstComment[];
+  const lineStarts = buildLineStarts(source);
+  const body = (parsed.program?.body ?? []) as AstNode[];
+  const exportedNames = collectExportedNames(body);
+  const functions: ParsedFunction[] = [];
+  const recordFn: RecordFn = (id, fnNode, anchor, exported) =>
+    functions.push(buildParsedFunction(id, fnNode, anchor, exported, source, comments, lineStarts));
+
+  for (const stmt of body) {
+    const isExportDecl = stmt.type === "ExportNamedDeclaration" || stmt.type === "ExportDefaultDeclaration";
+    const decl = isExportDecl ? stmt.declaration : stmt;
+    if (!decl) continue;
+    extractStatementFunctions(
+      decl,
+      Number(stmt.start ?? decl.start ?? 0),
+      isExportDecl,
+      exportedNames,
+      lineStarts,
+      recordFn,
+    );
+  }
+  functions.sort(compareParsedFunctions);
+  return { ok: true, functions };
+}
+
 /** Resolves `origin/<base>` when available, falling back to local `<base>`. */
 function resolveBaseRef(cwd: string, base: string): string {
   const originRef = `origin/${base}`;
   try {
-    execFileSync("git", ["rev-parse", "--verify", "--quiet", originRef], { cwd, stdio: "pipe" });
+    git(["rev-parse", "--verify", "--quiet", originRef], { cwd });
     return originRef;
   } catch {
     return base;
   }
 }
 
+/** Resolves the merge-base commit SHA between `baseRef` and `HEAD`. */
+function resolveMergeBase(cwd: string, baseRef: string): string {
+  try {
+    return git(["merge-base", baseRef, "HEAD"], { cwd });
+  } catch {
+    return baseRef;
+  }
+}
+
 /** Reads a file blob at a specific git revision, returning `null` if absent. */
 function readGitFile(cwd: string, ref: string, filePath: string): string | null {
   try {
-    return execFileSync("git", ["show", `${ref}:${filePath}`], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: 10 * 1024 * 1024,
-    });
+    return git(["show", `${ref}:${filePath}`], { cwd, maxBuffer: 10 * 1024 * 1024 });
   } catch {
     return null;
   }
@@ -394,25 +446,16 @@ function readGitFile(cwd: string, ref: string, filePath: string): string | null 
 
 /** Lists sorted changed file paths for a git diff range. */
 function listChangedFiles(cwd: string, diffRange: string): string[] {
-  const out = execFileSync("git", ["diff", "--name-only", "--no-renames", diffRange], {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  return out
+  return git(["diff", "--name-only", "--no-renames", diffRange], { cwd })
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
     .sort(compareStrings);
 }
 
-/** Lexicographically compares two strings without locale variance. */
-function compareStrings(leftText: string, rightText: string): number {
-  return leftText < rightText ? -1 : leftText > rightText ? 1 : 0;
-}
-
 /** Collects threshold breach labels for a single changed function. */
 function collectBreaches(
+  before: FunctionMetrics,
   after: FunctionMetrics,
   deltas: FunctionMetrics,
   thresholds: ComplexityThresholds,
@@ -420,11 +463,25 @@ function collectBreaches(
   const hotspotBreaches: string[] = [];
   const deltaBreaches: string[] = [];
   for (const key of ["cyclomatic", "cognitive", "nesting", "loc"] as const) {
-    if (after[key] > thresholds.hotspot[key]) hotspotBreaches.push(`${key} > ${thresholds.hotspot[key]}`);
+    const preExisting = before[key] > thresholds.hotspot[key] && deltas[key] <= 0;
+    if (!preExisting && after[key] > thresholds.hotspot[key])
+      hotspotBreaches.push(`${key} > ${thresholds.hotspot[key]}`);
     const deltaKey = `${key}Delta` as keyof ComplexityThresholds["delta"];
     if (deltas[key] > thresholds.delta[deltaKey]) deltaBreaches.push(`${deltaKey} > ${thresholds.delta[deltaKey]}`);
   }
   return { hotspotBreaches, deltaBreaches };
+}
+
+/** Maps breach lists and deltas to a `complexityStatus` classification. */
+function resolveComplexityStatus(
+  hotspotBreaches: readonly string[],
+  deltaBreaches: readonly string[],
+  deltas: FunctionMetrics,
+): ChangedFunctionReport["complexityStatus"] {
+  if (hotspotBreaches.length > 0) return "hotspot";
+  if (deltaBreaches.length > 0) return "large_delta";
+  const hasMinor = deltas.cyclomatic > 0 || deltas.cognitive > 0 || deltas.nesting > 0 || deltas.loc > 0;
+  return hasMinor ? "minor_delta" : "ok";
 }
 
 /** Classifies before/after docstring state for a changed function. */
@@ -448,16 +505,8 @@ function evaluateFunction(
     nesting: after.nesting - before.nesting,
     loc: after.loc - before.loc,
   };
-  const { hotspotBreaches, deltaBreaches } = collectBreaches(after, deltas, thresholds);
-  const hasMinorPositive = deltas.cyclomatic > 0 || deltas.cognitive > 0 || deltas.nesting > 0 || deltas.loc > 0;
-  const complexityStatus: ChangedFunctionReport["complexityStatus"] =
-    hotspotBreaches.length > 0
-      ? "hotspot"
-      : deltaBreaches.length > 0
-        ? "large_delta"
-        : hasMinorPositive
-          ? "minor_delta"
-          : "ok";
+  const { hotspotBreaches, deltaBreaches } = collectBreaches(before, after, deltas, thresholds);
+  const complexityStatus = resolveComplexityStatus(hotspotBreaches, deltaBreaches, deltas);
   const docstringStatus = classifyDocstring(beforeFn?.docstring ?? null, afterFn.docstring);
   return {
     file,
@@ -493,24 +542,18 @@ function formatDocstringTag(status: DocstringStatus): string {
   return status === "UNCHANGED" ? "UNCHANGED [REVIEW: verify accuracy]" : "UPDATED [REVIEW: semantic audit]";
 }
 
-/** Formats a deterministic human-readable complexity and docstring report. */
-export function formatComplexityReport(report: Omit<ComplexityReport, "text">): string {
-  const lines = [`Complexity & docstring delta (${report.diffRange}):`];
-  if (report.functions.length === 0) {
-    lines.push("- (no changed JS/TS functions)");
-  } else {
-    for (const fn of report.functions) {
-      const metricsStr =
-        `cyclomatic ${fn.before.cyclomatic} -> ${fn.after.cyclomatic} (${formatDelta(fn.deltas.cyclomatic)}), ` +
-        `cognitive ${fn.before.cognitive} -> ${fn.after.cognitive} (${formatDelta(fn.deltas.cognitive)}), ` +
-        `nesting ${fn.before.nesting} -> ${fn.after.nesting} (${formatDelta(fn.deltas.nesting)}), ` +
-        `loc ${fn.before.loc} -> ${fn.after.loc} (${formatDelta(fn.deltas.loc)})`;
-      lines.push(
-        `- ${fn.key} (${fn.visibility}): ${metricsStr}${formatComplexityTag(fn)} | docstring: ${formatDocstringTag(fn.docstringStatus)}`,
-      );
-    }
-  }
-  const { summary } = report;
+/** Formats one changed-function entry line for the complexity report. */
+function formatFunctionLine(fn: ChangedFunctionReport): string {
+  const metricsStr =
+    `cyclomatic ${fn.before.cyclomatic} -> ${fn.after.cyclomatic} (${formatDelta(fn.deltas.cyclomatic)}), ` +
+    `cognitive ${fn.before.cognitive} -> ${fn.after.cognitive} (${formatDelta(fn.deltas.cognitive)}), ` +
+    `nesting ${fn.before.nesting} -> ${fn.after.nesting} (${formatDelta(fn.deltas.nesting)}), ` +
+    `loc ${fn.before.loc} -> ${fn.after.loc} (${formatDelta(fn.deltas.loc)})`;
+  return `- ${fn.key} (${fn.visibility}): ${metricsStr}${formatComplexityTag(fn)} | docstring: ${formatDocstringTag(fn.docstringStatus)}`;
+}
+
+/** Formats the summary line for the complexity report. */
+function formatSummaryLine(summary: ComplexityReport["summary"]): string {
   const failParts = [
     summary.largeDeltaBreaches > 0 ? `${summary.largeDeltaBreaches} large delta` : "",
     summary.hotspotBreaches > 0 ? `${summary.hotspotBreaches} hotspot` : "",
@@ -518,71 +561,83 @@ export function formatComplexityReport(report: Omit<ComplexityReport, "text">): 
     summary.strippedDocstrings > 0 ? `${summary.strippedDocstrings} stripped docstring` : "",
   ].filter(Boolean);
   const failDetail = failParts.length > 0 ? ` (${failParts.join(", ")})` : "";
-  lines.push(
-    `Summary: ${summary.changedCount} changed function(s), ${summary.warningCount} warning(s), ${summary.failureCount} failure(s)${failDetail}`,
-  );
+  return `Summary: ${summary.changedCount} changed function(s), ${summary.warningCount} warning(s), ${summary.failureCount} failure(s)${failDetail}`;
+}
+
+/** Formats a deterministic human-readable complexity and docstring report. */
+export function formatComplexityReport(report: Omit<ComplexityReport, "text">): string {
+  const lines = [`Complexity & docstring delta (${report.diffRange}):`];
+  if (report.functions.length === 0) lines.push("- (no changed JS/TS functions)");
+  else for (const fn of report.functions) lines.push(formatFunctionLine(fn));
+  lines.push(formatSummaryLine(report.summary));
   lines.push(`Exit code: ${report.ok ? 0 : 1}`);
   return lines.join("\n");
 }
 
-/** Compares parsed functions in one file between base and HEAD and records changed or deleted items. */
+/** Parses one file at a git revision, returning `null` if absent or unparseable. */
+function parseRevisionFile(cwd: string, ref: string, file: string): ParsedFunction[] | null {
+  const source = readGitFile(cwd, ref, file);
+  if (source === null) return null;
+  const parsed = parseFunctionsInSource(file, source);
+  return parsed.ok ? parsed.functions : null;
+}
+
+/** Compares parsed functions in one file between base and HEAD without mutating caller state. */
 function diffFileFunctions(
   file: string,
-  baseRef: string,
+  baseSha: string,
   cwd: string,
   thresholds: ComplexityThresholds,
-  functions: ChangedFunctionReport[],
-  deletedFunctions: string[],
-): boolean {
-  const headSource = readGitFile(cwd, "HEAD", file);
-  if (headSource === null) return false;
-  const headParsed = parseFunctionsInSource(file, headSource);
-  if (!headParsed.ok) return false;
+): { changed: ChangedFunctionReport[]; deleted: string[] } | null {
+  const headFunctions = parseRevisionFile(cwd, "HEAD", file);
+  if (!headFunctions) return null;
+  const baseFunctions = readGitFile(cwd, baseSha, file) === null ? [] : parseRevisionFile(cwd, baseSha, file);
+  if (!baseFunctions) return null;
 
-  const baseSource = readGitFile(cwd, baseRef, file);
-  const baseParsed = baseSource !== null ? parseFunctionsInSource(file, baseSource) : { ok: true, functions: [] };
-  if (!baseParsed.ok) return false;
-
-  const baseMap = new Map(baseParsed.functions.map((baseFn) => [baseFn.id, baseFn]));
+  const baseMap = new Map(baseFunctions.map((baseFn) => [baseFn.id, baseFn]));
   const headIds = new Set<string>();
-  for (const headFn of headParsed.functions) {
+  const changed: ChangedFunctionReport[] = [];
+  for (const headFn of headFunctions) {
     headIds.add(headFn.id);
     const baseFn = baseMap.get(headFn.id);
     if (baseFn && baseFn.normalizedSource === headFn.normalizedSource && baseFn.docstring === headFn.docstring)
       continue;
-    functions.push(evaluateFunction(file, baseFn, headFn, thresholds));
+    changed.push(evaluateFunction(file, baseFn, headFn, thresholds));
   }
-  for (const baseFn of baseParsed.functions) {
-    if (!headIds.has(baseFn.id)) deletedFunctions.push(`${file}#${baseFn.id}`);
-  }
-  return true;
+  const deleted = baseFunctions.filter((baseFn) => !headIds.has(baseFn.id)).map((baseFn) => `${file}#${baseFn.id}`);
+  return { changed, deleted };
 }
 
 /** Aggregates warning and failure counts across evaluated changed functions. */
 function summarizeFunctions(functions: readonly ChangedFunctionReport[]): ComplexityReport["summary"] {
-  let hotspotBreaches = 0;
-  let largeDeltaBreaches = 0;
-  let missingDocstrings = 0;
-  let strippedDocstrings = 0;
-  let warningCount = 0;
-  let failureCount = 0;
-
-  for (const fn of functions) {
-    if (fn.complexityStatus === "hotspot") ((hotspotBreaches += 1), (failureCount += 1));
-    else if (fn.complexityStatus === "large_delta") ((largeDeltaBreaches += 1), (failureCount += 1));
-    else if (fn.complexityStatus === "minor_delta") warningCount += 1;
-    if (fn.docstringStatus === "MISSING") ((missingDocstrings += 1), (failureCount += 1));
-    else if (fn.docstringStatus === "STRIPPED") ((strippedDocstrings += 1), (failureCount += 1));
-  }
-  return {
+  const summary = {
     changedCount: functions.length,
-    warningCount,
-    failureCount,
-    hotspotBreaches,
-    largeDeltaBreaches,
-    missingDocstrings,
-    strippedDocstrings,
+    warningCount: 0,
+    failureCount: 0,
+    hotspotBreaches: 0,
+    largeDeltaBreaches: 0,
+    missingDocstrings: 0,
+    strippedDocstrings: 0,
   };
+  for (const fn of functions) {
+    if (fn.complexityStatus === "hotspot") {
+      summary.hotspotBreaches += 1;
+      summary.failureCount += 1;
+    } else if (fn.complexityStatus === "large_delta") {
+      summary.largeDeltaBreaches += 1;
+      summary.failureCount += 1;
+    } else if (fn.complexityStatus === "minor_delta") {
+      summary.warningCount += 1;
+    }
+    if (fn.docstringStatus === "MISSING") {
+      summary.missingDocstrings += 1;
+      summary.failureCount += 1;
+    } else if (fn.docstringStatus === "STRIPPED") {
+      summary.strippedDocstrings += 1;
+      summary.failureCount += 1;
+    }
+  }
+  return summary;
 }
 
 /**
@@ -595,6 +650,7 @@ export function analyzeComplexity(opts: { base: string; cwd?: string; since?: st
   const cwd = resolve(opts.cwd || process.cwd());
   const thresholds = loadRepoSetup(cwd).complexity;
   const baseRef = opts.since ? opts.since : resolveBaseRef(cwd, opts.base);
+  const baseSha = opts.since ? opts.since : resolveMergeBase(cwd, baseRef);
   const diffRange = opts.since ? `${baseRef}..HEAD` : `${baseRef}...HEAD`;
   const changedFiles = listChangedFiles(cwd, diffRange);
   const skippedFiles: string[] = [];
@@ -602,9 +658,13 @@ export function analyzeComplexity(opts: { base: string; cwd?: string; since?: st
   const functions: ChangedFunctionReport[] = [];
 
   for (const file of changedFiles) {
-    if (!isCodeFile(file) || !diffFileFunctions(file, baseRef, cwd, thresholds, functions, deletedFunctions)) {
+    const diffed = isCodeFile(file) ? diffFileFunctions(file, baseSha, cwd, thresholds) : null;
+    if (!diffed) {
       skippedFiles.push(file);
+      continue;
     }
+    functions.push(...diffed.changed);
+    deletedFunctions.push(...diffed.deleted);
   }
   const summary = summarizeFunctions(functions);
   const partial: Omit<ComplexityReport, "text"> = {

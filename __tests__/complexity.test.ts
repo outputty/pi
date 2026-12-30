@@ -237,3 +237,32 @@ test(".pi/setup.json overrides complexity thresholds and minor warnings keep rev
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("analyzeComplexity compares against merge-base when base branch advances after branch point", () => {
+  const dir = mkdtempSync(join(tmpdir(), "complexity-mergebase-"));
+  try {
+    initGitRepo(dir);
+    mkdirSync(join(dir, "src"), { recursive: true });
+    writeFileSync(join(dir, "src/feature.ts"), "/** Initial. */\nexport function f() { return 1; }\n");
+    writeFileSync(join(dir, "src/unrelated.ts"), "/** Unrelated. */\nexport function u() { return 1; }\n");
+    commitAll(dir, "base");
+
+    execFileSync("git", ["checkout", "-b", "feat"], { cwd: dir, stdio: "pipe" });
+    writeFileSync(
+      join(dir, "src/feature.ts"),
+      "/** Updated. */\nexport function f(x: number) { return x > 0 ? x : 0; }\n",
+    );
+    commitAll(dir, "feat change");
+
+    execFileSync("git", ["checkout", "main"], { cwd: dir, stdio: "pipe" });
+    writeFileSync(join(dir, "src/unrelated.ts"), "export function u() { return 2; }\n");
+    commitAll(dir, "main advances without docstring");
+
+    execFileSync("git", ["checkout", "feat"], { cwd: dir, stdio: "pipe" });
+    const report = analyzeComplexity({ base: "main", cwd: dir });
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.changedFiles, ["src/feature.ts"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
