@@ -10,6 +10,7 @@ import { globSync } from "tinyglobby";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { writeJsonAtomic } from "../lib/fs.ts";
 import { loadRepoSetup, resolveAgentConfig } from "../lib/setup.ts";
+import { analyzeComplexity, type ComplexityReport } from "../build/complexity.ts";
 
 await initLexer;
 
@@ -72,6 +73,7 @@ export interface FanOutState {
   reason?: "converged" | "depth_reached";
   seenKeys: string[];
   nodes: FanOutNode[];
+  complexity?: { ok: boolean; summary: ComplexityReport["summary"]; text: string };
 }
 
 export interface AdvanceItem {
@@ -254,6 +256,7 @@ function buildPrompt(
   question: string,
   allowedPaths: string[],
   scope?: string,
+  complexityText?: string,
 ): string {
   const repoLine = repoStructure.length ? `Repo structure: ${repoStructure.join(", ")}\n` : "";
   const pathRule = allowedPaths.length
@@ -274,12 +277,14 @@ function buildPrompt(
           "- Include `severity` and `fix` for each finding, plus a runnable `check`.",
         ]
       : ["- Spawn no subagents of your own."];
+  const complexitySection = complexityText ? `\n\nDeterministic complexity & docstring report:\n${complexityText}` : "";
   return [
     `Mega Fan-Out (${mode}, ${traversal}) Level ${level} — Topic: ${topic}`,
     repoLine + `Target: ${title}`,
     `Question: ${question}`,
     pathRule,
     sweepRule,
+    complexitySection,
     "",
     "Rules:",
     ...extraRules,
@@ -298,7 +303,15 @@ function makeNode(
   topic: string,
   model: string,
   thinking: string,
-  target: { key: string; title: string; question: string; allowedPaths: string[]; scope?: string; parentId?: string },
+  target: {
+    key: string;
+    title: string;
+    question: string;
+    allowedPaths: string[];
+    scope?: string;
+    parentId?: string;
+    complexityText?: string;
+  },
 ): FanOutNode {
   const id = `L${level}-${index}`;
   const slug = normKey(target.key || target.title).slice(0, 28) || id.toLowerCase();
@@ -327,6 +340,7 @@ function makeNode(
         target.question,
         target.allowedPaths,
         target.scope,
+        target.complexityText,
       ),
     },
     findings: [],
@@ -382,6 +396,7 @@ export function initFanOut(opts: {
   const thinking = opts.thinking ?? (agentCfg.thinking || roleCfg.thinking || researcherCfg.thinking || "");
   const codeFiles = listCodeFiles(cwd);
   const defaultPaths = opts.scopes?.length ? expandAllowedPaths(cwd, opts.scopes, codeFiles) : diffFiles;
+  const complexity = mode === "review" && opts.base ? analyzeComplexity({ base: opts.base, cwd }) : undefined;
 
   const nodes = axes.map((ax, i) => {
     const expanded = expandAllowedPaths(cwd, [ax], codeFiles);
@@ -391,6 +406,7 @@ export function initFanOut(opts: {
       title: ax,
       question: ax,
       allowedPaths,
+      complexityText: complexity?.text,
     });
   });
 
@@ -409,6 +425,7 @@ export function initFanOut(opts: {
     done: false,
     seenKeys: nodes.map((n) => n.key),
     nodes,
+    ...(complexity ? { complexity: { ok: complexity.ok, summary: complexity.summary, text: complexity.text } } : {}),
   };
   writeState(opts.statePath, state);
   return {
@@ -421,6 +438,7 @@ export function initFanOut(opts: {
     depth,
     model,
     thinking,
+    ...(complexity ? { complexity: { ok: complexity.ok, summary: complexity.summary, text: complexity.text } } : {}),
     agents: nodes.map((n) => n.agent),
   };
 }

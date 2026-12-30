@@ -11,6 +11,7 @@ import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins 
 import { matchingRuleFiles } from "../lib/rules.ts";
 import { loadRepoSetup, matchesExtensions } from "../lib/setup.ts";
 import { commonDir, git, run } from "../lib/shell.ts";
+import { analyzeComplexity } from "./complexity.ts";
 import {
   computeDiffDocStats,
   rgPatch,
@@ -257,6 +258,8 @@ export async function prepareReview({
       ]
     : [];
   const vs = runVerifyScript(root, verifyScript, env);
+  const complexity =
+    base || since ? analyzeComplexity({ base: base || "HEAD", cwd: root, since: since || undefined }) : null;
   const pfPlanPath = join(root, "tmp", "preflight-plan.md");
   const hasPfPlan = existsSync(pfPlanPath);
   const pfPlanText = hasPfPlan ? readFileSync(pfPlanPath, "utf8").slice(0, 8_000).trim() : "";
@@ -264,26 +267,35 @@ export async function prepareReview({
     ? [`- Pre-flight plan (${pfPlanPath}) -> present`]
     : ["- WARNING: tmp/preflight-plan.md missing (builder did not record a fresh-spec Build Pre-flight plan)"];
   const vsLine = vs.ran ? [`- Review verify script (${vs.path}) -> ${fmt(vs.ok, "PASS", vs.output)}`] : [];
+  const complexityLine = complexity
+    ? [
+        `- Complexity & docstrings (${complexity.diffRange}) -> ${complexity.ok ? `PASS (${complexity.summary.changedCount} changed, ${complexity.summary.warningCount} warning(s))` : `FAIL (${complexity.summary.failureCount} failure(s))`}`,
+      ]
+    : [];
   const pfLines = [
     `- Diff stats: +${ds.added} / -${ds.removed} (net ${ds.net >= 0 ? "+" : ""}${ds.net} LOC); docstrings +${ds.docsAdded} / -${ds.docsRemoved} (net ${ds.docsNet >= 0 ? "+" : ""}${ds.docsNet})`,
     ...docStripNote,
     ...pfPlanLine,
     ...vsLine,
+    ...complexityLine,
     ...rg.passed.map((p) => `- rg -n '${p}' ${scope} -> 0 matches (PASS)`),
     ...rg.failed.map((f) => `- rg -n '${f.pattern}' ${scope} -> MATCHES FOUND:\n${f.output}`),
     ...tc.results.map((r) => `- ${r.command} -> ${fmt(r.ok, "PASS (0 errors)", r.output)}`),
     ...lint.results.map(lintLine),
   ];
-  const pfOk = rg.ok && tc.ok && lint.ok && vs.ok;
+  const pfOk = rg.ok && tc.ok && lint.ok && vs.ok && (complexity ? complexity.ok : true);
   const pfBody = (pfLines.length ? pfLines : ["- (no local checks ran)"]).join("\n");
   const pfPlanBlock = hasPfPlan ? `\n\n## Pre-flight Plan (${pfPlanPath})\n${pfPlanText}` : "";
+  const complexityBlock = complexity
+    ? `\n\n## Complexity & Docstring Delta\n\`\`\`text\n${complexity.text}\n\`\`\``
+    : "";
   const vsBlock = vs.ran
     ? `\n\n## Review Verify Script (${vs.ok ? "PASS" : "FAIL"}: ${vs.path})\n\`\`\`js\n${vs.source}\n\`\`\`\n\`\`\`\n${vs.output || "(no output)"}\n\`\`\``
     : "";
   const bfHead = "Known Base Failures (verified pre-existing on base — do not blame PR)";
   writeFileSync(
     preflightFile,
-    `# Deterministic Preflight Results\n\n${pfBody}${pfPlanBlock}${vsBlock}${sec(bfHead, baseFails)}\n`,
+    `# Deterministic Preflight Results\n\n${pfBody}${complexityBlock}${pfPlanBlock}${vsBlock}${sec(bfHead, baseFails)}\n`,
   );
   // Incremental --since lint covers only new commits, so it can record a failure but never clear an earlier lint failure.
   const lintPatch = since ? (lint.ok ? {} : { linted: false }) : lint.ranAny ? { linted: lint.ok } : {};
@@ -317,7 +329,7 @@ export async function prepareReview({
     bLen(diff) <= 32_000
       ? `\n\n## Inline Diff (${bLen(diff)} B)\n\`\`\`diff\n${diff}\n\`\`\``
       : `\n\n## Diff Chunks (${bLen(diff)} B total - load via 1 codemode Promise.allSettled)\n${chunkLines.join("\n")}`;
-  writeFileSync(inlineBundleFile, `${brief}${pfPlanBlock}${vsBlock}\n\n${todosText}${diffSection}\n`);
+  writeFileSync(inlineBundleFile, `${brief}${complexityBlock}${pfPlanBlock}${vsBlock}\n\n${todosText}${diffSection}\n`);
   const res = {
     tmpDir: dir,
     pr: Number(pr),
@@ -326,6 +338,7 @@ export async function prepareReview({
     ...(since && { since }),
     ...(hasPfPlan && { preflightPlanFile: pfPlanPath }),
     ...(vs.ran && { reviewVerifyOk: vs.ok, reviewVerifyScript: vs.path }),
+    ...(complexity && { complexityOk: complexity.ok }),
     totalLines,
     files,
     chunks,
