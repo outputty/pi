@@ -246,6 +246,7 @@ function gitDiffFiles(cwd: string, base: string): string[] {
   }
 }
 
+/** Builds the scoped prompt for a fan-out research or review subagent node. */
 function buildPrompt(
   mode: FanOutMode,
   traversal: FanOutTraversal,
@@ -293,6 +294,7 @@ function buildPrompt(
   ].join("\n");
 }
 
+/** Creates a fan-out node with its configured agent specification. */
 function makeNode(
   mode: FanOutMode,
   agentType: FanOutAgentType,

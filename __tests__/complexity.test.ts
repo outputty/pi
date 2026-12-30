@@ -13,6 +13,7 @@ import { initFanOut } from "../cli/research/fan-out.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const CLI = join(ROOT, "cli/index.ts");
 
+/** Initializes a temporary git repository on branch `main` for complexity tests. */
 function initGitRepo(dir: string): void {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
   git("init", "-b", "main");
@@ -20,6 +21,7 @@ function initGitRepo(dir: string): void {
   git("config", "user.name", "Test User");
 }
 
+/** Stages and commits all files in a temporary test repository. */
 function commitAll(dir: string, message: string): void {
   execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "pipe" });
   execFileSync("git", ["commit", "-m", message], { cwd: dir, stdio: "pipe" });
