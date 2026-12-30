@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.68.1
+
+### Patch Changes
+
+- Fix planning session `github_ticket` filing lock so editing `plans/<slug>.md` scratch files or invoking `reviewer` / `reviewer-neon` via `codemode` or before `s.plan` flips no longer leaves filing blocked after adversarial review passes.
+
 ## 0.68.0
 
 ### Minor Changes

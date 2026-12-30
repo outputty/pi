@@ -340,8 +340,6 @@ const isPlanDraftEdit = (tool: string, i: Rec): boolean => {
   }
   return false;
 };
-const isPlanScratchEdit = (tool: string, i: Rec): boolean =>
-  /^(edit|write)$/.test(tool) && /(^|[\\/])plans[\\/].*\.md$/i.test(String(i.path ?? ""));
 function hasTmpMarkdownDraft(cwd?: string): boolean {
   if (!cwd) return false;
   const walk = (dir: string, depth: number): boolean => {
@@ -375,12 +373,19 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
   };
   const applyPlanTool = (tool: string, i: Rec, cwd?: string) => {
     const ticketDraftEdit = isPlanDraftEdit(tool, i);
-    const draftEdit = ticketDraftEdit || isPlanScratchEdit(tool, i);
     const role = tool === "Agent" ? trim(i.subagent_type) : "";
-    const isFreshTicketReviewer = /^reviewer(-neon)?$/.test(role) && !trim(i.resume) && !isPlanDepthPrompt(i.prompt);
+    const code = String(i.code ?? "");
+    const isCodemodeReviewer =
+      tool === "codemode" &&
+      /\btools\.Agent\s*\(/.test(code) &&
+      /subagent_type\s*:\s*["']reviewer(-neon)?["']/i.test(code) &&
+      !/\bresume\s*:/.test(code) &&
+      !/Plan depth analysis/i.test(code);
+    const isFreshTicketReviewer =
+      (/^reviewer(-neon)?$/i.test(role) && !trim(i.resume) && !isPlanDepthPrompt(i.prompt)) || isCodemodeReviewer;
     if (ticketDraftEdit) s.dr = true;
     if (isFreshTicketReviewer) s.pr = s.dr || hasTmpMarkdownDraft(cwd);
-    else if (draftEdit) s.pr = false;
+    else if (ticketDraftEdit) s.pr = false;
   };
   const syncFromBranch = (ctx?: Partial<ExtensionContext>) => {
     const mgr = ctx?.sessionManager as { getBranch?: () => unknown[] } | undefined;
@@ -533,7 +538,7 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     if (s.build && codeEdit) t.td = true;
     t.d = s.build && codeEdit ? true : isReviewerAgent ? false : t.d;
     // Fresh non-depth reviewer after ticket drafts (including script/subagent-generated tmp/**/*.md) unlocks filing/batch; .json manifests never invalidate review.
-    if (s.plan) applyPlanTool(tool, i, ctx?.cwd);
+    if (!s.build && !sh.isSubagentChild(ctx, deps.env)) applyPlanTool(tool, i, ctx?.cwd);
     if (cfg) {
       (!i.model && cfg.model && (i.model = cfg.model), !i.thinking && cfg.thinking && (i.thinking = cfg.thinking));
       if (cfg.rules.length && typeof i.prompt === "string" && !i.prompt.includes("<repo_agent_rules>"))

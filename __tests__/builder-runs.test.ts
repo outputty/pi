@@ -920,8 +920,9 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
       ),
       undefined,
     );
-    // Writing a .json batch manifest after review must NOT re-lock github_ticket batch or edit.
+    // Writing a .json batch manifest or updating plans/<slug>.md scratch file after review must NOT re-lock github_ticket batch or edit.
     assert.equal(await scriptPlan.call({ path: "tmp/ready-ops.json" }, "write", "tc-s-ops", sCtx), undefined);
+    assert.equal(await scriptPlan.call({ path: "plans/consistency.md" }, "edit", "tc-s-scratch", sCtx), undefined);
     assert.equal(await scriptPlan.call(batchCmd, "github_ticket", "tc-s-batch-ok", sCtx), undefined);
     assert.equal(
       await scriptPlan.call(
