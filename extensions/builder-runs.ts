@@ -332,7 +332,8 @@ const isPlanDraftEdit = (tool: string, i: Rec): boolean => {
       /(?:>|tee\s+).*tmp\/\S+\.md\b/i.test(cmd) || /(?:^|[;&|]\s*)(?:node|tsx|python3?|bash|sh)\s+\S*tmp\//i.test(cmd)
     );
   }
-  if (tool === "codemode") return /tmp\/[^\s"'`]+\.md\b/i.test(code) && /\b(write|edit)\b/i.test(code);
+  if (tool === "codemode")
+    return /tmp\/[^\s"'`]+\.md\b/i.test(code) && /\b(?:tools\.(?:write|edit)|writeFileSync)\s*\(/i.test(code);
   if (tool === "Agent" && !/^reviewer(-neon)?$/i.test(trim(i.subagent_type))) {
     return /\btmp\/[^\s"'`]*\.md\b|\btmp\/rewrites\b/i.test(String(i.prompt ?? ""));
   }

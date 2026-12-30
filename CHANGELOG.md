@@ -6,6 +6,12 @@
 
 - Move the review framework into `@outputty/pi` as a single package-owned `review` skill, inline unified diff hunk parsing in `review-prep`, update `system/code.md` docstring requirements for changed functions, and remove per-repo `.pi/skills/review*` and `hunks.ts` scaffolding.
 
+## 0.68.2
+
+### Patch Changes
+
+- Fix `isPlanDraftEdit("codemode")` false positive in `extensions/builder-runs.ts` so reading `tmp/*.md` and calling `tools.github_ticket({ action: "edit" | "batch" })` inside `codemode` does not reset the adversarial review unlock (`s.pr = false`).
+
 ## 0.68.1
 
 ### Patch Changes
