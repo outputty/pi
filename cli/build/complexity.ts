@@ -2,6 +2,7 @@
 /** Computes deterministic diff-scoped AST complexity metrics and changed-function docstring gates. */
 import { resolve } from "node:path";
 import { parseSync } from "oxc-parser";
+import { resolveCallersViaLsp } from "../../extensions/lsp.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { type ComplexityThresholds, DEFAULT_TS_EXTENSIONS, loadRepoSetup } from "../lib/setup.ts";
 import { git } from "../lib/shell.ts";
@@ -37,6 +38,7 @@ export interface ChangedFunctionReport {
   breaches: string[];
   docstringStatus: DocstringStatus;
   docstringFailed: boolean;
+  callers?: string[];
 }
 
 export interface ComplexityReport {
@@ -552,7 +554,8 @@ function formatFunctionLine(fn: ChangedFunctionReport): string {
     `cognitive ${fn.before.cognitive} -> ${fn.after.cognitive} (${formatDelta(fn.deltas.cognitive)}), ` +
     `nesting ${fn.before.nesting} -> ${fn.after.nesting} (${formatDelta(fn.deltas.nesting)}), ` +
     `loc ${fn.before.loc} -> ${fn.after.loc} (${formatDelta(fn.deltas.loc)})`;
-  return `- ${fn.key} (${fn.visibility}): ${metricsStr}${formatComplexityTag(fn)} | docstring: ${formatDocstringTag(fn.docstringStatus)}`;
+  const callerSuffix = fn.callers?.length ? ` | callers: ${fn.callers.join(", ")}` : "";
+  return `- ${fn.key} (${fn.visibility}): ${metricsStr}${formatComplexityTag(fn)} | docstring: ${formatDocstringTag(fn.docstringStatus)}${callerSuffix}`;
 }
 
 /** Formats the summary line for the complexity report. */
@@ -683,6 +686,24 @@ export function analyzeComplexity(opts: { base: string; cwd?: string; since?: st
   return { ...partial, text: formatComplexityReport(partial) };
 }
 
+/**
+ * Enriches a complexity report with symbol-level parent callers resolved via repo LSP.
+ *
+ * @example
+ * const enriched = await attachLspCallers(process.cwd(), analyzeComplexity({ base: "main" }));
+ */
+export async function attachLspCallers(cwd: string, report: ComplexityReport): Promise<ComplexityReport> {
+  if (report.functions.length === 0) return report;
+  const targets = report.functions.map((fn) => ({ file: fn.file, name: fn.id }));
+  const callerMap = await resolveCallersViaLsp(resolve(cwd), targets);
+  const functions = report.functions.map((fn) => {
+    const callers = callerMap[fn.key];
+    return callers?.length ? { ...fn, callers } : fn;
+  });
+  const next = { ...report, functions };
+  return { ...next, text: formatComplexityReport(next) };
+}
+
 export const command = {
   meta: { name: "complexity", description: "Run deterministic diff-scoped complexity and docstring gate" },
   args: {
@@ -692,9 +713,10 @@ export const command = {
     since: { type: "string" as const, description: "Previous HEAD SHA for incremental diff" },
     json: { type: "boolean" as const, description: "Print structured JSON instead of text report" },
   },
-  run({ args }: { args: Record<string, any> }) {
+  async run({ args }: { args: Record<string, any> }) {
     const base = String(args.base || args.feature || "main");
-    const report = analyzeComplexity({ base, cwd: args.cwd, since: args.since });
+    const cwd = resolve(String(args.cwd || process.cwd()));
+    const report = await attachLspCallers(cwd, analyzeComplexity({ base, cwd, since: args.since }));
     if (args.json) print(report);
     else console.log(report.text);
     if (!report.ok) process.exitCode = 1;

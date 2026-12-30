@@ -11,7 +11,7 @@ import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins 
 import { matchingRuleFiles } from "../lib/rules.ts";
 import { loadRepoSetup, matchesExtensions } from "../lib/setup.ts";
 import { commonDir, git, run } from "../lib/shell.ts";
-import { analyzeComplexity } from "./complexity.ts";
+import { analyzeComplexity, attachLspCallers } from "./complexity.ts";
 import {
   computeDiffDocStats,
   rgPatch,
@@ -176,11 +176,14 @@ type PrepOpts = {
   verifyScript?: S;
 };
 /** Runs complexity analysis when a base or since ref is provided and formats preflight metadata. */
-function buildReviewComplexity(base: S, since: S, cwd: S) {
+async function buildReviewComplexity(base: S, since: S, cwd: S) {
   if (!base && !since) {
     return { ran: false, ok: true, lines: [] as S[], block: "", meta: {} as { complexityOk?: boolean } };
   }
-  const complexity = analyzeComplexity({ base: base || "HEAD", cwd, since: since || undefined });
+  const complexity = await attachLspCallers(
+    cwd,
+    analyzeComplexity({ base: base || "HEAD", cwd, since: since || undefined }),
+  );
   const status = complexity.ok
     ? `PASS (${complexity.summary.changedCount} changed, ${complexity.summary.warningCount} warning(s))`
     : `FAIL (${complexity.summary.failureCount} failure(s))`;
@@ -276,7 +279,7 @@ export async function prepareReview({
       ]
     : [];
   const vs = runVerifyScript(root, verifyScript, env);
-  const [cx, pfPlanPath] = [buildReviewComplexity(base, since, root), join(root, "tmp", "preflight-plan.md")];
+  const [cx, pfPlanPath] = [await buildReviewComplexity(base, since, root), join(root, "tmp", "preflight-plan.md")];
   const hasPfPlan = existsSync(pfPlanPath);
   const pfPlanText = hasPfPlan ? readFileSync(pfPlanPath, "utf8").slice(0, 8_000).trim() : "";
   const pfPlanLine = hasPfPlan

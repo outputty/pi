@@ -10,7 +10,7 @@ import { globSync } from "tinyglobby";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { writeJsonAtomic } from "../lib/fs.ts";
 import { loadRepoSetup, resolveAgentConfig } from "../lib/setup.ts";
-import { analyzeComplexity, type ComplexityReport } from "../build/complexity.ts";
+import { analyzeComplexity, attachLspCallers, type ComplexityReport } from "../build/complexity.ts";
 
 await initLexer;
 
@@ -594,29 +594,33 @@ export const command = {
         scope: { type: "string" as const, multiple: true, description: "Allowed scope path/glob (repeatable)" },
         horizontal: { type: "boolean" as const, description: "Enable horizontal sweep mode" },
       },
-      run({ args }: { args: Record<string, any> }) {
+      async run({ args }: { args: Record<string, any> }) {
         const axes = [
           ...((args.axis as string[] | undefined) ?? []),
           ...(args.axes ? String(args.axes).split(",") : []),
         ]
           .map((s) => s.trim())
           .filter(Boolean);
-        print(
-          initFanOut({
-            statePath: String(args.state),
-            cwd: args.cwd,
-            base: args.base,
-            topic: String(args.topic ?? ""),
-            axes,
-            scopes: (args.scope as string[] | undefined) ?? [],
-            mode: (args.mode as FanOutMode | undefined) ?? "research",
-            agentType: args.agent as FanOutAgentType | undefined,
-            horizontal: Boolean(args.horizontal),
-            depth: parsePositiveInt(args.depth, DEFAULT_DEPTH, "--depth"),
-            model: args.model,
-            thinking: args.thinking,
-          }),
-        );
+        const res = initFanOut({
+          statePath: String(args.state),
+          cwd: args.cwd,
+          base: args.base,
+          topic: String(args.topic ?? ""),
+          axes,
+          scopes: (args.scope as string[] | undefined) ?? [],
+          mode: (args.mode as FanOutMode | undefined) ?? "research",
+          agentType: args.agent as FanOutAgentType | undefined,
+          horizontal: Boolean(args.horizontal),
+          depth: parsePositiveInt(args.depth, DEFAULT_DEPTH, "--depth"),
+          model: args.model,
+          thinking: args.thinking,
+        });
+        if (res.mode === "review" && args.base && res.complexity) {
+          const cwd = resolve(args.cwd || process.cwd());
+          const enriched = await attachLspCallers(cwd, analyzeComplexity({ base: String(args.base), cwd }));
+          res.complexity = { ok: enriched.ok, summary: enriched.summary, text: enriched.text };
+        }
+        print(res);
       },
     },
     config: {
