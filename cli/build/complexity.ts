@@ -462,12 +462,15 @@ function collectBreaches(
 ): { hotspotBreaches: string[]; deltaBreaches: string[] } {
   const hotspotBreaches: string[] = [];
   const deltaBreaches: string[] = [];
+  const isModified = before.loc > 0;
   for (const key of ["cyclomatic", "cognitive", "nesting", "loc"] as const) {
     const preExisting = before[key] > thresholds.hotspot[key] && deltas[key] <= 0;
     if (!preExisting && after[key] > thresholds.hotspot[key])
       hotspotBreaches.push(`${key} > ${thresholds.hotspot[key]}`);
     const deltaKey = `${key}Delta` as keyof ComplexityThresholds["delta"];
-    if (deltas[key] > thresholds.delta[deltaKey]) deltaBreaches.push(`${deltaKey} > ${thresholds.delta[deltaKey]}`);
+    if (isModified && deltas[key] > thresholds.delta[deltaKey]) {
+      deltaBreaches.push(`${deltaKey} > ${thresholds.delta[deltaKey]}`);
+    }
   }
   return { hotspotBreaches, deltaBreaches };
 }

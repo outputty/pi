@@ -95,6 +95,9 @@ test("analyzeComplexity enforces docstring states, hotspot/delta thresholds, det
         "",
         "/** Will be deleted. */",
         "function removedFn() { return 1; }",
+        "",
+        "/** Will get large delta. */",
+        "export function largeDeltaFn(x: number) { return x; }",
       ].join("\n"),
     );
     commitAll(dir, "base");
@@ -126,8 +129,8 @@ test("analyzeComplexity enforces docstring states, hotspot/delta thresholds, det
         "",
         "function missingDoc(x: number) { return x; }",
         "",
-        "/** Updated docstring for new complex fn. */",
-        "export function largeNew(x: number) {",
+        "/** Updated docstring for modified complex fn. */",
+        "export function largeDeltaFn(x: number) {",
         "  if (x > 1 && x < 2 && x !== 3 && x !== 4 && x !== 5 && x !== 6 && x !== 7) return 1;",
         "  return 0;",
         "}",
@@ -157,7 +160,7 @@ test("analyzeComplexity enforces docstring states, hotspot/delta thresholds, det
     assert.match(run1.stdout, /src\/app\.ts#missingDoc \(internal\).*MISSING \[FAIL: docstring required\]/);
     assert.match(
       run1.stdout,
-      /src\/app\.ts#largeNew \(exported\).*\[FAIL: large delta breach \(cyclomaticDelta > 5\)\].*UPDATED \[REVIEW: semantic audit\]/,
+      /src\/app\.ts#largeDeltaFn \(exported\).*\[FAIL: large delta breach \(cyclomaticDelta > 5\)\].*UPDATED \[REVIEW: semantic audit\]/,
     );
 
     const report = analyzeComplexity({ base: "main", cwd: dir });

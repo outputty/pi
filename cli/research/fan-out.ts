@@ -366,9 +366,10 @@ function writeState(statePath: string, state: FanOutState): void {
 
 /** Computes complexity summary for review-mode fan-out when `base` is provided. */
 function computeReviewComplexity(mode: FanOutMode, base: string | undefined, cwd: string) {
-  if (mode !== "review" || !base) return undefined;
+  if (mode !== "review" || !base) return { text: undefined, patch: {} as { complexity?: FanOutState["complexity"] } };
   const result = analyzeComplexity({ base, cwd });
-  return { ok: result.ok, summary: result.summary, text: result.text };
+  const complexity = { ok: result.ok, summary: result.summary, text: result.text };
+  return { text: result.text, patch: { complexity } as { complexity?: FanOutState["complexity"] } };
 }
 
 /** Initializes a branching Mega Fan-Out state file and returns Level 1 agent specs. */
@@ -415,7 +416,7 @@ export function initFanOut(opts: {
       title: ax,
       question: ax,
       allowedPaths,
-      complexityText: complexity?.text,
+      complexityText: complexity.text,
     });
   });
 
@@ -434,7 +435,7 @@ export function initFanOut(opts: {
     done: false,
     seenKeys: nodes.map((n) => n.key),
     nodes,
-    ...(complexity ? { complexity: { ok: complexity.ok, summary: complexity.summary, text: complexity.text } } : {}),
+    ...complexity.patch,
   };
   writeState(opts.statePath, state);
   return {
@@ -447,7 +448,7 @@ export function initFanOut(opts: {
     depth,
     model,
     thinking,
-    ...(complexity ? { complexity: { ok: complexity.ok, summary: complexity.summary, text: complexity.text } } : {}),
+    ...complexity.patch,
     agents: nodes.map((n) => n.agent),
   };
 }

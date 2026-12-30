@@ -177,7 +177,9 @@ type PrepOpts = {
 };
 /** Runs complexity analysis when a base or since ref is provided and formats preflight metadata. */
 function buildReviewComplexity(base: S, since: S, cwd: S) {
-  if (!base && !since) return { ran: false, ok: true, lines: [] as S[], block: "" };
+  if (!base && !since) {
+    return { ran: false, ok: true, lines: [] as S[], block: "", meta: {} as { complexityOk?: boolean } };
+  }
   const complexity = analyzeComplexity({ base: base || "HEAD", cwd, since: since || undefined });
   const status = complexity.ok
     ? `PASS (${complexity.summary.changedCount} changed, ${complexity.summary.warningCount} warning(s))`
@@ -187,6 +189,7 @@ function buildReviewComplexity(base: S, since: S, cwd: S) {
     ok: complexity.ok,
     lines: [`- Complexity & docstrings (${complexity.diffRange}) -> ${status}`],
     block: `\n\n## Complexity & Docstring Delta\n\`\`\`text\n${complexity.text}\n\`\`\``,
+    meta: { complexityOk: complexity.ok } as { complexityOk?: boolean },
   };
 }
 
@@ -344,7 +347,7 @@ export async function prepareReview({
     ...(since && { since }),
     ...(hasPfPlan && { preflightPlanFile: pfPlanPath }),
     ...(vs.ran && { reviewVerifyOk: vs.ok, reviewVerifyScript: vs.path }),
-    ...(cx.ran && { complexityOk: cx.ok }),
+    ...cx.meta,
     totalLines,
     files,
     chunks,
