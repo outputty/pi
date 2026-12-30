@@ -49,8 +49,9 @@ export function discoverRepoCodingSkills(root: S): S[] {
       cwd: root,
       dot: true,
       onlyFiles: true,
-      ignore: [".pi/skills/review/SKILL.md", ".pi/skills/review-*/SKILL.md"],
-    }).sort();
+    })
+      .filter((p) => !/\.pi\/skills\/review(?:-[^/]+)?\/SKILL\.md$/.test(p))
+      .sort();
   } catch {
     return [];
   }
@@ -82,7 +83,7 @@ export function detectRepoDefaults(repoRoot: S): Dict {
     limits: {} as Limits,
     models: { thinking: {} } as { thinking: Record<S, S>; [role: S]: any },
     agents: { rules: arr() } as { rules: S[]; oracleMaxRulings?: number; [role: S]: any },
-    skills: { coding, review: ".pi/skills/review/SKILL.md" },
+    skills: { coding },
   };
   if (has("package.json", ".nvmrc", "tsconfig.json", "tsconfig.test.json", "node_modules")) {
     const hasBin = (t: S) => has(`node_modules/.bin/${t}`);
@@ -172,7 +173,7 @@ function defaultSetup(repoRoot?: S) {
   const d = { typecheckExtensions: arr(), checks: {} as Dict, lsp, limits: {} as Limits };
   const e = { models: { thinking: {} } as { thinking: Record<S, S>; [role: S]: any } };
   const f = { agents: { rules: arr() } as { rules: S[]; oracleMaxRulings?: number; [role: S]: any } };
-  const g = { skills: { coding: arr(), review: ".pi/skills/review/SKILL.md" } };
+  const g = { skills: { coding: arr() } };
   const fallback = Object.assign(a, b, c, d, e, f, g);
   return repoRoot ? (Object.assign(fallback, detectRepoDefaults(repoRoot)) as typeof fallback) : fallback;
 }
@@ -258,7 +259,7 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
     return { ...(model && { model }), ...(th && { thinking: th }), ...(rules.length && { rules }) };
   });
   d.agents = { rules: strs(lA.rules ?? bA.rules), ...(maxR !== undefined && { oracleMaxRulings: maxR }), ...roles };
-  d.skills = { coding: ps(skills.coding, d.skills.coding), review: str(skills.review) ?? d.skills.review };
+  d.skills = { coding: ps(skills.coding, d.skills.coding) };
   return d;
 }
 

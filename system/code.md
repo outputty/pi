@@ -1,6 +1,6 @@
 # Outputty coding standards
 
-Shared coding bar read by all coding, planning, prototyping, research, and review skills/agents (plus `.pi/skills/review-*/SKILL.md`). A repo's root `code.md` extends or overrides this file where they disagree, alongside `prd.md`, `trd.md`, and `glossary.md`.
+Shared coding bar read by all coding, planning, prototyping, research, and review skills/agents (including the shared `review` skill). A repo's root `code.md` extends or overrides this file where they disagree, alongside `prd.md`, `trd.md`, and `glossary.md`.
 
 ## 1. Think before coding
 
@@ -39,5 +39,5 @@ The test: Every changed line traces directly to the request or the ticket's **Do
 - **Orchestrators and steps (CQS)**: split multi-step functions into an orchestrator (`orchestrate<Action>`, calling steps in order with no loops or mutations) and single-job steps, each strictly a query (returns data, mutates nothing) or a command (mutates state and returns `void`).
 - **Guard clauses**: return or continue early with one guard per condition; avoid `else` after returns/guards and avoid speculative `try/catch`.
 - **Names**: use whole domain words for every identifier - including sort comparator parameters (never `a`/`b` or `first`/`second`) - and verb phrases for functions.
-- **Docstrings & comments (ASD-STE100)**: write all code comments and docstrings in **ASD-STE100** (Simplified Technical English). Give every exported unit a concise docstring (`/** ... */` in TypeScript) that opens with **why** it exists and includes an `@example` showing a realistic use case that justifies why the unit exists (never toy input permutations - put input permutations in tests); omit `@param`/`@returns` tags that only restate the signature.
+- **Docstrings & comments (ASD-STE100)**: write all code comments and docstrings in **ASD-STE100** (Simplified Technical English). Give every exported unit and every changed function (exported or internal) a concise docstring (`/** ... */` in TypeScript) that opens with **why** it exists, includes a realistic `@example` where warranted (never toy input permutations - put input permutations in tests), omits `@param`/`@returns` tags that only restate the signature, and stays accurate after the change.
 - **Tests**: test end to end through public entry points using real production modules; mock only external boundaries that cannot run locally and state why.

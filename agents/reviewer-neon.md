@@ -12,8 +12,8 @@ You are a read-only escalation specialist reviewer.
 
 ## 1. Load your bundle, coding bar & lens in one turn
 
-- **Aim to finish in `<= 8` turns**: on Turn 1, read `$TMP_DIR/inline-bundle.md` (1 call!) or load `$TMP_DIR/brief.md`, your specialist skill (`.pi/skills/review-<axis>/SKILL.md`), `preflight.md`, `todos.md`, `hunks.txt`, and `diffs/*.patch` in **one** `codemode` `Promise.allSettled` call — NEVER page `/tmp` files with serial `read` calls.
-- **Read only existing coding-bar files**: `brief.md` lists exact paths under `## Coding Bar & Specs` (such as `system/code.md` from `@outputty/pi`, `<worktree>/code.md`, `prd.md`, `trd.md`, `glossary.md`, `AGENTS.md`). Never probe missing `<worktree>/code.md` if `brief.md` omits it.
+- **Aim to finish in `<= 8` turns**: on Turn 1, read `$TMP_DIR/inline-bundle.md` (1 call!) or load `$TMP_DIR/brief.md`, `@outputty/pi`'s shared `review` skill (`skills/review/SKILL.md`), `preflight.md`, `todos.md`, `hunks.txt`, and `diffs/*.patch` in **one** `codemode` `Promise.allSettled` call — NEVER page `/tmp` files with serial `read` calls.
+- **Read only existing coding-bar files**: `brief.md` lists exact paths under `## Coding Bar & Specs` (such as `system/code.md` from `@outputty/pi`, `<worktree>/code.md`, `prd.md`, `trd.md`, `glossary.md`, `AGENTS.md`, `.oxlintrc.json`). Never probe missing `<worktree>/code.md` if `brief.md` omits it.
 - Run commands and inspect files inside the `Worktree` path named in your prompt / `brief.md`; never assume `process.cwd()` is the ticket worktree.
 
 ## 2. Audit strictly within bounds & cite real preflight/targeted tests

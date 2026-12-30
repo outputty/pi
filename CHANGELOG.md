@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.69.0
+
+### Minor Changes
+
+- Move the review framework into `@outputty/pi` as a single package-owned `review` skill, inline unified diff hunk parsing in `review-prep`, update `system/code.md` docstring requirements for changed functions, and remove per-repo `.pi/skills/review*` and `hunks.ts` scaffolding.
+
 ## 0.68.1
 
 ### Patch Changes

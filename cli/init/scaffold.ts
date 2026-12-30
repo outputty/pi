@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/** Scaffolds repo templates, gitignore hygiene, `.pi/package.json`, and review `hunks.ts` for `/skill:init`. */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+/** Scaffolds repo templates, gitignore hygiene, and `.pi/package.json` for `/skill:init`. */
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { readJsonOptional } from "../lib/fs.ts";
@@ -31,24 +31,16 @@ function readUnifiedDiff(targetPath: string, sourcePath: string): string {
   }
 }
 
-function syncTemplateFile(
-  root: string,
-  sourceRel: string,
-  targetRel: string,
-  write: boolean,
-  executable = false,
-): TemplateSyncResult {
+function syncTemplateFile(root: string, sourceRel: string, targetRel: string, write: boolean): TemplateSyncResult {
   const sourcePath = join(PKG_ROOT, sourceRel);
   const targetPath = join(root, targetRel);
   if (!existsSync(targetPath)) {
     if (!write) return { target: targetRel, status: "missing" };
     mkdirSync(dirname(targetPath), { recursive: true });
     copyFileSync(sourcePath, targetPath);
-    if (executable) chmodSync(targetPath, 0o755);
     return { target: targetRel, status: "created" };
   }
   if (readFileSync(targetPath, "utf8") === readFileSync(sourcePath, "utf8")) {
-    if (write && executable) chmodSync(targetPath, 0o755);
     return { target: targetRel, status: "unchanged" };
   }
   return { target: targetRel, status: "differs", diff: readUnifiedDiff(targetPath, sourcePath) };
@@ -87,21 +79,18 @@ function syncPiPackageJson(root: string, write: boolean): FileSyncStatus | "not-
 }
 
 /**
- * Scaffolds outputty templates, `.gitignore` entries, `plans/.gitkeep`, `.pi/package.json`, and optional review `hunks.ts`.
+ * Scaffolds outputty templates, `.gitignore` entries, `plans/.gitkeep`, and `.pi/package.json`.
  *
  * @example
- * const result = orchestrateInitScaffold({ cwd: process.cwd(), write: true, review: true });
+ * const result = orchestrateInitScaffold({ cwd: process.cwd(), write: true });
  */
-export function orchestrateInitScaffold(opts: { cwd?: string; write?: boolean; review?: boolean } = {}) {
+export function orchestrateInitScaffold(opts: { cwd?: string; write?: boolean } = {}) {
   const root = resolve(opts.cwd ?? process.cwd());
   const write = Boolean(opts.write);
   const templates = TEMPLATE_PAIRS.map(([src, dst]) => syncTemplateFile(root, src, dst, write));
   const gitignore = syncGitignore(root, write);
   const plansGitkeep = syncPlansKeep(root, write);
   const piPackageJson = syncPiPackageJson(root, write);
-  const reviewHunks = opts.review
-    ? syncTemplateFile(root, "skills/init/references/hunks.ts", ".pi/skills/review/scripts/hunks.ts", write, true)
-    : undefined;
   return {
     cwd: root,
     written: write,
@@ -109,19 +98,17 @@ export function orchestrateInitScaffold(opts: { cwd?: string; write?: boolean; r
     gitignore,
     plansGitkeep,
     piPackageJson,
-    ...(reviewHunks ? { reviewHunks } : {}),
   };
 }
 
 export const command = {
-  meta: { name: "scaffold", description: "Copy/diff repo templates, gitignore hygiene, and review helper script" },
+  meta: { name: "scaffold", description: "Copy/diff repo templates and gitignore hygiene" },
   args: {
     cwd: { type: "string" as const, description: "Repository directory" },
     write: { type: "boolean" as const, description: "Write missing scaffold files and gitignore entries" },
-    review: { type: "boolean" as const, description: "Also install executable .pi/skills/review/scripts/hunks.ts" },
   },
-  run({ args }: { args: { cwd?: string; write?: boolean; review?: boolean } }) {
-    print(orchestrateInitScaffold({ cwd: args.cwd, write: Boolean(args.write), review: Boolean(args.review) }));
+  run({ args }: { args: { cwd?: string; write?: boolean } }) {
+    print(orchestrateInitScaffold({ cwd: args.cwd, write: Boolean(args.write) }));
   },
 };
 
