@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.68.2
+
+### Patch Changes
+
+- Fix `isPlanDraftEdit("codemode")` false positive in `extensions/builder-runs.ts` so reading `tmp/*.md` and calling `tools.github_ticket({ action: "edit" | "batch" })` inside `codemode` does not reset the adversarial review unlock (`s.pr = false`).
+
 ## 0.68.1
 
 ### Patch Changes
