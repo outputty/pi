@@ -25,7 +25,7 @@ const VRE =
 const VRE_NO_PASS =
   /^([-*•]\s*)?(`+|\*{1,2})?VERDICT:\s*(MERGED|CLOSED|NEEDS-USER)\b|\/skill:init\s+review\b\.?\s*(`+|\*{1,2})?$/i;
 const TG = /^--(project|filter)(=|$)|^-(k|run)$|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\/\S+/;
-export const BUILD_AUTO_CONTINUE_PROMPT = "No VERDICT: use respond, steer_session rules, continue to VERDICT.";
+export const BUILD_AUTO_CONTINUE_PROMPT = "No VERDICT: use respond and continue to VERDICT.";
 export const BUILD_MERGE_CONTINUE_PROMPT = `Do not stop at VERDICT: PASS waiting for merge approval — feature-branch merge is already approved (no STOP <branch>). Build any remaining stack layer, or once all layers pass review on HEAD run \`github_pr_stack({ action: "merge" })\` (add \`stack: true, into: "<feature>"\` on a stack's top PR), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`).`;
 export const PLAN_INLINE_REFUSED = `Refused: plan in Herdr (without investigating first): node ${HERDR} plan --slug <slug> --base <branch> --idea "<idea>" (or --ticket <n>).`;
 export const ORACLE_RULING_LIMIT_REFUSED = "Refused: oracle budget used; fix in-ticket (§1) or file follow-up (§2).";
@@ -70,7 +70,7 @@ const BUILD_AUTOMATION = `<build_automation>
 - Never game LOC caps by stripping TSDocs/docstrings or cosmetically renaming helpers instead of inlining/deleting them. For any update, refactor, or deletion, explicitly verify the old files, symbols, shims, parallel paths, and mechanisms are gone (\`test ! -e\`, repo-wide \`rg ... = 0\`).
 - Batch truncated \`get_subagent_result\` fetches in one \`codemode\` \`Promise.allSettled\` turn; skip \`get_subagent_result\` when \`<task-notification>\` is untruncated.
 - Never pause mid-build for summaries; report via \`respond\`. Feature-branch merges via \`github_pr_stack\` are ALREADY approved unless \`STOP <branch>\` was explicitly passed — never stop at \`VERDICT: PASS\` waiting for user/orchestrator merge approval. Once all layers pass independent review on \`HEAD\`, run \`github_pr_stack({ action: "merge" })\` (add \`stack: true, into: "<feature>"\` on a stack's top PR), run \`ledger.ts add\`, complete todos, and finish with \`VERDICT: MERGED\` (or \`VERDICT: CLOSED\` / \`VERDICT: NEEDS-USER\`; \`VERDICT: PASS\` is only for \`STOP <branch>\` or orchestrators).
-- Persist any recurring bug, lint/typecheck trap, dependency, or review rule immediately via \`steer_session({ action: 'add', rule: '...' })\`.
+- After \`VERDICT: PASS\`, optionally run read-only \`friction-reviewer\` and log any build friction via \`outputty build friction log\` (never edit repo files or \`steer_session\` after \`PASS\`; recurring \`count >= 2\` clusters are handled via \`/skill:maintain-rules\`).
 </build_automation>`;
 const PLAN_AUTOMATION = `<plan_automation>
 - Before doing ANY codebase research, read ONLY the problem statement and run an iterative read-only depth-challenge subagent (\`reviewer-neon\`, or \`reviewer\`) via \`Agent({ resume })\` (up to 2-3 rounds) assuming each prior answer is still not deep enough, strictly biased **\`deletion -> simplification -> addition\`** (verifying deeper hypotheses against specs/code in follow-up rounds).

@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { buildChildEnv } from "../lib/env.ts";
+import { validateRuleFiles } from "../lib/rules.ts";
 import { loadRepoSetup, matchesExtensions } from "../lib/setup.ts";
 import { git, porcelainPath } from "../lib/shell.ts";
 import {
@@ -99,6 +100,8 @@ export function runStepCheck({
   const rg = rgZero.length ? runRgZeroChecks(root, rgZero, cfg.sourceRoots) : null;
   if (rg)
     Object.assign(s, { rgZeroPassed: rg.passed }, !rg.ok && { rgZeroOk: false, ok: false, rgZeroFailed: rg.failed });
+  const ruleIssues = validateRuleFiles(root, files);
+  if (ruleIssues.length) Object.assign(s, { ruleIssues, ok: false });
   const vs = runVerifyScript(root, verifyScript, env);
   if (vs.ran) {
     Object.assign(

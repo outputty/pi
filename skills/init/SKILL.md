@@ -71,7 +71,7 @@ Read the confirmed answers back as one short list, write `tmp/review-brief.md`, 
 
 ### 4b. Read the repo against the answers
 
-- **Rules & linter boundaries:** read `prd.md`, `trd.md`, `glossary.md`, optional `code.md` (extending `@outputty/pi`'s `system/code.md`), `AGENTS.md`/`CLAUDE.md`, `.pi/setup.json`, and linter/typecheck/pre-push configs; list linter `"error"` rules so specialists never duplicate them, and note `"warn"` rules new lines must not grow.
+- **Rules & linter boundaries:** read `prd.md`, `trd.md`, `glossary.md`, optional `code.md` (extending `@outputty/pi`'s `system/code.md`), `AGENTS.md`/`CLAUDE.md` (keep root `AGENTS.md` to project-level core principles; put package/subfolder-specific rules in `.pi/rules/<area>.md` with repo-relative `paths:` globs), `.pi/setup.json`, and linter/typecheck/pre-push configs; list linter `"error"` rules so specialists never duplicate them, and note `"warn"` rules new lines must not grow.
 - **Public API & surfaces:** check package manifests / exports, public entrypoints, wire/storage schemas, and parity siblings.
 - **Checks:** verify the exact commands that prove the brief (targeted tests, build prereqs, scripts) and note what passing output looks like.
 - Ask the user only what cannot be observed from code. If the checkout fails to build or checks fail to run, fix or report it before writing anything.

@@ -4,6 +4,7 @@ import { command as closeTicket } from "./close-ticket.ts";
 import { command as commit } from "./commit.ts";
 import { command as exec } from "./exec.ts";
 import { command as fileFollowup } from "./file-followup.ts";
+import { command as friction } from "./friction.ts";
 import { command as layer } from "./layer.ts";
 import { command as ledger } from "./ledger.ts";
 import { command as pick } from "./pick.ts";
@@ -29,6 +30,7 @@ export const buildCommand = {
     commit,
     exec,
     "file-followup": fileFollowup,
+    friction,
     layer,
     ledger,
     pick,

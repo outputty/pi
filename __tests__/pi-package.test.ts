@@ -112,8 +112,14 @@ describe("the reviewer, oracle, and scout agents ship model-agnostic under @tint
       "lsp",
       "respond",
     ]);
-    assert.deepEqual(readdirSync(AGENTS).sort(), ["oracle.md", "reviewer-neon.md", "reviewer.md", "scout.md"]);
-    for (const name of ["oracle", "reviewer", "reviewer-neon", "scout"]) {
+    assert.deepEqual(readdirSync(AGENTS).sort(), [
+      "friction-reviewer.md",
+      "oracle.md",
+      "reviewer-neon.md",
+      "reviewer.md",
+      "scout.md",
+    ]);
+    for (const name of ["friction-reviewer", "oracle", "reviewer", "reviewer-neon", "scout"]) {
       assert.equal(field(name, "name"), name);
       assert.equal(field(name, "model"), undefined, `${name}: model must live in .pi/setup.json, not hardcoded`);
       assert.equal(field(name, "thinking"), undefined, `${name}: thinking must live in .pi/setup.json, not hardcoded`);

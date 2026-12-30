@@ -155,7 +155,7 @@ export function attachSteering(pi: ExtensionAPI, deps: OutputtyDeps): void {
     description: "Manage repo-scoped steering rules outside the codebase (list, add, toggle, remove, clear).",
     promptSnippet: "Persist confirmed steering rules outside the codebase across compactions",
     promptGuidelines: [
-      "When the user gives a standing preference ('always ...', 'never ...', 'from now on ...'), confirm before calling `steer_session({ action: 'add', rule })`; in build sessions, log spotted traps directly.",
+      "When the user gives a standing preference ('always ...', 'never ...', 'from now on ...'), confirm before calling `steer_session({ action: 'add', rule })`.",
     ],
     parameters: Type.Object({
       action: Type.Union(["list", "add", "toggle", "remove", "clear"].map((v) => Type.Literal(v))),

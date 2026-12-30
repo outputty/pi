@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.68.0
+
+### Minor Changes
+
+- Add scoped `.pi/rules/**/*.md` glob/size validation, `review-prep` scoped rule injection, decoupled `outputty build friction` logging/clustering, read-only post-PASS `friction-reviewer` agent, and `/skill:maintain-rules` (`deletion -> simplification -> addition`, `oxlint`/`--rg-zero` escalation, and non-circular evals), while consolidating `steer_session` to user-confirmed preferences.
+
 ## 0.67.0
 
 ### Minor Changes

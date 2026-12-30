@@ -8,6 +8,7 @@ import { createGithubPort } from "../../extensions/github/client.ts";
 import { runGithubTicket } from "../../extensions/github/tickets.ts";
 import { isMain, print, runCli } from "../lib/cli.ts";
 import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins } from "../lib/env.ts";
+import { matchingRuleFiles } from "../lib/rules.ts";
 import { loadRepoSetup, matchesExtensions } from "../lib/setup.ts";
 import { commonDir, findScript, git, run } from "../lib/shell.ts";
 import {
@@ -179,6 +180,8 @@ export async function prepareReview({
   writeFileSync(outTodos, todosFile && existsSync(todosFile) ? readFileSync(todosFile, "utf8") : noTodos);
   const [codingBar, testLayout] = [detectCodingBar(root, cfg), discoverTestLayout(root, cfg)];
   const changed = files.map((e) => e.file);
+  const scopedRules = matchingRuleFiles(root, changed);
+  const barWithRules = [...new Set([...codingBar, ...scopedRules])];
   const rg = runRgZeroChecks(root, rgZero, cfg.sourceRoots);
   const scope = cfg.sourceRoots.join(", ") || ".";
   const chk = (tpl: any, f: S[]) => runChecks(tpl, { files: f, changedFiles: changed }, root, env);
@@ -240,7 +243,9 @@ export async function prepareReview({
   const bundle = [briefFile, preflightFile, outTodos, ...h, ...chunks.map((c) => c.path)];
   const nodeLine = nodeBin && nodeBin !== runtimeBin ? `\n- Node bin: ${nodeBin}` : "";
   const testLine = cfg.checks.testTargeted ? `\n- Targeted test runner: ${cfg.checks.testTargeted}` : "";
-  const barLines = codingBar.length ? codingBar.map((f) => `- ${join(root, f)}`) : ["- (none present in repo root)"];
+  const barLines = barWithRules.length
+    ? barWithRules.map((f) => `- ${join(root, f)}`)
+    : ["- (none present in repo root)"];
   const skills = (cfg.skills.coding as S[]).map((s: S) => `- ${join(root, s)}`);
   const chunkLines = chunks.map((c) => `- ${c.path} (${c.bytes} B): ${c.files.join(", ")}`);
   const sinceNote = since ? ` | Incremental diff since ${since}` : "";
