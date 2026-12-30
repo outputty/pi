@@ -320,6 +320,24 @@ export function parseFunctionsInSource(filePath: string, source: string): { ok: 
   return { ok: true, functions };
 }
 
+/** Extracts arrow or function-expression initializers from a variable declaration. */
+function extractVariableFunctions(
+  decl: AstNode,
+  anchorStart: number,
+  isExportDecl: boolean,
+  exportedNames: ReadonlySet<string>,
+  recordFn: (id: string, fnNode: AstNode, anchor: number, exported: boolean) => void,
+): void {
+  const declarators = (decl.declarations ?? []) as AstNode[];
+  for (const declarator of declarators) {
+    const init = declarator.init;
+    if (declarator.id?.type !== "Identifier" || !init || !FUNCTION_NODES.has(init.type)) continue;
+    const name = String(declarator.id.name);
+    const varAnchor = declarators.length === 1 ? anchorStart : Number(declarator.start ?? anchorStart);
+    recordFn(name, init, varAnchor, isExportDecl || exportedNames.has(name));
+  }
+}
+
 /** Extracts top-level function, variable-function, or class-method entries from one statement. */
 function extractStatementFunctions(
   decl: AstNode,
@@ -335,14 +353,7 @@ function extractStatementFunctions(
     return;
   }
   if (decl.type === "VariableDeclaration") {
-    const declarators = (decl.declarations ?? []) as AstNode[];
-    for (const declarator of declarators) {
-      if (declarator.id?.type !== "Identifier" || !declarator.init || !FUNCTION_NODES.has(declarator.init.type))
-        continue;
-      const name = String(declarator.id.name);
-      const varAnchor = declarators.length === 1 ? anchorStart : Number(declarator.start ?? anchorStart);
-      recordFn(name, declarator.init, varAnchor, isExportDecl || exportedNames.has(name));
-    }
+    extractVariableFunctions(decl, anchorStart, isExportDecl, exportedNames, recordFn);
     return;
   }
   if (decl.type === "ClassDeclaration") {
