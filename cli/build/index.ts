@@ -2,6 +2,7 @@ import { command as baseVerify } from "./base-verify.ts";
 import { command as classify } from "./classify.ts";
 import { command as closeTicket } from "./close-ticket.ts";
 import { command as commit } from "./commit.ts";
+import { command as complexity } from "./complexity.ts";
 import { command as exec } from "./exec.ts";
 import { command as fileFollowup } from "./file-followup.ts";
 import { command as friction } from "./friction.ts";
@@ -28,6 +29,7 @@ export const buildCommand = {
     classify,
     "close-ticket": closeTicket,
     commit,
+    complexity,
     exec,
     "file-followup": fileFollowup,
     friction,

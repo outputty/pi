@@ -18,6 +18,14 @@ type S = string;
 type Dict = Record<S, any>;
 type Env = Record<S, S | undefined>;
 type Limits = { compactAtTokens?: number; compactPromptMaxBytes?: number; toolOutputMaxBytes?: number };
+export type ComplexityThresholds = {
+  hotspot: { cyclomatic: number; cognitive: number; nesting: number; loc: number };
+  delta: { cyclomaticDelta: number; cognitiveDelta: number; nestingDelta: number; locDelta: number };
+};
+export const DEFAULT_COMPLEXITY_THRESHOLDS: ComplexityThresholds = {
+  hotspot: { cyclomatic: 15, cognitive: 20, nesting: 4, loc: 80 },
+  delta: { cyclomaticDelta: 5, cognitiveDelta: 8, nestingDelta: 2, locDelta: 30 },
+};
 export type AgentRoleConfig = { model?: S; thinking?: S; rules?: S[] };
 export type LspConfig = { enabled: boolean; command?: S[]; extensions: S[]; languageIds: Record<S, S> };
 export type RepoConfigPort = { load(cwd?: S): RepoSetup; invalidate(cwd?: S): void };
@@ -174,7 +182,13 @@ function defaultSetup(repoRoot?: S) {
   const d = { typecheckExtensions: arr(), checks: {} as Dict, lsp, limits: {} as Limits };
   const e = { models: { thinking: {} } as { thinking: Record<S, S>; [role: S]: any } };
   const f = { agents: { rules: arr() } as { rules: S[]; oracleMaxRulings?: number; [role: S]: any } };
-  const g = { skills: { coding: arr() } };
+  const g = {
+    skills: { coding: arr() },
+    complexity: {
+      hotspot: { ...DEFAULT_COMPLEXITY_THRESHOLDS.hotspot },
+      delta: { ...DEFAULT_COMPLEXITY_THRESHOLDS.delta },
+    } as ComplexityThresholds,
+  };
   const fallback = Object.assign(a, b, c, d, e, f, g);
   return repoRoot ? (Object.assign(fallback, detectRepoDefaults(repoRoot)) as typeof fallback) : fallback;
 }
@@ -206,6 +220,29 @@ function resolveLocalSetupPath(root: S): S {
   } catch {
     return direct;
   }
+}
+
+/** Merges `.pi/setup.json` and `.pi/setup.local.json` complexity overrides over defaults. */
+function applyComplexityConfig(
+  setup: RepoSetup,
+  base: Dict | null | undefined,
+  local: Dict | null | undefined,
+): RepoSetup {
+  const [bC, lC] = [obj(base?.complexity), obj(local?.complexity)];
+  const mergeThresholds = <T extends Record<S, number>>(def: T, subKey: S): T => {
+    const out = { ...def };
+    const [bSub, lSub] = [obj(bC[subKey]), obj(lC[subKey])];
+    for (const k of Object.keys(def) as Array<keyof T & S>) {
+      const val = posNum(lSub[k] ?? lC[k] ?? bSub[k] ?? bC[k]);
+      if (val !== undefined) out[k] = val as T[typeof k];
+    }
+    return out;
+  };
+  setup.complexity = {
+    hotspot: mergeThresholds(DEFAULT_COMPLEXITY_THRESHOLDS.hotspot, "hotspot"),
+    delta: mergeThresholds(DEFAULT_COMPLEXITY_THRESHOLDS.delta, "delta"),
+  };
+  return setup;
 }
 
 /**
@@ -261,7 +298,7 @@ export function loadRepoSetup(repoRoot = process.cwd()): RepoSetup {
   });
   d.agents = { rules: strs(lA.rules ?? bA.rules), ...(maxR !== undefined && { oracleMaxRulings: maxR }), ...roles };
   d.skills = { coding: ps(skills.coding, d.skills.coding) };
-  return d;
+  return applyComplexityConfig(d, base, local);
 }
 
 /**

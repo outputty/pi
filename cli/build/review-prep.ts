@@ -11,6 +11,7 @@ import { buildChildEnv, detectCodingBar, discoverTestLayout, resolveRuntimeBins 
 import { matchingRuleFiles } from "../lib/rules.ts";
 import { loadRepoSetup, matchesExtensions } from "../lib/setup.ts";
 import { commonDir, git, run } from "../lib/shell.ts";
+import { analyzeComplexity, attachLspCallers } from "./complexity.ts";
 import {
   computeDiffDocStats,
   rgPatch,
@@ -174,6 +175,27 @@ type PrepOpts = {
   since?: S;
   verifyScript?: S;
 };
+/** Runs complexity analysis when a base or since ref is provided and formats preflight metadata. */
+async function buildReviewComplexity(base: S, since: S, cwd: S) {
+  if (!base && !since) {
+    return { ran: false, ok: true, lines: [] as S[], block: "", meta: {} as { complexityOk?: boolean } };
+  }
+  const complexity = await attachLspCallers(
+    cwd,
+    analyzeComplexity({ base: base || "HEAD", cwd, since: since || undefined }),
+  );
+  const status = complexity.ok
+    ? `PASS (${complexity.summary.changedCount} changed, ${complexity.summary.warningCount} warning(s))`
+    : `FAIL (${complexity.summary.failureCount} failure(s))`;
+  return {
+    ran: true,
+    ok: complexity.ok,
+    lines: [`- Complexity & docstrings (${complexity.diffRange}) -> ${status}`],
+    block: `\n\n## Complexity & Docstring Delta\n\`\`\`text\n${complexity.text}\n\`\`\``,
+    meta: { complexityOk: complexity.ok } as { complexityOk?: boolean },
+  };
+}
+
 /** Prepares review bundle directory and updates verification receipt. */
 export async function prepareReview({
   pr,
@@ -257,7 +279,7 @@ export async function prepareReview({
       ]
     : [];
   const vs = runVerifyScript(root, verifyScript, env);
-  const pfPlanPath = join(root, "tmp", "preflight-plan.md");
+  const [cx, pfPlanPath] = [await buildReviewComplexity(base, since, root), join(root, "tmp", "preflight-plan.md")];
   const hasPfPlan = existsSync(pfPlanPath);
   const pfPlanText = hasPfPlan ? readFileSync(pfPlanPath, "utf8").slice(0, 8_000).trim() : "";
   const pfPlanLine = hasPfPlan
@@ -269,22 +291,21 @@ export async function prepareReview({
     ...docStripNote,
     ...pfPlanLine,
     ...vsLine,
+    ...cx.lines,
     ...rg.passed.map((p) => `- rg -n '${p}' ${scope} -> 0 matches (PASS)`),
     ...rg.failed.map((f) => `- rg -n '${f.pattern}' ${scope} -> MATCHES FOUND:\n${f.output}`),
     ...tc.results.map((r) => `- ${r.command} -> ${fmt(r.ok, "PASS (0 errors)", r.output)}`),
     ...lint.results.map(lintLine),
   ];
-  const pfOk = rg.ok && tc.ok && lint.ok && vs.ok;
+  const pfOk = [rg.ok, tc.ok, lint.ok, vs.ok, cx.ok].every(Boolean);
   const pfBody = (pfLines.length ? pfLines : ["- (no local checks ran)"]).join("\n");
   const pfPlanBlock = hasPfPlan ? `\n\n## Pre-flight Plan (${pfPlanPath})\n${pfPlanText}` : "";
   const vsBlock = vs.ran
     ? `\n\n## Review Verify Script (${vs.ok ? "PASS" : "FAIL"}: ${vs.path})\n\`\`\`js\n${vs.source}\n\`\`\`\n\`\`\`\n${vs.output || "(no output)"}\n\`\`\``
     : "";
   const bfHead = "Known Base Failures (verified pre-existing on base — do not blame PR)";
-  writeFileSync(
-    preflightFile,
-    `# Deterministic Preflight Results\n\n${pfBody}${pfPlanBlock}${vsBlock}${sec(bfHead, baseFails)}\n`,
-  );
+  const pfContent = `# Deterministic Preflight Results\n\n${pfBody}${cx.block}${pfPlanBlock}${vsBlock}${sec(bfHead, baseFails)}\n`;
+  writeFileSync(preflightFile, pfContent);
   // Incremental --since lint covers only new commits, so it can record a failure but never clear an earlier lint failure.
   const lintPatch = since ? (lint.ok ? {} : { linted: false }) : lint.ranAny ? { linted: lint.ok } : {};
   const tcPatch = tc.ranAny ? { typechecked: tc.ok } : {};
@@ -317,7 +338,7 @@ export async function prepareReview({
     bLen(diff) <= 32_000
       ? `\n\n## Inline Diff (${bLen(diff)} B)\n\`\`\`diff\n${diff}\n\`\`\``
       : `\n\n## Diff Chunks (${bLen(diff)} B total - load via 1 codemode Promise.allSettled)\n${chunkLines.join("\n")}`;
-  writeFileSync(inlineBundleFile, `${brief}${pfPlanBlock}${vsBlock}\n\n${todosText}${diffSection}\n`);
+  writeFileSync(inlineBundleFile, `${brief}${cx.block}${pfPlanBlock}${vsBlock}\n\n${todosText}${diffSection}\n`);
   const res = {
     tmpDir: dir,
     pr: Number(pr),
@@ -326,6 +347,7 @@ export async function prepareReview({
     ...(since && { since }),
     ...(hasPfPlan && { preflightPlanFile: pfPlanPath }),
     ...(vs.ran && { reviewVerifyOk: vs.ok, reviewVerifyScript: vs.path }),
+    ...cx.meta,
     totalLines,
     files,
     chunks,

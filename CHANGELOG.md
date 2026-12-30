@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.70.0
+
+### Minor Changes
+
+- Add deterministic diff-scoped AST complexity and changed-function docstring gate (`outputty build complexity`, integrated into `review-prep` and `fan-out --mode review`).
+
 ## 0.69.0
 
 ### Minor Changes

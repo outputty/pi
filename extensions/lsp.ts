@@ -215,6 +215,37 @@ async function lookupSymbol(server: LspConnection, { extensions: exts }: setup.L
   return !res.length ? "(none)" : act === "hover" ? res.join("\n\n") : sortUniq(res);
 }
 
+/**
+ * Resolves symbol-level parent callers for changed functions using one shared LSP session.
+ *
+ * @example
+ * const callers = await resolveCallersViaLsp(process.cwd(), [{ file: "cli/build/complexity.ts", name: "analyzeComplexity" }]);
+ */
+export async function resolveCallersViaLsp(
+  repo: string,
+  targets: ReadonlyArray<{ file: string; name: string }>,
+): Promise<Record<string, string[]>> {
+  const profile = lspProfileFor(repo);
+  if (!profile.enabled || targets.length === 0) return {};
+  let server: LspConnection | undefined;
+  try {
+    server = await createLspPort().start(repo, profile);
+    const out: Record<string, string[]> = {};
+    for (const target of targets) {
+      const symbolName = target.name.split(".").pop() ?? target.name;
+      const raw = await lookupSymbol(server, profile, { action: "callers", file: target.file, name: symbolName }).catch(
+        () => "(none)",
+      );
+      out[`${target.file}#${target.name}`] = raw === "(none)" ? [] : raw.split("\n").filter(Boolean);
+    }
+    return out;
+  } catch {
+    return {};
+  } finally {
+    server?.stop();
+  }
+}
+
 export function attachLsp(pi: ExtensionAPI, deps: OutputtyDeps): void {
   const servers = new Map<string, Promise<LspConnection>>();
   const apis = new Map<string, Promise<API<true>>>();
