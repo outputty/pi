@@ -228,12 +228,12 @@ test("the plan skill runs a challenged Step 0 depth subagent biased deletion -> 
   const step0 = skill.indexOf("0. **Problem depth first");
   assert.ok(step0 > 0 && step0 < skill.indexOf("1. **Read specs & coding bar first**"), "Step 0 must precede research");
   for (const re of [
-    /before any codebase research/,
+    /before implementation code research/,
     /only\*\* the problem statement/,
     /subagent_type: "reviewer-neon"/,
     /Agent\(\{ resume: "<agentId>"/,
     /`deletion -> simplification -> addition`/,
-    /after 3 rounds/,
+    /Never exceed 2 rounds total/,
     /## Problem Depth/,
     /\*\*before\*\* proposing any scope/,
     /Never skip Step 0/,

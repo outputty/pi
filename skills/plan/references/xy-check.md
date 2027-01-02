@@ -1,6 +1,6 @@
 # Problem depth & the XY check, worked
 
-Before any codebase research, run an iterative read-only subagent depth challenge (`reviewer-neon`, or `reviewer`) via `Agent({ resume })` biased strictly **`deletion -> simplification -> addition`**. Present the Step 0 **Depth Ladder** first — the XY check runs on the rung picked from the Step 0 **Depth Ladder**, never on the raw ask alone:
+Before any codebase research, run an iterative read-only subagent depth challenge (`reviewer-neon`, or `reviewer`) via `Agent({ resume })` biased strictly **`deletion -> simplification -> addition`**. Present the Step 0 **Depth Ladder** in plain English: first state the exact problem with a concrete `// today` example, then show **every rung/option with its own clear `// after` example** (never dump raw internal symbol soup) so the user can select the most informed option. The XY check runs on the rung picked from the Step 0 **Depth Ladder**, never on the raw ask alone:
 
 ```text
 Round 1 (raw ask only)   Ask: retry a query when the pool's one connection is busy

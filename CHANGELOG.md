@@ -1,5 +1,11 @@
 # @outputty/pi
 
+## 0.70.1
+
+### Patch Changes
+
+- Optimize planning sessions (spec-grounded Step 0 capped at 2 rounds, Step 8 `Agent({ resume })` unlock on `HALT` fixes, pre-review symbol/draft verification, and banning per-file micro-subagent fan-outs) and require Step 0 / `ask` presentations to show the exact problem in plain language plus a clear example for every option.
+
 ## 0.70.0
 
 ### Minor Changes

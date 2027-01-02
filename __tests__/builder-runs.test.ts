@@ -868,11 +868,21 @@ test("plan sessions mechanically require an adversarial reviewer on drafted tick
   );
   assert.equal(await call(fileCmd, "github_ticket", "tc-plan-file-2", planCtx), undefined);
 
-  // Editing the draft markdown invalidates the review until re-reviewed.
+  // Editing the draft markdown invalidates the review until re-reviewed, but resuming the Step 8 reviewer unlocks filing.
   assert.equal(await call({ path: "tmp/issue.md" }, "edit", "tc-plan-edit-1", planCtx), undefined);
   const reblocked = await call(batchCmd, "github_ticket", "tc-plan-batch-1", planCtx);
   assert.equal(reblocked?.block, true);
   assert.equal(reblocked.reason, PLAN_NEEDS_REVIEWER_REFUSED);
+  assert.equal(
+    await call(
+      { subagent_type: "reviewer-neon", resume: "step8-rev-1", prompt: "Verify fixes in tmp/issue.md" },
+      "Agent",
+      "tc-plan-rev-resume-step8",
+      planCtx,
+    ),
+    undefined,
+  );
+  assert.equal(await call(batchCmd, "github_ticket", "tc-plan-batch-2", planCtx), undefined);
 
   // Script-generated drafts (tmp/gen-rewrites.mjs + node tmp/gen-rewrites.mjs) and per-ticket subagent rewrites
   // unlock github_ticket batch/edit after a fresh non-depth reviewer, and writing tmp/ready-ops.json never invalidates review.

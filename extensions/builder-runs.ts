@@ -71,10 +71,12 @@ const BUILD_AUTOMATION = `<build_automation>
 - After \`VERDICT: PASS\`, optionally run read-only \`friction-reviewer\` and log any build friction via \`outputty build friction log\` (never edit repo files or \`steer_session\` after \`PASS\`; recurring \`count >= 2\` clusters are handled via \`/skill:maintain-rules\`).
 </build_automation>`;
 const PLAN_AUTOMATION = `<plan_automation>
-- Before doing ANY codebase research, read ONLY the problem statement and run an iterative read-only depth-challenge subagent (\`reviewer-neon\`, or \`reviewer\`) via \`Agent({ resume })\` (up to 2-3 rounds) assuming each prior answer is still not deep enough, strictly biased **\`deletion -> simplification -> addition\`** (verifying deeper hypotheses against specs/code in follow-up rounds).
-- Record the challenge rounds and Depth Ladder (\`deletion -> simplification -> addition\`) under \`## Problem Depth\` in \`plans/<slug>.md\` BEFORE providing the user scope/depth options; never pitch a surface addition without exhausting deletion and simplification first. Step 0's depth subagent (and any resumed run) does not satisfy Step 8's fresh post-draft adversarial ticket review.
+- **Step 0 depth analysis (max 2 rounds)**: before reading implementation code, run \`Agent\` (\`reviewer-neon\` for complex/multi-ticket plans, or \`reviewer\`) starting with \`Plan depth analysis\` + the problem statement + spec paths (\`prd.md\`, \`trd.md\`, \`glossary.md\`, \`code.md\` — no implementation code yet), biased **\`deletion -> simplification -> addition\`**. Stop after Round 1 if it already hits a spec-verified deletion/simplification rung or hard spec boundary; run at most 1 \`Agent({ resume })\` challenge round if not.
+- Record the rounds and Depth Ladder (\`deletion -> simplification -> addition\`) under \`## Problem Depth\` in \`plans/<slug>.md\` BEFORE providing scope/depth options. When presenting Step 0's Depth Ladder or any \`ask\` decision to the user, first state the exact problem in plain language with a concrete \`// today\` example, then show **every option/rung with its own clear \`// after\` example** in plain English (never raw internal symbol soup) so the user can pick the most informed option. Step 0's depth agent never unlocks Step 8 filing.
+- **No per-file micro-subagents**: never spawn \`N\` \`reviewer\` or \`scout\` subagents for \`N\` files/capabilities; use \`outputty build complexity\`, \`1\` \`codemode\` sweep, or \`<= 4\` coarse package-level buckets.
 - Draft every ticket as a **rewrite-first behavioral contract** (never a draft-time patch): include concrete user-facing desired-state examples under \`## Solution\`, positive + negative conceptual \`### Outcomes\`, and coarse \`Area:\` + \`Base:\` under \`## Next\` — zero \`Files:\`, zero \`Drafted against:\`, zero draft-time shell greps, and zero \`tmp/base-check\`.
-- **Rewriting other tickets during planning (1 subagent per ticket)**: whenever planning requires rewriting, auditing, or updating other existing tickets, spawn **one dedicated subagent per ticket** in parallel (never rewrite multiple tickets in one monolithic script in the main session). After a fresh adversarial reviewer validates the drafted \`tmp/\` files, apply edits via \`github_ticket({ action: "batch", operations: [...] })\` (or \`github_ticket({ action: "edit", ... })\`), which auto-syncs \`ready\` / \`needs-planning\` labels from \`## Assumptions\`.
+- **Pre-verify & Step 8 review**: before spawning Step 8's reviewer, run \`outputty plan check-draft\` and verify every symbol/signature in \`## Solution\` via \`lsp\` / \`codemode\`. Use \`reviewer\` for simple/single-ticket drafts and \`reviewer-neon\` for multi-ticket/spec-changing/high-complexity plans. On \`VERDICT: HALT\`, fix the drafts and \`Agent({ resume })\` the Step 8 reviewer to verify fast.
+- **Rewriting other tickets during planning (1 subagent per ticket)**: whenever planning requires rewriting, auditing, or updating other existing tickets, spawn **one dedicated subagent per ticket** in parallel (never rewrite multiple tickets in one monolithic script in the main session). After the Step 8 reviewer validates the drafted \`tmp/\` files, apply edits via \`github_ticket({ action: "batch", operations: [...] })\` (or \`github_ticket({ action: "edit", ... })\`), which auto-syncs \`ready\` / \`needs-planning\` labels from \`## Assumptions\`.
 - **Sync \`piqado\` board questions from chat**: when the user answers or settles an open question in chat, immediately call \`mcp__piqado__answer_question({ code, answer, notes? })\`; when an answer, Socratic re-open, or pivot supersedes an open question, immediately call \`mcp__piqado__drop_question({ code, why })\` (or \`mcp__piqado__revise_question\` if options changed).
 </plan_automation>`;
 const trim = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -354,7 +356,18 @@ function hasTmpMarkdownDraft(cwd?: string): boolean {
 }
 
 export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
-  const s = { build: false, plan: false, rev: false, pr: false, dr: false, stop: false, ui: 0, cmp: false, str: 0 };
+  const s = {
+    build: false,
+    plan: false,
+    rev: false,
+    pr: false,
+    prEver: false,
+    dr: false,
+    stop: false,
+    ui: 0,
+    cmp: false,
+    str: 0,
+  };
   const t = { r: 0, l: 0, s: 0, d: false, td: false, pf: false, u: 0, id: null as string | null };
   const oracles = new Set<string>();
   const resetT = (id: string | null = null) => (
@@ -374,17 +387,24 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
     const ticketDraftEdit = isPlanDraftEdit(tool, i);
     const role = tool === "Agent" ? trim(i.subagent_type) : "";
     const code = String(i.code ?? "");
+    const hasResume = Boolean(trim(i.resume));
     const isCodemodeReviewer =
       tool === "codemode" &&
       /\btools\.Agent\s*\(/.test(code) &&
       /subagent_type\s*:\s*["']reviewer(-neon)?["']/i.test(code) &&
-      !/\bresume\s*:/.test(code) &&
-      !/Plan depth analysis/i.test(code);
-    const isFreshTicketReviewer =
-      (/^reviewer(-neon)?$/i.test(role) && !trim(i.resume) && !isPlanDepthPrompt(i.prompt)) || isCodemodeReviewer;
+      !/Plan depth analysis/i.test(code) &&
+      (!/\bresume\s*:/.test(code) || s.prEver);
+    const isStep8TicketReviewer =
+      (/^reviewer(-neon)?$/i.test(role) && !isPlanDepthPrompt(i.prompt) && (!hasResume || s.prEver)) ||
+      isCodemodeReviewer;
     if (ticketDraftEdit) s.dr = true;
-    if (isFreshTicketReviewer) s.pr = s.dr || hasTmpMarkdownDraft(cwd);
-    else if (ticketDraftEdit) s.pr = false;
+    if (isStep8TicketReviewer) {
+      const hasDrafts = s.dr || hasTmpMarkdownDraft(cwd);
+      s.pr = hasDrafts;
+      if (hasDrafts) s.prEver = true;
+    } else if (ticketDraftEdit) {
+      s.pr = false;
+    }
   };
   const syncFromBranch = (ctx?: Partial<ExtensionContext>) => {
     const mgr = ctx?.sessionManager as { getBranch?: () => unknown[] } | undefined;
@@ -430,6 +450,7 @@ export function attachBuildGuards(pi: ExtensionAPI, deps: OutputtyDeps): void {
       plan: isPlan(n),
       rev: isRev(n),
       pr: false,
+      prEver: false,
       dr: false,
       stop: false,
       ui: 0,
